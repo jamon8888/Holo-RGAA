@@ -839,6 +839,17 @@ fixtures  = ["5.4-table-title-association-pass", "5.4-table-title-association-fa
 legacy    = false
 
 [[mechanism]]
+id        = "probe-5-5"
+criterion = "5.5"
+kind      = "js-static"
+engine    = "obscura"
+coverage  = "partial"
+tests     = ["5.5.1"]
+outcomes  = ["review"]
+fixtures  = ["5.5-table-title-clarity-pass", "5.5-table-title-clarity-fail"]
+legacy    = false
+
+[[mechanism]]
 id        = "probe-5-8"
 criterion = "5.8"
 kind      = "js-static"

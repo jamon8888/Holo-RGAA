@@ -790,7 +790,9 @@
   {
     "criterion_id": "5.5",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-5-5"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },

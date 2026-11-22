@@ -36,4 +36,9 @@ expect('5.4 fixture pass', '5.4', fixture('5.4-table-title-association-pass'), u
 expect('5.4 labelledby résolu', '5.4', '<h2 id="t">Ventes</h2><table aria-labelledby="t"><tr><td>1</td></tr></table>', undefined);
 expect('5.4 sans titre : silence', '5.4', '<table><tr><td>1</td></tr></table>', undefined);
 
+// 5.5 : titre générique ou dupliqué -> review (jamais fail : la pertinence est humaine).
+expect('5.5 fixture fail', '5.5', fixture('5.5-table-title-clarity-fail'), 'review');
+expect('5.5 fixture pass', '5.5', fixture('5.5-table-title-clarity-pass'), undefined);
+expect('5.5 sans titre : silence', '5.5', '<table><tr><td>1</td></tr></table>', undefined);
+
 console.log(`table probes: ${checked} checks ok`);

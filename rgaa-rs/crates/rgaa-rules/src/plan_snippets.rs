@@ -247,6 +247,32 @@ pub(crate) const SNIPPETS: &[(&str, &str)] = &[
         })()
     "#,
     ),
+    // 5.5: clarity and conciseness of a table title is a human judgment; the probe only
+    // surfaces generic or duplicated titles as evidence for review.
+    (
+        "5.5",
+        r#"
+        (() => {
+            const seen = new Map();
+            let generic = 0;
+            document.querySelectorAll('table').forEach(t => {
+                const role = t.getAttribute('role');
+                if (role === 'presentation' || role === 'none') return;
+                const ref = (t.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map(id => (document.getElementById(id) || {}).textContent || '').join(' ');
+                const cap = t.querySelector('caption');
+                const title = ((cap && cap.textContent) || ref || t.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                if (!title) return;
+                seen.set(title, (seen.get(title) || 0) + 1);
+                if (title.length < 4 || /^(tableau|table|donn[ée]es|tableau de donn[ée]es|liste|tableau \d+)$/.test(title)) generic++;
+            });
+            const duplicated = [...seen.values()].filter(n => n > 1).length;
+            const nodes = generic + duplicated;
+            return JSON.stringify(nodes
+                ? { outcome: 'review', reason: 'whether a title identifies the table clearly and concisely is a human judgment', details: `${generic} generic table title(s), ${duplicated} title(s) shared by several tables`, nodes }
+                : { pass: true, details: 'no generic or duplicated table title', nodes: 0 });
+        })()
+    "#,
+    ),
     // 5.8: layout table carrying data-table markup.
     (
         "5.8",

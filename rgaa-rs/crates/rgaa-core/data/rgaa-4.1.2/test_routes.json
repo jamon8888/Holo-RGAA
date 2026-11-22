@@ -995,14 +995,18 @@
   {
     "criterion_id": "8.1",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-8-1"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "8.1",
     "test_key": "2",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-8-1"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },

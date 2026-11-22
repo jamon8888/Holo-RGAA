@@ -1233,7 +1233,9 @@
   {
     "criterion_id": "10.4",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-10-4"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
@@ -1241,7 +1243,8 @@
     "criterion_id": "10.4",
     "test_key": "2",
     "mechanisms": [
-      "axe-10-4"
+      "axe-10-4",
+      "probe-10-4"
     ],
     "coverage": "partial",
     "fallback": "holo_estimate"
@@ -1365,7 +1368,10 @@
   {
     "criterion_id": "10.12",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "axe-10-12",
+      "probe-10-12-text-spacing-override"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },

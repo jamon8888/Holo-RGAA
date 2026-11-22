@@ -554,8 +554,8 @@ mod tests {
     /// (`criterion_5_7_coverage`).
     const PARTIAL_COVERAGE_CRITERIA: &[&str] = &[
         "1.1", "1.2", "3.2", "3.3", "4.10", "5.4", "5.6", "5.7", "6.1", "7.1", "7.3", "8.2", "8.4",
-        "8.8", "9.1", "9.3", "10.4", "10.6", "10.8", "10.11", "11.2", "11.9", "11.13", "12.1",
-        "12.4", "12.6", "12.7", "12.8", "13.1", "13.8", "13.9",
+        "8.8", "9.1", "9.3", "10.4", "10.6", "10.8", "10.11", "10.12", "11.2", "11.9", "11.13",
+        "12.1", "12.4", "12.6", "12.7", "12.8", "13.1", "13.8", "13.9",
     ];
 
     /// RGAAv4-tagged axe rules deliberately left unmapped, each with the reason.
@@ -925,15 +925,15 @@ mod tests {
         let mapping = AxeMapper::rgaa_to_axe_map();
         assert_eq!(
             mapping.len(),
-            37,
+            38,
             "43 criteria carried axe rules after #201; the engine plan (#280) removed nine that could not \
              decide their criterion (1.5, 1.6, 10.2, 10.5, 10.9, 11.4, 13.3-13.5) and added document-title \
-             to 8.5 and button-name to 11.9, then #263 added 12.8 (tabindex, focus-order-semantics)"
+             to 8.5 and button-name to 11.9, then #263 added 12.8 (tabindex, focus-order-semantics) and avoid-inline-spacing added 10.12 (#252)"
         );
         let rule_refs: usize = mapping.values().map(|m| m.rules.len()).sum();
         assert_eq!(
-            rule_refs, 86,
-            "expected 86 criterion/rule pairs (button-name and input-button-name now live only \
+            rule_refs, 87,
+            "expected 87 criterion/rule pairs (button-name and input-button-name now live only \
              under 11.9, no longer also under 11.1; aria-tab-name left 7.1 in #261: absent from \
              the injected axe-core 4.9.1; #263 added tabindex and focus-order-semantics to 12.8, \
              while focus-order-semantics was removed from its former 7.3 attribution)"

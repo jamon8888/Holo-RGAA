@@ -773,7 +773,7 @@ criterion = "10.4"
 kind      = "js-static"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1", "2"]
 outcomes  = ["fail", "review"]
 fixtures  = ["10.4-text-resize-pass", "10.4-text-resize-fail"]
 legacy    = false
@@ -1227,12 +1227,25 @@ fixtures  = ["10.9-visual-cues-pass", "10.9-visual-cues-fail"]
 legacy    = false
 
 [[mechanism]]
+id        = "axe-10-12"
+criterion = "10.12"
+kind      = "axe-native"
+engine    = "obscura"
+coverage  = "partial"
+tests     = ["1"]
+outcomes  = ["fail"]
+fixtures  = ["10.12-inline-spacing-pass", "10.12-inline-spacing-fail"]
+legacy    = false
+axe_rules = ["avoid-inline-spacing"]
+provenance = { source = "axe-core rule metadata (axe_rules.json: avoid-inline-spacing, WCAG 1.4.12) + docs/specs/criteria-coverage-expansion.md §7.5 (10.12 niveau 1)", validated_by = "rule id present in axe_rules.json and axe_rules_injected.json; fixtures 10.12-inline-spacing-pass/fail", validated_at = "2026-11-22", notes = "Partial: only text spacing forced by !important in a style attribute; spacing locked by a stylesheet or clipping is not seen, so silence never passes 10.12.1." }
+
+[[mechanism]]
 id        = "probe-10-12-text-spacing-override"
 criterion = "10.12"
 kind      = "js-behavioural"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["1"]
 outcomes  = ["review"]
 fixtures  = ["10.12-spacing-pass", "10.12-spacing-fail"]
 legacy    = false

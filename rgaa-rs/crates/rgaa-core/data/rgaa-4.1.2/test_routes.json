@@ -1153,14 +1153,18 @@
   {
     "criterion_id": "9.4",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-9-4"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "9.4",
     "test_key": "2",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-9-4"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },

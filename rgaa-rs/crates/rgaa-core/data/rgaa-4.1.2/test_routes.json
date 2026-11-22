@@ -1602,14 +1602,18 @@
   {
     "criterion_id": "11.11",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-11-11-form-validation-guidance"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "11.11",
     "test_key": "2",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-11-11-form-validation-guidance"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },

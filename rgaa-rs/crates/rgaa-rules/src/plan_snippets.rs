@@ -208,17 +208,20 @@ pub(crate) const SNIPPETS: &[(&str, &str)] = &[
         "5.1",
         r#"
         (() => {
-            let bad = 0;
+            let bad = 0, ambiguous = 0;
             document.querySelectorAll('table').forEach(t => {
                 const role = t.getAttribute('role');
                 if (role === 'presentation' || role === 'none') return;
-                const complex = t.querySelector('[rowspan], [colspan]') || t.querySelectorAll('thead tr').length > 1;
-                if (!complex) return;
+                const clear = t.querySelector('[headers]') || t.querySelectorAll('thead tr').length > 1;
+                if (!clear && !t.querySelector('[rowspan], [colspan]')) return;
                 const described = t.querySelector('caption') || t.hasAttribute('summary') || t.hasAttribute('aria-describedby') || t.hasAttribute('aria-label') || t.hasAttribute('aria-labelledby');
                 const prev = t.previousElementSibling;
-                if (!described && !(prev && /^(h[1-6]|p)$/i.test(prev.tagName) && /r[ée]sum[ée]|summary/i.test(prev.textContent))) bad++;
+                if (described || (prev && /^(h[1-6]|p)$/i.test(prev.tagName) && /r[ée]sum[ée]|summary/i.test(prev.textContent))) return;
+                if (clear) bad++; else ambiguous++;
             });
-            return JSON.stringify({ pass: bad === 0, details: `${bad} complex table(s) without summary/description`, nodes: bad });
+            if (bad) return JSON.stringify({ outcome: 'fail', details: `${bad} complex table(s) without summary/description`, nodes: bad });
+            if (ambiguous) return JSON.stringify({ outcome: 'review', reason: 'spans alone do not make a table complex: confirm whether a summary is needed', details: `${ambiguous} table(s) with colspan/rowspan and no summary/description`, nodes: ambiguous });
+            return JSON.stringify({ pass: true, details: 'no complex table without summary/description', nodes: 0 });
         })()
     "#,
     ),

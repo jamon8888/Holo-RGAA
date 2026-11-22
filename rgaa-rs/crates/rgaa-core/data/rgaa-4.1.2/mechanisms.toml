@@ -822,8 +822,8 @@ criterion = "5.1"
 kind      = "js-static"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
-outcomes  = ["fail"]
+tests     = ["5.1.1"]
+outcomes  = ["fail", "review"]
 fixtures  = ["5.1-complex-table-summary-pass", "5.1-complex-table-summary-fail"]
 legacy    = false
 

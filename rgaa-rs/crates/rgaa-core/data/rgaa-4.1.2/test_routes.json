@@ -1504,7 +1504,9 @@
   {
     "criterion_id": "11.6",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-11-6"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },

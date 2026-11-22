@@ -1075,7 +1075,9 @@
   {
     "criterion_id": "8.9",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "probe-8-9"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },

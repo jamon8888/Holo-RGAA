@@ -53,12 +53,23 @@ impl GapFixRules {
 
                 const fails = [];
                 const reviews = [];
+                // Preuve : sélecteur + extrait HTML, portés par `details` (seul champ relayé).
+                const proofs = [];
+                const prove = (test, el) => {
+                    const tag = el.tagName.toLowerCase();
+                    const same = Array.from((el.parentElement || { children: [el] }).children)
+                        .filter((n) => n.tagName === el.tagName);
+                    const selector = el.id ? `${tag}#${el.id}`
+                        : `${tag}:nth-of-type(${same.indexOf(el) + 1})`;
+                    proofs.push(`${test} ${selector} ${(el.outerHTML || '').slice(0, 120)}`);
+                };
 
                 // 1.1.1 — aucune alternative possible sans attribut alt.
                 const noAlt = new Set([
                     ...document.querySelectorAll('img:not([alt])'),
                     ...document.querySelectorAll('picture img:not([alt])'),
                 ]);
+                noAlt.forEach((el) => prove('1.1.1', el));
                 if (noAlt.size > 0) { fails.push(`1.1.1 (<img> sans alt) x${noAlt.size}`); }
 
                 // 1.1.7 / 1.1.8 — <embed type="image/…"> et <canvas>.
@@ -75,6 +86,7 @@ impl GapFixRules {
                         (el) => !named(el) && !innerAlternative(el) && !adjacentFallback(el)
                     );
                     if (bad.length > 0) {
+                        bad.forEach((el) => prove(test, el));
                         fails.push(`${test} (<${label}> role="img" sans alternative) x${bad.length}`);
                     }
                     const unsettled = found.filter((el) =>
@@ -82,6 +94,7 @@ impl GapFixRules {
                         && !named(el) && !innerAlternative(el) && !adjacentFallback(el)
                     );
                     if (unsettled.length > 0) {
+                        unsettled.forEach((el) => prove(test, el));
                         reviews.push(`${test} (<${label}> ni masque ni pourvu d'alternative : `
                             + `${test} s'il est informatif, 1.2 s'il est decoratif) `
                             + `x${unsettled.length}`);
@@ -92,10 +105,12 @@ impl GapFixRules {
                 const serverMaps = Array.from(document.querySelectorAll('img[ismap]'))
                     .filter((img) => !!img.closest('a[href]'));
                 if (serverMaps.length > 0) {
+                    serverMaps.forEach((el) => prove('1.1.4', el));
                     reviews.push(`1.1.4 (image reactive cote serveur : le mecanisme equivalent `
                         + `ne se lit pas dans le DOM) x${serverMaps.length}`);
                 }
 
+                const evidence = proofs.length > 0 ? ` | preuves : ${proofs.join(' ; ')}` : '';
                 const count = (entries) => entries.reduce(
                     (sum, entry) => sum + parseInt(entry.slice(entry.lastIndexOf('x') + 1), 10), 0
                 );
@@ -106,7 +121,7 @@ impl GapFixRules {
                         pass: false,
                         nodes: count(fails),
                         details: `${count(fails)} element(s) porteur(s) d'information sans `
-                            + `alternative textuelle : ${fails.join(', ')}`
+                            + `alternative textuelle : ${fails.join(', ')}${evidence}`
                     });
                 }
                 if (reviews.length > 0) {
@@ -114,7 +129,7 @@ impl GapFixRules {
                         outcome: 'review',
                         pass: false,
                         nodes: count(reviews),
-                        details: `${count(reviews)} element(s) a examiner : ${reviews.join(', ')}`,
+                        details: `${count(reviews)} element(s) a examiner : ${reviews.join(', ')}${evidence}`,
                         reason: `le caractere informatif d'un <canvas>, d'un <embed> ou d'une `
                             + `image reactive cote serveur ne se lit pas dans le balisage`
                     });

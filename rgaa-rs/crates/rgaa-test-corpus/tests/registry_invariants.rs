@@ -417,3 +417,40 @@ fn themes_5_8_9_11_probes_are_routed_under_the_runtime_id() {
     let axe = routes.for_test("5.4", "1").expect("5.4/1");
     assert!(axe.mechanisms.contains(&"axe-5-4".to_string()));
 }
+
+/// At runtime `admit_routed_results` drops a result whose `{prefix}-{criterion}` id is in no
+/// route of its criterion. A non-legacy mechanism that follows that convention must therefore
+/// be routed, as `partial`, from every test it declares — else it exists but counts for nothing.
+#[test]
+fn declared_tests_of_non_legacy_mechanisms_route_them() {
+    let routes = rgaa_core::TestRoutePlan::builtin();
+    let mut checked = 0;
+    for m in MechanismRegistry::builtin()
+        .mechanisms()
+        .iter()
+        .filter(|m| !m.legacy)
+    {
+        let suffix = format!("-{}", m.criterion.replace('.', "-"));
+        if !m.id.ends_with(&suffix) {
+            continue;
+        }
+        for test in &m.tests {
+            let key = test.rsplit('.').next().unwrap_or(test);
+            let route = routes
+                .for_test(&m.criterion, key)
+                .unwrap_or_else(|| panic!("{}: no route for test {test}", m.id));
+            assert!(
+                route.mechanisms.contains(&m.id),
+                "{}: test {test} does not route it (routed: {:?})",
+                m.id,
+                route.mechanisms
+            );
+            assert_eq!(route.coverage, rgaa_core::CoverageLevel::Partial, "{test}");
+            checked += 1;
+        }
+    }
+    assert!(
+        checked >= 4,
+        "gapfix-1-1 declares four routed tests, saw {checked}"
+    );
+}

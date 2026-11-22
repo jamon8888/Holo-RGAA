@@ -118,7 +118,7 @@ criterion = "5.4"
 kind      = "axe-native"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["5.4.1"]
 outcomes  = ["fail"]
 fixtures  = []
 legacy    = true
@@ -825,6 +825,17 @@ coverage  = "partial"
 tests     = ["5.1.1"]
 outcomes  = ["fail", "review"]
 fixtures  = ["5.1-complex-table-summary-pass", "5.1-complex-table-summary-fail"]
+legacy    = false
+
+[[mechanism]]
+id        = "probe-5-4"
+criterion = "5.4"
+kind      = "js-static"
+engine    = "obscura"
+coverage  = "partial"
+tests     = ["5.4.1"]
+outcomes  = ["fail"]
+fixtures  = ["5.4-table-title-association-pass", "5.4-table-title-association-fail"]
 legacy    = false
 
 [[mechanism]]

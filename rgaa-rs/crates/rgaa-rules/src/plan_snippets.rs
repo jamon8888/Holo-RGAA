@@ -225,6 +225,28 @@ pub(crate) const SNIPPETS: &[(&str, &str)] = &[
         })()
     "#,
     ),
+    // 5.4: a table title that is not actually associated: empty <caption> or
+    // aria-labelledby naming no text. (A caption holding only an image counts as empty: shortcut.)
+    (
+        "5.4",
+        r#"
+        (() => {
+            let bad = 0;
+            document.querySelectorAll('table').forEach(t => {
+                const role = t.getAttribute('role');
+                if (role === 'presentation' || role === 'none') return;
+                const cap = t.querySelector('caption');
+                const ids = (t.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+                const emptyCaption = cap && !(cap.textContent || '').trim();
+                const brokenRef = ids.length && !ids.some(id => ((document.getElementById(id) || {}).textContent || '').trim());
+                if (emptyCaption || brokenRef) bad++;
+            });
+            return JSON.stringify(bad
+                ? { outcome: 'fail', details: `${bad} table(s) whose title (caption / aria-labelledby) is empty or unresolved`, nodes: bad }
+                : { pass: true, details: 'no empty or unresolved table title', nodes: 0 });
+        })()
+    "#,
+    ),
     // 5.8: layout table carrying data-table markup.
     (
         "5.8",

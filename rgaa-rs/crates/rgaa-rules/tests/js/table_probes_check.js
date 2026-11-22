@@ -30,4 +30,10 @@ expect('5.1 spans seuls', '5.1', '<table><tr><td colspan="2">T</td></tr></table>
 expect('5.1 headers sans résumé', '5.1', '<table><tr><th id="a">A</th></tr><tr><td headers="a">1</td></tr></table>', 'fail');
 expect('5.1 tableau simple', '5.1', '<table><tr><th>A</th></tr><tr><td>1</td></tr></table>', undefined);
 
+// 5.4 : titre vide ou aria-labelledby sans texte -> fail ; titre renseigné -> rien.
+expect('5.4 fixture fail', '5.4', fixture('5.4-table-title-association-fail'), 'fail');
+expect('5.4 fixture pass', '5.4', fixture('5.4-table-title-association-pass'), undefined);
+expect('5.4 labelledby résolu', '5.4', '<h2 id="t">Ventes</h2><table aria-labelledby="t"><tr><td>1</td></tr></table>', undefined);
+expect('5.4 sans titre : silence', '5.4', '<table><tr><td>1</td></tr></table>', undefined);
+
 console.log(`table probes: ${checked} checks ok`);

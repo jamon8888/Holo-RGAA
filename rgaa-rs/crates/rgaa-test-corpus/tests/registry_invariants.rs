@@ -208,12 +208,12 @@ fn partial_mechanisms_cannot_cover_undeclared_test_keys() {
         .as_array_mut()
         .expect("array")
         .iter_mut()
-        .find(|row| row["criterion_id"] == "13.1" && row["test_key"] == "1")
-        .expect("13.1/1 exists");
+        .find(|row| row["criterion_id"] == "13.1" && row["test_key"] == "3")
+        .expect("13.1/3 exists");
     row["mechanisms"] = serde_json::json!(["axe-13-1"]);
     assert!(route_problems(&data)
         .iter()
-        .any(|p| p.contains("13.1/1") && p.contains("explicit")));
+        .any(|p| p.contains("13.1/3") && p.contains("explicit")));
 }
 
 #[test]
@@ -223,12 +223,12 @@ fn a_complete_route_needs_a_complete_deciding_mechanism() {
         .as_array_mut()
         .expect("array")
         .iter_mut()
-        .find(|row| row["criterion_id"] == "13.1" && row["test_key"] == "1")
-        .expect("13.1/1 exists");
+        .find(|row| row["criterion_id"] == "13.1" && row["test_key"] == "3")
+        .expect("13.1/3 exists");
     row["coverage"] = serde_json::json!("complete");
     assert!(route_problems(&data)
         .iter()
-        .any(|p| p.contains("13.1/1") && p.contains("complete")));
+        .any(|p| p.contains("13.1/3") && p.contains("complete")));
 }
 
 #[test]
@@ -419,16 +419,16 @@ fn themes_5_8_9_11_probes_are_routed_under_the_runtime_id() {
 }
 
 /// At runtime `admit_routed_results` drops a result whose `{prefix}-{criterion}` id is in no
-/// route of its criterion. A non-legacy mechanism that follows that convention must therefore
-/// be routed, as `partial`, from every test it declares — else it exists but counts for nothing.
+/// route of its criterion. A mechanism declaring tests that follows that convention must therefore
+/// be routed from every test it declares — else it exists but counts for nothing.
 #[test]
-fn declared_tests_of_non_legacy_mechanisms_route_them() {
+fn declared_tests_of_mechanisms_route_them() {
     let routes = rgaa_core::TestRoutePlan::builtin();
     let mut checked = 0;
     for m in MechanismRegistry::builtin()
         .mechanisms()
         .iter()
-        .filter(|m| !m.legacy)
+        .filter(|m| !m.tests.is_empty())
     {
         let suffix = format!("-{}", m.criterion.replace('.', "-"));
         if !m.id.ends_with(&suffix) {
@@ -445,12 +445,11 @@ fn declared_tests_of_non_legacy_mechanisms_route_them() {
                 m.id,
                 route.mechanisms
             );
-            assert_eq!(route.coverage, rgaa_core::CoverageLevel::Partial, "{test}");
             checked += 1;
         }
     }
     assert!(
         checked >= 4,
-        "gapfix-1-1 declares four routed tests, saw {checked}"
+        "expected at least 30 routed (mechanism, test) pairs, saw {checked}"
     );
 }

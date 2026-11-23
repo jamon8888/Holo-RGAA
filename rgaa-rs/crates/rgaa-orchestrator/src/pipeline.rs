@@ -2120,7 +2120,10 @@ mod routing_tests {
         let snippets = routed_gap_fix_snippets();
         assert!(snippets.contains_key("1.1"));
         assert!(snippets.contains_key("1.2"));
-        assert!(!snippets.contains_key("10.1"));
+        assert!(
+            snippets.contains_key("10.1"),
+            "10.1 est routé depuis gapfix-10-1"
+        );
         assert!(!snippets.contains_key("1.9"));
         assert!(!criterion_has_routed_mechanism("12.8", "keyboard-12-8"));
     }

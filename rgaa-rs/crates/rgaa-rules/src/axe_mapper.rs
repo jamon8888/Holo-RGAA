@@ -128,7 +128,7 @@ impl AxeMapper {
                         .any(|existing| existing.rule_id == violation.id)
                     {
                         let reason = format!(
-                            "{} : indice suspect, non concluant à lui seul (plafond review)",
+                            "{} : indice suspect, non concluant à lui seul (verdict plafonné à review)",
                             violation.id
                         );
                         result.review_reason = Some(match result.review_reason.take() {
@@ -932,10 +932,11 @@ mod tests {
         );
         let rule_refs: usize = mapping.values().map(|m| m.rules.len()).sum();
         assert_eq!(
-            rule_refs, 88,
-            "expected 88 criterion/rule pairs (aria-tab-name left 7.1 in #261: absent from \
+            rule_refs, 86,
+            "expected 86 criterion/rule pairs (aria-tab-name left 7.1 in #261: absent from \
              the injected axe-core 4.9.1; #263 added tabindex and focus-order-semantics to 12.8, \
-             while focus-order-semantics was removed from its former 7.3 attribution)"
+             while focus-order-semantics was removed from its former 7.3 attribution; the duplicate \
+             axe-12-8 entry that double-counted them is gone)"
         );
     }
 

@@ -1933,10 +1933,33 @@ mod routing_tests {
                 scope,
             );
             assert_eq!(audit.total_criteria, expected);
-            assert_eq!(audit.pages[0].criteria.len(), expected);
-            assert!(
-                validate_automatic_verdict_coverage(&audit.pages[0].criteria, scope).is_ok(),
-                "{scope:?} scope must be complete on its own criteria"
+            // Site-level criteria (12.1–12.5) are lifted out of the page into `site_criteria`.
+            assert_eq!(
+                audit.pages[0].criteria.len() + audit.site_criteria.len(),
+                expected
+            );
+            let all_criteria: Vec<_> = audit.pages[0]
+                .criteria
+                .iter()
+                .chain(&audit.site_criteria)
+                .cloned()
+                .collect();
+            // Site criteria are deliberately left without an automatic verdict until a
+            // site comparison evaluates them (399e288); every other criterion is covered.
+            let mut site_ids: Vec<String> = audit
+                .site_criteria
+                .iter()
+                .map(|c| c.criterion_id.clone())
+                .collect();
+            site_ids.sort();
+            let mut missing = validate_automatic_verdict_coverage(&all_criteria, scope)
+                .err()
+                .map(|error| error.missing_criterion_ids)
+                .unwrap_or_default();
+            missing.sort();
+            assert_eq!(
+                missing, site_ids,
+                "{scope:?} scope must be complete on its own criteria except unevaluated site criteria"
             );
             if scope.allows_conformity_declaration() {
                 assert_ne!(audit.etat_conformite, "audit partiel");

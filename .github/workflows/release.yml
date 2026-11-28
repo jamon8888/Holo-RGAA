@@ -216,7 +216,7 @@ jobs:
 
       - name: Checksum
         working-directory: rgaa-rs/plugins/rgaa-chrome/dist
-        run: sha256sum rgaa-chrome-*.zip > rgaa-chrome-*.zip.sha256
+        run: for f in rgaa-chrome-*.zip; do sha256sum "$f" > "$f.sha256"; done
 
       - uses: actions/upload-artifact@v4
         with:

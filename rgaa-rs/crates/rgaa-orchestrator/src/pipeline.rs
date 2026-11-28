@@ -1776,7 +1776,12 @@ mod routing_tests {
     fn complementaire_audit_assembles_its_50_criteria_and_complet_all_106() {
         let candidates = complete_prediction_set()
             .into_iter()
-            .map(|result| (result.criterion_id.clone(), result))
+            .map(|mut result| {
+                if is_site_level_criterion(&result.criterion_id) {
+                    result.source = "site-comparison".into();
+                }
+                (result.criterion_id.clone(), result)
+            })
             .collect::<Vec<_>>();
         for (scope, expected) in [
             (rgaa_core::AuditType::Complementaire, 50),
@@ -1790,10 +1795,14 @@ mod routing_tests {
                 0,
                 scope,
             );
+            let full_page = pages_with_site_criteria(&audit.pages, &audit.site_criteria)
+                .into_iter()
+                .next()
+                .expect("one audited page");
             assert_eq!(audit.total_criteria, expected);
-            assert_eq!(audit.pages[0].criteria.len(), expected);
+            assert_eq!(full_page.criteria.len(), expected);
             assert!(
-                validate_automatic_verdict_coverage(&audit.pages[0].criteria, scope).is_ok(),
+                validate_automatic_verdict_coverage(&full_page.criteria, scope).is_ok(),
                 "{scope:?} scope must be complete on its own criteria"
             );
             if scope.allows_conformity_declaration() {

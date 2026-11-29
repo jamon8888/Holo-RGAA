@@ -1933,10 +1933,22 @@ mod routing_tests {
                 scope,
             );
             assert_eq!(audit.total_criteria, expected);
-            assert_eq!(audit.pages[0].criteria.len(), expected);
+            // Site-level criteria are lifted out of the page into `site_criteria`.
+            assert_eq!(
+                audit.pages[0].criteria.len() + audit.site_criteria.len(),
+                expected
+            );
+            // Without a site comparison, 12.1-12.5 are deliberately left unevaluated
+            // (their automatic verdict is cleared), so they are the only gap allowed.
+            let missing = validate_automatic_verdict_coverage(&audit.pages[0].criteria, scope)
+                .err()
+                .map(|error| error.missing_criterion_ids)
+                .unwrap_or_default();
             assert!(
-                validate_automatic_verdict_coverage(&audit.pages[0].criteria, scope).is_ok(),
-                "{scope:?} scope must be complete on its own criteria"
+                missing
+                    .iter()
+                    .all(|id| rgaa_core::is_site_level_criterion(id)),
+                "{scope:?} scope must be complete on its own criteria, missing {missing:?}"
             );
             if scope.allows_conformity_declaration() {
                 assert_ne!(audit.etat_conformite, "audit partiel");

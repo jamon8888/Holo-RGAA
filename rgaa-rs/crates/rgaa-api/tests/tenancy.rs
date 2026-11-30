@@ -1,0 +1,402 @@
+//! Tenant isolation and route auth exercised over HTTP, without Postgres.
+//!
+//! Storage and key lookup are replaced by in-memory fakes behind the same
+//! seams production uses, so the router, middleware order and handler scoping
+//! are the real ones. No test here skips.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use axum::body::Body;
+use axum::http::{header, Method, Request, StatusCode};
+use axum::response::Response;
+use axum::Router;
+use serde_json::{json, Value};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+use rgaa_api::batch::{system_clock, BatchRunner, BatchService, InMemoryBatchStore};
+use rgaa_api::routes::{
+    admin_auth, audit_auth, ApiKeyValidator, AuthContext, ADMIN_SCOPE, AUDIT_SCOPE,
+};
+use rgaa_api::{build_app_with_api_keys, AppState};
+use rgaa_core::{AuditBundle, AuditConfig, AuditResult, CrawlConfig};
+use rgaa_license::LicenseGate;
+use rgaa_orchestrator::Orchestrator;
+use rgaa_storage::{AuditSummary, Storage, StorageError};
+
+const ORG_A: Uuid = Uuid::from_u128(1);
+const ORG_B: Uuid = Uuid::from_u128(2);
+
+#[derive(Default)]
+struct TenantStorage {
+    bundles: Mutex<HashMap<(Uuid, String), AuditBundle>>,
+    audits: Mutex<HashMap<(Uuid, String), AuditResult>>,
+}
+
+#[async_trait::async_trait]
+impl Storage for TenantStorage {
+    fn pool(&self) -> &sqlx::PgPool {
+        // Never used by the routes exercised here. A lazy pool on a dead
+        // address makes an accidental DB call fail loudly instead of passing.
+        unreachable!("tests must not touch Postgres")
+    }
+    async fn save_audit(&self, audit: &AuditResult) -> Result<String, StorageError> {
+        Ok(audit.audit_id.clone())
+    }
+    async fn get_audit(&self, _id: &str) -> Result<Option<AuditResult>, StorageError> {
+        Ok(None)
+    }
+    async fn list_audits(
+        &self,
+        _limit: usize,
+        _offset: usize,
+    ) -> Result<Vec<AuditSummary>, StorageError> {
+        Ok(vec![])
+    }
+    async fn delete_audit(&self, _id: &str) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn save_audit_log(
+        &self,
+        _audit_id: &str,
+        _action: &str,
+        _details: Option<Value>,
+    ) -> Result<String, StorageError> {
+        Ok(String::new())
+    }
+    async fn put_bundle(&self, _bundle: &AuditBundle) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn get_bundle_by_audit_id(
+        &self,
+        _audit_id: &str,
+    ) -> Result<Option<AuditBundle>, StorageError> {
+        Ok(None)
+    }
+    async fn save_audit_for_org(
+        &self,
+        org_id: Uuid,
+        audit: &AuditResult,
+    ) -> Result<String, StorageError> {
+        self.audits
+            .lock()
+            .unwrap()
+            .insert((org_id, audit.audit_id.clone()), audit.clone());
+        Ok(audit.audit_id.clone())
+    }
+    async fn get_audit_for_org(
+        &self,
+        org_id: Uuid,
+        id: &str,
+    ) -> Result<Option<AuditResult>, StorageError> {
+        Ok(self
+            .audits
+            .lock()
+            .unwrap()
+            .get(&(org_id, id.to_string()))
+            .cloned())
+    }
+    async fn list_audits_for_org(
+        &self,
+        org_id: Uuid,
+        _limit: usize,
+        _offset: usize,
+    ) -> Result<Vec<AuditSummary>, StorageError> {
+        Ok(self
+            .audits
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|((owner, _), _)| *owner == org_id)
+            .map(|((_, id), audit)| AuditSummary {
+                id: id.clone(),
+                url: audit.url.clone(),
+                taux_global: audit.taux_global,
+                etat_conformite: audit.etat_conformite.clone(),
+                created_at: chrono::Utc::now(),
+            })
+            .collect())
+    }
+    async fn delete_audit_for_org(&self, org_id: Uuid, id: &str) -> Result<(), StorageError> {
+        let removed = self
+            .bundles
+            .lock()
+            .unwrap()
+            .remove(&(org_id, id.to_string()))
+            .is_some()
+            | self
+                .audits
+                .lock()
+                .unwrap()
+                .remove(&(org_id, id.to_string()))
+                .is_some();
+        if removed {
+            Ok(())
+        } else {
+            Err(StorageError::NotFound(id.to_string()))
+        }
+    }
+    async fn put_bundle_for_org(
+        &self,
+        org_id: Uuid,
+        bundle: &AuditBundle,
+    ) -> Result<(), StorageError> {
+        self.bundles
+            .lock()
+            .unwrap()
+            .insert((org_id, bundle.audit_id.clone()), bundle.clone());
+        Ok(())
+    }
+    async fn get_bundle_for_org(
+        &self,
+        org_id: Uuid,
+        audit_id: &str,
+    ) -> Result<Option<AuditBundle>, StorageError> {
+        Ok(self
+            .bundles
+            .lock()
+            .unwrap()
+            .get(&(org_id, audit_id.to_string()))
+            .cloned())
+    }
+}
+
+struct OrgKeys;
+
+#[async_trait::async_trait]
+impl ApiKeyValidator for OrgKeys {
+    async fn authenticate(&self, key: &str, required_scope: &str) -> Option<AuthContext> {
+        match (key, required_scope) {
+            ("key-a", AUDIT_SCOPE) => Some(AuthContext {
+                org_id: ORG_A,
+                key_id: Uuid::new_v4(),
+                scopes: vec![AUDIT_SCOPE.to_string()],
+            }),
+            ("key-b", AUDIT_SCOPE) => Some(AuthContext {
+                org_id: ORG_B,
+                key_id: Uuid::new_v4(),
+                scopes: vec![AUDIT_SCOPE.to_string()],
+            }),
+            ("admin", ADMIN_SCOPE) => Some(AuthContext {
+                org_id: ORG_A,
+                key_id: Uuid::nil(),
+                scopes: vec![ADMIN_SCOPE.to_string()],
+            }),
+            _ => None,
+        }
+    }
+}
+
+struct IdleRunner;
+
+#[async_trait::async_trait]
+impl BatchRunner for IdleRunner {
+    async fn run(
+        &self,
+        _urls: Vec<String>,
+        _config: CrawlConfig,
+        _on_url: rgaa_orchestrator::BatchObserver,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+fn app() -> Router {
+    let storage: Arc<dyn Storage> = Arc::new(TenantStorage::default());
+    let state = AppState {
+        orchestrator: Arc::new(Orchestrator::with_storage(storage.clone())),
+        storage,
+        batches: BatchService::new(
+            Arc::new(InMemoryBatchStore::new()),
+            Arc::new(IdleRunner),
+            system_clock(),
+            Arc::new(LicenseGate::unrestricted()),
+        ),
+    };
+    build_app_with_api_keys(
+        state,
+        Arc::new(LicenseGate::unrestricted()),
+        Arc::new(OrgKeys),
+    )
+    .expect("router")
+}
+
+async fn send(
+    app: &Router,
+    method: Method,
+    path: &str,
+    key: Option<&str>,
+    body: Option<Value>,
+) -> Response {
+    let mut req = Request::builder().method(method).uri(path);
+    if let Some(key) = key {
+        req = req.header(header::AUTHORIZATION, format!("Bearer {key}"));
+    }
+    let req = match body {
+        Some(value) => req
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(value.to_string())),
+        None => req.body(Body::empty()),
+    }
+    .expect("request");
+    app.clone().oneshot(req).await.expect("response")
+}
+
+fn bundle_body(id: &str) -> Value {
+    json!({ "bundle": AuditBundle::new(id, "https://example.test", AuditConfig::default()) })
+}
+
+#[tokio::test]
+async fn legacy_audit_routes_are_not_anonymous() {
+    let app = app();
+    assert_eq!(
+        send(&app, Method::GET, "/audit/some-id", None, None)
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        send(
+            &app,
+            Method::POST,
+            "/audit",
+            None,
+            Some(json!({ "url": "https://example.test" }))
+        )
+        .await
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    // A valid key reaches the handler; the fake has no such audit.
+    assert_eq!(
+        send(&app, Method::GET, "/audit/some-id", Some("key-a"), None)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn cross_org_bundle_read_and_delete_are_not_found() {
+    let app = app();
+    let post = send(
+        &app,
+        Method::POST,
+        "/v1/audit-bundles",
+        Some("key-a"),
+        Some(bundle_body("text-id-1")),
+    )
+    .await;
+    assert_eq!(post.status(), StatusCode::OK);
+
+    assert_eq!(
+        send(
+            &app,
+            Method::GET,
+            "/v1/audit-bundles/text-id-1",
+            Some("key-b"),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND,
+        "another tenant must not even see the id exists"
+    );
+    assert_eq!(
+        send(
+            &app,
+            Method::GET,
+            "/v1/audit-bundles/text-id-1",
+            Some("key-a"),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(
+            &app,
+            Method::DELETE,
+            "/v1/audit-bundles/text-id-1",
+            Some("key-b"),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        send(
+            &app,
+            Method::DELETE,
+            "/v1/audit-bundles/text-id-1",
+            Some("key-a"),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[tokio::test]
+async fn batch_creation_refuses_private_targets() {
+    let app = app();
+    let r = send(
+        &app,
+        Method::POST,
+        "/v1/batches",
+        Some("key-a"),
+        Some(json!({ "urls": ["http://127.0.0.1:8080/"] })),
+    )
+    .await;
+    assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn admin_scope_is_separate_from_audit_scope() {
+    async fn status_for(key: &str) -> StatusCode {
+        let router = Router::new()
+            .route(
+                "/v1/admin/organizations",
+                axum::routing::get(|| async { "ok" }),
+            )
+            .route_layer(axum::middleware::from_fn_with_state(
+                admin_auth(Arc::new(OrgKeys)),
+                rgaa_api::routes::auth_middleware,
+            ));
+        send(
+            &router,
+            Method::GET,
+            "/v1/admin/organizations",
+            Some(key),
+            None,
+        )
+        .await
+        .status()
+    }
+    assert_eq!(status_for("admin").await, StatusCode::OK);
+    assert_eq!(status_for("key-a").await, StatusCode::UNAUTHORIZED);
+
+    // And an audit route rejects the admin key when it lacks audit:write.
+    let router = Router::new()
+        .route("/v1/audit-bundles", axum::routing::get(|| async { "ok" }))
+        .route_layer(axum::middleware::from_fn_with_state(
+            audit_auth(Arc::new(OrgKeys)),
+            rgaa_api::routes::auth_middleware,
+        ));
+    assert_eq!(
+        send(
+            &router,
+            Method::GET,
+            "/v1/audit-bundles",
+            Some("admin"),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+}

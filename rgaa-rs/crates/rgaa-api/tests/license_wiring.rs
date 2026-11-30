@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use tower::ServiceExt;
 
 use rgaa_api::batch::{system_clock, BatchRunner, BatchService, InMemoryBatchStore};
-use rgaa_api::routes::ApiKeyValidator;
+use rgaa_api::routes::{ApiKeyValidator, AuthContext};
 use rgaa_api::{apply_resilience, build_app_with_api_keys, classify_route, AppState};
 use rgaa_core::{AuditBundle, AuditConfig, AuditResult, CrawlConfig};
 use rgaa_license::middleware::{enforce, Classification, LicenseLayerState};
@@ -42,8 +42,15 @@ struct Keys;
 
 #[async_trait::async_trait]
 impl ApiKeyValidator for Keys {
-    async fn is_valid(&self, key: &str) -> bool {
-        key == KEY
+    async fn authenticate(&self, key: &str, _required_scope: &str) -> Option<AuthContext> {
+        if key != KEY {
+            return None;
+        }
+        Some(AuthContext {
+            org_id: rgaa_storage::legacy_org_id(),
+            key_id: uuid::Uuid::nil(),
+            scopes: vec!["audit:write".to_string()],
+        })
     }
 }
 
@@ -86,6 +93,49 @@ impl Storage for StubStorage {
     }
     async fn get_bundle_by_audit_id(
         &self,
+        _audit_id: &str,
+    ) -> Result<Option<AuditBundle>, StorageError> {
+        Ok(None)
+    }
+    async fn save_audit_for_org(
+        &self,
+        _org_id: uuid::Uuid,
+        audit: &AuditResult,
+    ) -> Result<String, StorageError> {
+        Ok(audit.audit_id.clone())
+    }
+    async fn get_audit_for_org(
+        &self,
+        _org_id: uuid::Uuid,
+        _id: &str,
+    ) -> Result<Option<AuditResult>, StorageError> {
+        Ok(None)
+    }
+    async fn list_audits_for_org(
+        &self,
+        _org_id: uuid::Uuid,
+        _limit: usize,
+        _offset: usize,
+    ) -> Result<Vec<AuditSummary>, StorageError> {
+        Ok(vec![])
+    }
+    async fn delete_audit_for_org(
+        &self,
+        _org_id: uuid::Uuid,
+        _id: &str,
+    ) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn put_bundle_for_org(
+        &self,
+        _org_id: uuid::Uuid,
+        _bundle: &AuditBundle,
+    ) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn get_bundle_for_org(
+        &self,
+        _org_id: uuid::Uuid,
         _audit_id: &str,
     ) -> Result<Option<AuditBundle>, StorageError> {
         Ok(None)

@@ -2,12 +2,28 @@ pub mod postgres;
 pub mod repository;
 
 pub use postgres::PostgresStorage;
-pub use repository::{hash_api_key, AuditRow, CriterionResultRow, FindingRow, Repository};
+pub use repository::{
+    compute_bundle_hash, hash_api_key, ApiKeyRow, AuditRow, CriterionResultRow, FindingRow,
+    OrganizationRow, Repository,
+};
 
 use async_trait::async_trait;
 use rgaa_core::{AuditBundle, AuditResult};
 use serde_json::Value;
 use sqlx::PgPool;
+use uuid::Uuid;
+
+/// Owner of every pre-tenancy row and of unscoped writers (orchestrator,
+/// CLI, MCP). Mirrored by `003_tenancy.sql`, which gives every `org_id`
+/// column this value as its default. A literal UUID is an identifier, not a
+/// secret, so it is safe to keep in code.
+pub const LEGACY_ORG_ID: &str = "00000000-0000-0000-0000-000000000001";
+
+/// Parsed form of [`LEGACY_ORG_ID`]. Fails only on a programmer error.
+#[must_use]
+pub fn legacy_org_id() -> Uuid {
+    Uuid::parse_str(LEGACY_ORG_ID).expect("LEGACY_ORG_ID is a valid UUID")
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
@@ -43,6 +59,41 @@ pub trait Storage: Send + Sync {
         &self,
         audit_id: &str,
     ) -> Result<Option<AuditBundle>, StorageError>;
+
+    // Tenant-scoped variants. Unlike the legacy methods above, which keep
+    // serving unscoped callers by writing to the legacy organization, each of
+    // these takes the caller's `org_id` and filters on it. A row owned by a
+    // different organization is indistinguishable from a missing row.
+    async fn save_audit_for_org(
+        &self,
+        org_id: Uuid,
+        audit: &AuditResult,
+    ) -> Result<String, StorageError>;
+    async fn get_audit_for_org(
+        &self,
+        org_id: Uuid,
+        id: &str,
+    ) -> Result<Option<AuditResult>, StorageError>;
+    async fn list_audits_for_org(
+        &self,
+        org_id: Uuid,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<AuditSummary>, StorageError>;
+    /// Deletes only when the row belongs to `org_id`. A missing or foreign
+    /// row is reported as [`StorageError::NotFound`] so callers can answer
+    /// 404 without revealing that the id exists in another organization.
+    async fn delete_audit_for_org(&self, org_id: Uuid, id: &str) -> Result<(), StorageError>;
+    async fn put_bundle_for_org(
+        &self,
+        org_id: Uuid,
+        bundle: &AuditBundle,
+    ) -> Result<(), StorageError>;
+    async fn get_bundle_for_org(
+        &self,
+        org_id: Uuid,
+        audit_id: &str,
+    ) -> Result<Option<AuditBundle>, StorageError>;
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -58,6 +109,14 @@ pub struct AuditSummary {
 mod tests {
     use super::*;
     use sqlx::PgPool;
+
+    #[test]
+    fn legacy_org_id_is_a_stable_valid_uuid() {
+        assert_eq!(
+            legacy_org_id().to_string(),
+            "00000000-0000-0000-0000-000000000001"
+        );
+    }
 
     #[tokio::test]
     #[ignore = "requires database"]

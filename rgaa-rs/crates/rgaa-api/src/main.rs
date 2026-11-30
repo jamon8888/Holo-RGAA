@@ -22,6 +22,9 @@ ENVIRONMENT:
     LISTEN_ADDR      Address to bind the HTTP server on (default: 0.0.0.0:3000)
     RGAA_LICENSE_KEY Licence token (else ~/.config/rgaa/license.toml; none = Free tier)
     RGAA_UPGRADE_URL URL returned in 402 responses as `upgrade_url`
+    RGAA_BOOTSTRAP_SECRET One-shot admin secret, accepted only until the first
+                     admin key is issued; unset disables bootstrap (no default)
+    RGAA_API_REQUEST_TIMEOUT_SECS Outbound audit deadline, capped at 600s
 
 Runs until stopped (Ctrl-C or SIGTERM); does not exit on its own once serving.";
 

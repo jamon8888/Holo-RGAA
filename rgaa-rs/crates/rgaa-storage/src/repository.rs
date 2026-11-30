@@ -34,6 +34,7 @@ pub struct CriterionResultRow {
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct FindingRow {
     pub id: Uuid,
+    pub org_id: Uuid,
     /// TEXT column (every write path binds `bundle.audit_id: String`);
     /// serializes identically to the old Uuid in API JSON.
     pub audit_id: String,
@@ -56,12 +57,21 @@ pub struct FindingRow {
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct ApiKeyRow {
     pub id: Uuid,
+    pub org_id: Uuid,
     pub key_hash: String,
     pub name: String,
     pub scopes: Vec<String>,
     pub expires_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub last_used_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct OrganizationRow {
+    pub id: Uuid,
+    pub name: String,
+    pub plan: String,
+    pub created_at: DateTime<Utc>,
 }
 
 #[derive(Clone)]
@@ -202,7 +212,104 @@ impl Repository {
         .bind(expires_at)
         .execute(&self.pool)
         .await?;
+        // A legacy caller can still mint an admin key; either way the
+        // bootstrap secret stops working the moment an admin key exists.
+        if scopes.iter().any(|s| s == "admin:*" || s == "*") {
+            self.consume_bootstrap().await?;
+        }
         Ok((id, key))
+    }
+
+    /// Creates an organization and returns it. Used only by the admin API,
+    /// behind an `admin:*` key or the one-shot bootstrap secret.
+    pub async fn create_organization(
+        &self,
+        name: &str,
+        plan: &str,
+    ) -> anyhow::Result<OrganizationRow> {
+        let row = sqlx::query_as::<_, OrganizationRow>(
+            r#"
+            INSERT INTO organizations (id, name, plan)
+            VALUES ($1, $2, $3)
+            RETURNING id, name, plan, created_at
+            "#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(name)
+        .bind(plan)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(row)
+    }
+
+    pub async fn list_organizations(&self) -> anyhow::Result<Vec<OrganizationRow>> {
+        Ok(sqlx::query_as::<_, OrganizationRow>(
+            "SELECT id, name, plan, created_at FROM organizations ORDER BY created_at, id",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Issues a key owned by `org_id`. The plaintext is returned exactly once
+    /// — only its hash is persisted (see [`hash_api_key`]).
+    pub async fn create_api_key_for_org(
+        &self,
+        org_id: Uuid,
+        name: &str,
+        scopes: &[String],
+        expires_at: Option<DateTime<Utc>>,
+    ) -> anyhow::Result<(Uuid, String)> {
+        let key = Uuid::new_v4().to_string();
+        let key_hash = hash_api_key(&key);
+        let id = Uuid::new_v4();
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            r#"
+            INSERT INTO api_keys (id, org_id, key_hash, name, scopes, expires_at, created_at)
+            VALUES ($1, $2, $3, $4, $5, $6, NOW())
+            "#,
+        )
+        .bind(id)
+        .bind(org_id)
+        .bind(&key_hash)
+        .bind(name)
+        .bind(scopes)
+        .bind(expires_at)
+        .execute(&mut *tx)
+        .await?;
+        if scopes.iter().any(|s| s == "admin:*" || s == "*") {
+            sqlx::query("UPDATE admin_bootstrap SET consumed = TRUE WHERE singleton = TRUE")
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok((id, key))
+    }
+
+    /// Revokes a key. Returns `true` when a key was actually removed.
+    pub async fn revoke_api_key(&self, id: Uuid) -> anyhow::Result<bool> {
+        let result = sqlx::query("DELETE FROM api_keys WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// `true` once any admin key has been issued. The bootstrap secret must
+    /// not come back even if that key is later revoked.
+    pub async fn bootstrap_consumed(&self) -> anyhow::Result<bool> {
+        let consumed: Option<bool> =
+            sqlx::query_scalar("SELECT consumed FROM admin_bootstrap WHERE singleton = TRUE")
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(consumed.unwrap_or(true)) // fail closed if the marker row is missing
+    }
+
+    async fn consume_bootstrap(&self) -> anyhow::Result<()> {
+        sqlx::query("UPDATE admin_bootstrap SET consumed = TRUE WHERE singleton = TRUE")
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     pub async fn get_bundle_by_audit_id(&self, audit_id: &str) -> anyhow::Result<Option<Value>> {
@@ -321,7 +428,7 @@ impl Repository {
         )
         .bind(Uuid::new_v4())
         .bind(audit_id_str)
-        .bind(compute_bundle_hash_static(bundle))
+        .bind(compute_bundle_hash(bundle)?)
         .bind(&bundle.schema_version)
         .fetch_optional(&mut *tx)
         .await?;
@@ -345,14 +452,55 @@ impl Repository {
         limit: i64,
         offset: i64,
     ) -> anyhow::Result<Vec<FindingRow>> {
+        self.list_findings_inner(None, audit_id, status, severity, rule, limit, offset)
+            .await
+    }
+
+    /// Tenant-scoped counterpart of [`Self::list_findings`]. Rows from any
+    /// other organization are invisible, not merely unlabelled.
+    pub async fn list_findings_for_org(
+        &self,
+        org_id: Uuid,
+        audit_id: &str,
+        status: Option<&str>,
+        severity: Option<&str>,
+        rule: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> anyhow::Result<Vec<FindingRow>> {
+        self.list_findings_inner(
+            Some(org_id),
+            audit_id,
+            status,
+            severity,
+            rule,
+            limit,
+            offset,
+        )
+        .await
+    }
+
+    async fn list_findings_inner(
+        &self,
+        org_id: Option<Uuid>,
+        audit_id: &str,
+        status: Option<&str>,
+        severity: Option<&str>,
+        rule: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> anyhow::Result<Vec<FindingRow>> {
         let mut query = String::from(
             r#"
-            SELECT id, audit_id, finding_id, rule, criterion_id, url, target, component_path, status, severity, fingerprint, evidence_kind, evidence_hash, source, details, created_at
+            SELECT id, org_id, audit_id, finding_id, rule, criterion_id, url, target, component_path, status, severity, fingerprint, evidence_kind, evidence_hash, source, details, created_at
             FROM findings
             WHERE audit_id = $1
             "#,
         );
-        let mut param_count = 2;
+        if org_id.is_some() {
+            query.push_str(" AND org_id = $2");
+        }
+        let mut param_count = if org_id.is_some() { 3 } else { 2 };
 
         // Stored statuses are `Debug` names (`Fail`, `NeedsReview`); callers send
         // the API vocabulary (`fail`, `needs_review`). Both sides are normalised
@@ -382,6 +530,9 @@ impl Repository {
         // Audited dynamic SQL: every fragment appended above is a fixed literal
         // and a numeric placeholder; all caller-provided values are bound.
         let mut q = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(audit_id);
+        if let Some(org_id) = org_id {
+            q = q.bind(org_id);
+        }
         if let Some(status) = status {
             q = q.bind(status_key(status));
         }
@@ -465,26 +616,54 @@ fn compute_audit_status(bundle: &rgaa_core::AuditBundle) -> String {
     }
 }
 
-fn compute_bundle_hash_static(bundle: &rgaa_core::AuditBundle) -> String {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
+/// Full-content SHA-256 of a bundle, hex encoded.
+///
+/// Hashing the complete serialized bundle (rather than a hand-picked set of
+/// fields with `DefaultHasher`) means any change to any field produces a new
+/// version hash, and the same bytes always produce the same hash. The
+/// serialization is deterministic: serde derives emit fields in declaration
+/// order and `serde_json` maps are key-sorted unless `preserve_order` is on.
+///
+/// # Errors
+/// Returns [`StorageError::Serialization`] if the bundle cannot be encoded.
+pub fn compute_bundle_hash(bundle: &rgaa_core::AuditBundle) -> Result<String, crate::StorageError> {
+    use sha2::Digest;
+    let bytes = serde_json::to_vec(bundle)?;
+    let digest = sha2::Sha256::digest(&bytes);
+    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
+}
 
-    let mut hasher = DefaultHasher::new();
-    bundle.audit_id.hash(&mut hasher);
-    bundle.url.hash(&mut hasher);
-    bundle.schema_version.hash(&mut hasher);
-    for f in &bundle.findings {
-        f.id.hash(&mut hasher);
-        f.rule.hash(&mut hasher);
-        let status_str = match &f.status {
-            rgaa_core::CriterionStatus::Pass => "Pass",
-            rgaa_core::CriterionStatus::Fail => "Fail",
-            rgaa_core::CriterionStatus::NotApplicable => "NotApplicable",
-            rgaa_core::CriterionStatus::Error => "Error",
-            rgaa_core::CriterionStatus::NeedsReview => "NeedsReview",
-            rgaa_core::CriterionStatus::NotTested => "NotTested",
-        };
-        status_str.hash(&mut hasher);
+#[cfg(test)]
+mod hash_tests {
+    use super::*;
+    use rgaa_core::{AuditBundle, AuditConfig};
+
+    fn bundle() -> AuditBundle {
+        AuditBundle::new("text-id-1", "https://example.test", AuditConfig::default())
     }
-    format!("{:x}", hasher.finish())
+
+    #[test]
+    fn bundle_hash_is_a_64_hex_sha256_of_the_full_content() {
+        let hash = compute_bundle_hash(&bundle()).expect("hash");
+        assert_eq!(hash.len(), 64);
+        assert!(hash.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(hash, compute_bundle_hash(&bundle()).expect("hash"));
+    }
+
+    #[test]
+    fn changing_a_field_outside_the_old_hash_inputs_changes_the_hash() {
+        let mut a = bundle();
+        let mut b = bundle();
+        b.summary.passed = 42; // ignored by the old partial DefaultHasher
+        assert_ne!(
+            compute_bundle_hash(&a).expect("hash"),
+            compute_bundle_hash(&b).expect("hash")
+        );
+
+        a.url = "https://other.test".to_string();
+        assert_ne!(
+            compute_bundle_hash(&bundle()).expect("hash"),
+            compute_bundle_hash(&a).expect("hash")
+        );
+    }
 }

@@ -12,7 +12,7 @@
 
 use async_trait::async_trait;
 use axum::{
-    extract::{Path, State},
+    extract::{Extension, Path, State},
     http::{HeaderName, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -101,6 +101,11 @@ pub struct UrlProgress {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BatchRecord {
     pub batch_id: String,
+    /// Owner of the batch. Defaulted for records written before tenancy;
+    /// every request through the real router overwrites it with the
+    /// authenticated caller's organization.
+    #[serde(default = "rgaa_storage::legacy_org_id")]
+    pub org_id: uuid::Uuid,
     pub state: BatchState,
     pub created_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
@@ -126,6 +131,7 @@ impl BatchRecord {
     ) -> Self {
         Self {
             batch_id,
+            org_id: rgaa_storage::legacy_org_id(),
             state: BatchState::Running,
             created_at: now,
             expires_at: now + ChronoDuration::hours(BATCH_TTL_HOURS),
@@ -344,11 +350,12 @@ impl BatchStore for PostgresBatchStore {
     async fn insert(&self, record: &BatchRecord) -> Result<(), BatchStoreError> {
         let json = serde_json::to_value(record).map_err(store_err)?;
         sqlx::query(
-            "INSERT INTO audit_batches (batch_id, record, created_at, expires_at) \
-             VALUES ($1, $2, $3, $4)",
+            "INSERT INTO audit_batches (batch_id, record, org_id, created_at, expires_at) \
+             VALUES ($1, $2, $3, $4, $5)",
         )
         .bind(&record.batch_id)
         .bind(json)
+        .bind(record.org_id)
         .bind(record.created_at)
         .bind(record.expires_at)
         .execute(&self.pool)
@@ -654,6 +661,15 @@ fn first_duplicate(urls: &[String]) -> Option<&str> {
         .map(String::as_str)
 }
 
+/// Organization of the caller, or the legacy organization when the batch
+/// router is served standalone (as the state-machine tests do). Through the
+/// real app the `AuthContext` is always present.
+fn batch_org(auth: &Option<Extension<crate::routes::AuthContext>>) -> uuid::Uuid {
+    auth.as_ref()
+        .map(|Extension(ctx)| ctx.org_id)
+        .unwrap_or_else(rgaa_storage::legacy_org_id)
+}
+
 /// Licence headers computed by a handler that metered its own request.
 ///
 /// The route-level licence layer runs before the handler and writes its own
@@ -693,8 +709,19 @@ pub async fn restore_handler_license_headers(
 
 pub async fn create_batch(
     State(service): State<BatchService>,
+    auth: Option<Extension<crate::routes::AuthContext>>,
     Json(payload): Json<CreateBatchRequest>,
 ) -> Response {
+    // URL validation runs on the wired (authenticated) router. Serving this
+    // router standalone is a test seam for the state machine, not a public
+    // listener, so it needs neither auth nor DNS-based SSRF checks.
+    if auth.is_some() {
+        for url in &payload.urls {
+            if crate::routes::validate_audit_url(url).await.is_err() {
+                return bad_request("url is not an allowed audit target").into_response();
+            }
+        }
+    }
     if payload.urls.is_empty() {
         return bad_request("urls must not be empty").into_response();
     }
@@ -745,12 +772,13 @@ pub async fn create_batch(
     if let Some(audit_type) = payload.audit_type {
         config.audit_type = audit_type;
     }
-    let record = BatchRecord::new(
+    let mut record = BatchRecord::new(
         uuid::Uuid::new_v4().to_string(),
         payload.urls.clone(),
         config,
         now,
     );
+    record.org_id = batch_org(&auth);
 
     // Units admitted above stay consumed if the insert fails (documented in
     // docs/plugin-integration.md): usage is never refunded, so a reported
@@ -938,9 +966,13 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
 
 pub async fn get_batch_status(
     State(service): State<BatchService>,
+    auth: Option<Extension<crate::routes::AuthContext>>,
     Path(batch_id): Path<String>,
 ) -> Result<Json<BatchStatusResponse>, StatusCode> {
     let record = service.load_live(&batch_id).await?;
+    if record.org_id != batch_org(&auth) {
+        return Err(StatusCode::NOT_FOUND);
+    }
 
     let completed = count_state(&record, UrlState::Completed);
     let failed = count_state(&record, UrlState::Failed);
@@ -962,9 +994,13 @@ pub async fn get_batch_status(
 
 pub async fn get_batch_results(
     State(service): State<BatchService>,
+    auth: Option<Extension<crate::routes::AuthContext>>,
     Path(batch_id): Path<String>,
 ) -> Result<Json<BatchResultsResponse>, StatusCode> {
     let record = service.load_live(&batch_id).await?;
+    if record.org_id != batch_org(&auth) {
+        return Err(StatusCode::NOT_FOUND);
+    }
 
     if record.state != BatchState::Completed {
         // 409, not an empty 200: these are the *final* aggregated results,

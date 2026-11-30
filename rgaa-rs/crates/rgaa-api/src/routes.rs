@@ -1,16 +1,68 @@
 use axum::{
-    extract::{Path, Query, State},
+    extract::{Extension, Path, Query, State},
     http::{HeaderMap, StatusCode},
     Json,
 };
 use serde::{Deserialize, Serialize};
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
+use subtle::ConstantTimeEq;
+use uuid::Uuid;
 
 use rgaa_core::{AuditBundle, AuditResult, AuditType, CrawlConfig, RgaaCriteria};
 use rgaa_remediation::RemediationPolicy;
-use rgaa_storage::Repository;
+use rgaa_storage::{legacy_org_id, OrganizationRow, Repository, StorageError};
 
 use crate::AppState;
+
+pub const ADMIN_SCOPE: &str = "admin:*";
+pub const AUDIT_SCOPE: &str = "audit:write";
+pub const BOOTSTRAP_SECRET_ENV: &str = "RGAA_BOOTSTRAP_SECRET";
+
+/// Identity carried from authentication to every handler.
+///
+/// `org_id` is the tenant boundary: no handler may read or write a row whose
+/// owner differs from it. `key_id` is `nil` for the bootstrap secret, which
+/// is not a stored key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthContext {
+    pub org_id: Uuid,
+    pub key_id: Uuid,
+    pub scopes: Vec<String>,
+}
+
+impl AuthContext {
+    #[must_use]
+    pub fn has_scope(&self, required: &str) -> bool {
+        self.scopes
+            .iter()
+            .any(|s| s == required || s == "*" || (required == ADMIN_SCOPE && s == ADMIN_SCOPE))
+    }
+}
+
+/// State for [`auth_middleware`]: which validator to use and which scope the
+/// route requires.
+#[derive(Clone)]
+pub struct AuthState {
+    pub validator: Arc<dyn ApiKeyValidator>,
+    pub required_scope: &'static str,
+}
+
+#[must_use]
+pub fn audit_auth(validator: Arc<dyn ApiKeyValidator>) -> AuthState {
+    AuthState {
+        validator,
+        required_scope: AUDIT_SCOPE,
+    }
+}
+
+#[must_use]
+pub fn admin_auth(validator: Arc<dyn ApiKeyValidator>) -> AuthState {
+    AuthState {
+        validator,
+        required_scope: ADMIN_SCOPE,
+    }
+}
 
 #[derive(Deserialize)]
 pub struct AuditRequest {
@@ -66,12 +118,15 @@ pub struct CriteriaResponse {
     pub classification: String,
 }
 
-/// `POST /audit` — deprecated, unauthenticated and not licence-checked (#87);
-/// see the note on `legacy_routes` in [`crate::build_app_with_api_keys`].
+/// `POST /audit` — deprecated and not licence-checked (#87), but authenticated
+/// and tenant-scoped: an unauthenticated caller can no longer spend LLM
+/// budget, and one tenant cannot read another's result through this route.
 pub async fn run_audit(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Json(payload): Json<AuditRequest>,
 ) -> Result<Json<AuditResponse>, StatusCode> {
+    validate_audit_url(&payload.url).await?;
     let config = CrawlConfig {
         audit_type: payload.audit_type,
         ..CrawlConfig::default()
@@ -82,9 +137,18 @@ pub async fn run_audit(
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
+    // The orchestrator saves through the unscoped Storage seam (it has no
+    // notion of tenants). Re-claim the row for this caller's organization
+    // before returning it, so the summary read below is tenant-scoped too.
+    state
+        .storage
+        .save_audit_for_org(auth.org_id, &result)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
     if let Some(storage) = state
         .storage
-        .get_audit(&result.audit_id)
+        .get_audit_for_org(auth.org_id, &result.audit_id)
         .await
         .ok()
         .flatten()
@@ -95,14 +159,16 @@ pub async fn run_audit(
     Ok(Json(AuditResponse::from(result)))
 }
 
-/// `GET /audit/:id` — deprecated, unauthenticated and not licence-checked (#87).
+/// `GET /audit/:id` — deprecated and not licence-checked (#87), but now
+/// authenticated and tenant-scoped. Another tenant's id is a 404.
 pub async fn get_audit(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Path(audit_id): Path<String>,
 ) -> Result<Json<AuditResponse>, StatusCode> {
     state
         .storage
-        .get_audit(&audit_id)
+        .get_audit_for_org(auth.org_id, &audit_id)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .map(|r| Json(AuditResponse::from(r)))
@@ -275,51 +341,116 @@ pub struct PolicyEvaluateResponse {
     pub counts: rgaa_remediation::PolicyCounts,
 }
 
-/// Validates the Bearer key of a `/v1` request.
+/// Validates the Bearer key of a request and returns the caller's identity.
 ///
-/// A seam rather than a direct `Repository` call so the route wiring
-/// (auth before licence, which routes are exempt) can be tested without a
-/// Postgres database. Production uses [`StorageApiKeys`].
+/// A seam rather than a direct `Repository` call so route wiring and tenant
+/// isolation can be tested without Postgres. Production uses
+/// [`StorageApiKeys`].
 #[async_trait::async_trait]
 pub trait ApiKeyValidator: Send + Sync {
-    /// `true` when `key` exists, has not expired and carries the
-    /// `audit:write` scope (or `*`).
-    async fn is_valid(&self, key: &str) -> bool;
+    /// `Some(context)` only when `key` is live, carries `required_scope` and
+    /// belongs to an organization. The context is what handlers use to scope
+    /// every read and write — a bare `bool` cannot express ownership.
+    async fn authenticate(&self, key: &str, required_scope: &str) -> Option<AuthContext>;
 }
 
-/// The `api_keys` table, through [`Repository::validate_api_key`].
+/// The `api_keys` table plus the one-shot bootstrap secret, through
+/// [`Repository`].
 pub struct StorageApiKeys {
     storage: Arc<dyn rgaa_storage::Storage>,
+    bootstrap_secret: Option<String>,
 }
 
 impl StorageApiKeys {
     #[must_use]
     pub fn new(storage: Arc<dyn rgaa_storage::Storage>) -> Self {
-        Self { storage }
+        Self::with_bootstrap(
+            storage,
+            std::env::var(BOOTSTRAP_SECRET_ENV)
+                .ok()
+                .filter(|s| !s.is_empty()),
+        )
     }
+
+    /// Injectable bootstrap secret for tests; production uses [`Self::new`],
+    /// which reads `RGAA_BOOTSTRAP_SECRET`. An absent secret means the
+    /// bootstrap path is simply disabled — there is no built-in default.
+    #[must_use]
+    pub fn with_bootstrap(
+        storage: Arc<dyn rgaa_storage::Storage>,
+        bootstrap_secret: Option<String>,
+    ) -> Self {
+        Self {
+            storage,
+            bootstrap_secret,
+        }
+    }
+}
+
+/// Constant-time comparison of secrets, so a wrong bootstrap secret does not
+/// leak its length or prefix through response timing.
+#[must_use]
+pub fn secret_matches(provided: &str, configured: &str) -> bool {
+    let a = provided.as_bytes();
+    let b = configured.as_bytes();
+    // HMAC/tag comparisons in `subtle` require equal lengths; hash both first
+    // so the comparison itself is length-independent.
+    use sha2::{Digest, Sha256};
+    let ha = Sha256::digest(a);
+    let hb = Sha256::digest(b);
+    bool::from(ha.ct_eq(&hb))
+}
+
+/// Bootstrap is usable only while no admin key has ever been issued.
+#[must_use]
+pub fn bootstrap_allowed(expected: Option<&str>, provided: &str, consumed: bool) -> bool {
+    if consumed {
+        return false;
+    }
+    expected.is_some_and(|secret| secret_matches(provided, secret))
 }
 
 #[async_trait::async_trait]
 impl ApiKeyValidator for StorageApiKeys {
-    async fn is_valid(&self, key: &str) -> bool {
+    async fn authenticate(&self, key: &str, required_scope: &str) -> Option<AuthContext> {
         let repo = Repository::new(self.storage.pool());
-        match repo.validate_api_key(key, "audit:write").await {
-            Ok(row) => row.is_some(),
+        if required_scope == ADMIN_SCOPE
+            && bootstrap_allowed(
+                self.bootstrap_secret.as_deref(),
+                key,
+                matches!(repo.bootstrap_consumed().await, Ok(true) | Err(_)),
+            )
+        {
+            return Some(AuthContext {
+                org_id: legacy_org_id(),
+                key_id: Uuid::nil(),
+                scopes: vec![ADMIN_SCOPE.to_string()],
+            });
+        }
+
+        match repo.validate_api_key(key, required_scope).await {
+            Ok(Some(row)) => Some(AuthContext {
+                org_id: row.org_id,
+                key_id: row.id,
+                scopes: row.scopes,
+            }),
+            Ok(None) => None,
             Err(e) => {
                 // Refused (401) either way, but a DB outage must not look
                 // like a wrong key in the logs.
                 tracing::error!(error = %e, "API key validation failed");
-                false
+                None
             }
         }
     }
 }
 
-// Authentication middleware
+/// Authenticates the Bearer key, then inserts the resulting [`AuthContext`]
+/// into the request so downstream handlers can scope their storage calls.
 pub async fn auth_middleware(
-    State(api_keys): State<Arc<dyn ApiKeyValidator>>,
+    State(state): State<AuthState>,
     headers: HeaderMap,
-    request: axum::http::Request<axum::body::Body>,
+    mut request: axum::http::Request<axum::body::Body>,
     next: axum::middleware::Next,
 ) -> Result<axum::response::Response, StatusCode> {
     let api_key = headers
@@ -328,7 +459,12 @@ pub async fn auth_middleware(
         .and_then(|h| h.strip_prefix("Bearer "));
 
     if let Some(key) = api_key {
-        if api_keys.is_valid(key).await {
+        if let Some(context) = state
+            .validator
+            .authenticate(key, state.required_scope)
+            .await
+        {
+            request.extensions_mut().insert(context);
             return Ok(next.run(request).await);
         }
     }
@@ -336,16 +472,204 @@ pub async fn auth_middleware(
     Err(StatusCode::UNAUTHORIZED)
 }
 
+fn map_storage_error(error: StorageError) -> StatusCode {
+    match error {
+        StorageError::NotFound(_) => StatusCode::NOT_FOUND,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+// ---- outbound URL guard (SSRF) -------------------------------------------
+
+/// Longest URL accepted for an audit. Longer values are refused before any
+/// DNS lookup or crawl work.
+pub const MAX_AUDIT_URL_LEN: usize = 2048;
+
+/// `true` for every address that must never be reached from an audit: loopback,
+/// RFC1918 and unique-local, link-local (which includes the 169.254.169.254
+/// cloud metadata endpoint), unspecified, multicast, CGNAT, benchmarking and
+/// IPv4-mapped/6to4/NAT64 encodings of any of those.
+pub fn is_forbidden_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_forbidden_v4(v4),
+        IpAddr::V6(v6) => {
+            if v6.is_unspecified()
+                || v6.is_loopback()
+                || v6.is_multicast()
+                || v6.is_unique_local()
+                || v6.is_unicast_link_local()
+            {
+                return true;
+            }
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_forbidden_v4(mapped);
+            }
+            // 6to4 (2002::/16) and NAT64 (64:ff9b::/96) embed an IPv4 address;
+            // rejecting by prefix is enough here because the embedded value
+            // cannot turn a public IPv6 host into a private target by itself.
+            let seg = v6.segments();
+            seg[0] == 0x2002 || (seg[0] == 0x0064 && seg[1] == 0xff9b)
+        }
+    }
+}
+
+fn is_forbidden_v4(v4: Ipv4Addr) -> bool {
+    let o = v4.octets();
+    v4.is_private()
+        || v4.is_loopback()
+        || v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_multicast()
+        || v4.is_broadcast()
+        || o[0] == 100 && (0x40..=0x7f).contains(&o[1]) // CGNAT 100.64/10
+        || o[0] == 198 && (o[1] == 18 || o[1] == 19) // benchmarking 198.18/15
+        || o[0] == 192 && o[1] == 0 && o[2] == 0 // IETF protocol assignments
+        || o[0] == 192 && o[1] == 0 && o[2] == 2 // documentation
+        || o[0] >= 240 // reserved / class E
+}
+
+fn forbidden_domain(host: &str) -> bool {
+    let lower = host.to_ascii_lowercase();
+    let lower = lower.trim_end_matches('.');
+    lower.is_empty()
+        || lower == "localhost"
+        || lower.ends_with(".localhost")
+        || lower.ends_with(".local")
+        || lower.ends_with(".internal")
+        || lower == "metadata"
+        || lower.starts_with("metadata.")
+}
+
+/// Validates a URL that the server itself will fetch (legacy `/audit` and
+/// every URL of `/v1/batches`). Rejects anything but plain http(s), strips
+/// userinfo, and resolves the host to refuse private/loopback/link-local/
+/// metadata targets. Resolution is part of validation: a hostname that does
+/// not resolve is refused rather than handed to the crawler.
+///
+/// This is a 400, not a 500: the caller supplied an unreachable or forbidden
+/// target. A `url::Url` parse failure is the same class of user error.
+pub async fn validate_audit_url(raw: &str) -> Result<(), StatusCode> {
+    if raw.is_empty() || raw.len() > MAX_AUDIT_URL_LEN {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let parsed = url::Url::parse(raw).map_err(|_| StatusCode::BAD_REQUEST)?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let port = parsed
+        .port_or_known_default()
+        .ok_or(StatusCode::BAD_REQUEST)?;
+
+    match parsed.host() {
+        Some(url::Host::Ipv4(v4)) => {
+            if is_forbidden_ip(IpAddr::V4(v4)) {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+        }
+        Some(url::Host::Ipv6(v6)) => {
+            if is_forbidden_ip(IpAddr::V6(v6)) {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+        }
+        Some(url::Host::Domain(host)) => {
+            if forbidden_domain(host) {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            // `lookup_host` resolves via the system resolver without making
+            // a request to the target. Fail closed on any resolution error.
+            let mut addresses = tokio::net::lookup_host((host, port))
+                .await
+                .map_err(|_| StatusCode::BAD_REQUEST)?;
+            let mut saw_one = false;
+            while let Some(addr) = addresses.next() {
+                saw_one = true;
+                if is_forbidden_ip(addr.ip()) {
+                    return Err(StatusCode::BAD_REQUEST);
+                }
+            }
+            if !saw_one {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+        }
+        None => return Err(StatusCode::BAD_REQUEST),
+    }
+    Ok(())
+}
+
+// ---- incoming bundle validation ------------------------------------------
+
+pub const MAX_BUNDLE_ID_LEN: usize = 256;
+pub const MAX_SCHEMA_VERSION_LEN: usize = 64;
+pub const MAX_BUNDLE_FINDINGS: usize = 10_000;
+pub const MAX_BUNDLE_CHECKPOINTS: usize = 10_000;
+
+/// Structural validation for an uploaded [`AuditBundle`]. The stored id stays
+/// a caller-chosen string (text primary key), but it must be a usable,
+/// finite identifier rather than an empty or control-character value that
+/// would break paths and logs.
+pub fn validate_bundle(bundle: &AuditBundle) -> Result<(), StatusCode> {
+    let id = bundle.audit_id.as_str();
+    if id.is_empty()
+        || id.len() > MAX_BUNDLE_ID_LEN
+        || id.chars().any(|c| c.is_control())
+        || bundle.schema_version.is_empty()
+        || bundle.schema_version.len() > MAX_SCHEMA_VERSION_LEN
+        || bundle.url.is_empty()
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    if bundle.findings.len() > MAX_BUNDLE_FINDINGS
+        || bundle.checkpoints.len() > MAX_BUNDLE_CHECKPOINTS
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    if bundle
+        .findings
+        .iter()
+        .any(|f| f.id.is_empty() || f.id.chars().any(char::is_control))
+        || bundle
+            .checkpoints
+            .iter()
+            .any(|c| c.checkpoint_id.is_empty() || c.checkpoint_id.chars().any(char::is_control))
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    // (audit_id, finding_id) and (audit_id, checkpoint_id) are unique keys; a
+    // duplicate in one request would make the upsert order-dependent.
+    let mut finding_ids = std::collections::HashSet::with_capacity(bundle.findings.len());
+    if !bundle
+        .findings
+        .iter()
+        .all(|f| finding_ids.insert(f.id.as_str()))
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let mut checkpoint_ids = std::collections::HashSet::with_capacity(bundle.checkpoints.len());
+    if !bundle
+        .checkpoints
+        .iter()
+        .all(|c| checkpoint_ids.insert(c.checkpoint_id.as_str()))
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    Ok(())
+}
+
 // Bundle handlers
 pub async fn create_audit_bundle(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Json(payload): Json<CreateBundleRequest>,
 ) -> Result<Json<BundleResponse>, StatusCode> {
+    validate_bundle(&payload.bundle)?;
     state
         .storage
-        .put_bundle(&payload.bundle)
+        .put_bundle_for_org(auth.org_id, &payload.bundle)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(map_storage_error)?;
 
     Ok(Json(BundleResponse {
         audit_id: payload.bundle.audit_id.clone(),
@@ -356,11 +680,12 @@ pub async fn create_audit_bundle(
 
 pub async fn get_audit_bundle(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Path(id): Path<String>,
 ) -> Result<Json<AuditBundle>, StatusCode> {
     state
         .storage
-        .get_bundle_by_audit_id(&id)
+        .get_bundle_for_org(auth.org_id, &id)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .map(Json)
@@ -369,6 +694,7 @@ pub async fn get_audit_bundle(
 
 pub async fn list_audit_bundles(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListBundlesQuery>,
 ) -> Result<Json<ListBundlesResponse>, StatusCode> {
     let limit = query.limit.unwrap_or(50);
@@ -376,7 +702,7 @@ pub async fn list_audit_bundles(
 
     let rows = state
         .storage
-        .list_audits(limit, offset)
+        .list_audits_for_org(auth.org_id, limit, offset)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
@@ -403,31 +729,32 @@ pub async fn list_audit_bundles(
 
 pub async fn delete_audit_bundle(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, StatusCode> {
-    let uuid = uuid::Uuid::parse_str(&id).map_err(|_| StatusCode::BAD_REQUEST)?;
+    // Audit ids are caller-chosen TEXT, not UUIDs. Parsing here used to
+    // reject ids that were perfectly valid in storage.
     state
         .storage
-        .delete_audit(&uuid.to_string())
+        .delete_audit_for_org(auth.org_id, &id)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(map_storage_error)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn list_findings(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListFindingsQuery>,
 ) -> Result<Json<FindingsResponse>, StatusCode> {
-    // No UUID gate: `findings.audit_id` is TEXT and bundles are written with
-    // whatever `AuditBundle::audit_id` string they carry, so parsing here
-    // rejected audits that are stored and readable.
     let audit_id = query.audit_id.as_str();
     let limit = query.limit.unwrap_or(100) as i64;
     let offset = query.offset.unwrap_or(0) as i64;
 
     let repo = Repository::new(state.storage.pool());
     let findings = repo
-        .list_findings(
+        .list_findings_for_org(
+            auth.org_id,
             audit_id,
             query.status.as_deref(),
             query.severity.as_deref(),
@@ -443,21 +770,20 @@ pub async fn list_findings(
 
 pub async fn evaluate_policy(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Json(payload): Json<PolicyEvaluateRequest>,
 ) -> Result<Json<PolicyEvaluateResponse>, StatusCode> {
+    validate_bundle(&payload.bundle)?;
     let policy = RemediationPolicy::default();
     let baseline = if let Some(baseline_id) = payload.baseline_audit_id {
-        let uuid = uuid::Uuid::parse_str(&baseline_id).ok();
-        if let Some(id) = uuid {
-            state
-                .storage
-                .get_bundle_by_audit_id(&id.to_string())
-                .await
-                .ok()
-                .flatten()
-        } else {
-            None
-        }
+        // Text ids again: no UUID parsing. A baseline from another tenant is
+        // simply not found and policy evaluation proceeds without it.
+        state
+            .storage
+            .get_bundle_for_org(auth.org_id, &baseline_id)
+            .await
+            .ok()
+            .flatten()
     } else {
         None
     };
@@ -469,4 +795,284 @@ pub async fn evaluate_policy(
         warnings: result.warnings,
         counts: result.counts,
     }))
+}
+
+// ---- admin API ------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct CreateOrganizationRequest {
+    pub name: String,
+    #[serde(default = "default_plan")]
+    pub plan: String,
+}
+
+fn default_plan() -> String {
+    "free".to_string()
+}
+
+#[derive(Serialize)]
+pub struct OrganizationResponse {
+    pub id: Uuid,
+    pub name: String,
+    pub plan: String,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+impl From<OrganizationRow> for OrganizationResponse {
+    fn from(row: OrganizationRow) -> Self {
+        Self {
+            id: row.id,
+            name: row.name,
+            plan: row.plan,
+            created_at: row.created_at,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct ListOrganizationsResponse {
+    pub organizations: Vec<OrganizationResponse>,
+}
+
+#[derive(Deserialize)]
+pub struct IssueKeyRequest {
+    pub name: String,
+    pub scopes: Vec<String>,
+    #[serde(default)]
+    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+#[derive(Serialize)]
+pub struct IssuedKeyResponse {
+    pub id: Uuid,
+    pub org_id: Uuid,
+    pub name: String,
+    pub scopes: Vec<String>,
+    /// Plaintext key, shown exactly once. The database only stores its hash.
+    pub key: String,
+    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// `POST /v1/admin/organizations` — requires `admin:*`.
+pub async fn create_organization(
+    State(state): State<AppState>,
+    Extension(_auth): Extension<AuthContext>,
+    Json(payload): Json<CreateOrganizationRequest>,
+) -> Result<(StatusCode, Json<OrganizationResponse>), StatusCode> {
+    let name = payload.name.trim();
+    if name.is_empty() || name.len() > 256 || payload.plan.len() > 64 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let repo = Repository::new(state.storage.pool());
+    let row = repo
+        .create_organization(name, &payload.plan)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok((StatusCode::CREATED, Json(row.into())))
+}
+
+/// `GET /v1/admin/organizations` — requires `admin:*`.
+pub async fn list_organizations(
+    State(state): State<AppState>,
+    Extension(_auth): Extension<AuthContext>,
+) -> Result<Json<ListOrganizationsResponse>, StatusCode> {
+    let repo = Repository::new(state.storage.pool());
+    let organizations = repo
+        .list_organizations()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .into_iter()
+        .map(OrganizationResponse::from)
+        .collect();
+    Ok(Json(ListOrganizationsResponse { organizations }))
+}
+
+/// `POST /v1/admin/organizations/:org_id/keys` — requires `admin:*`.
+pub async fn issue_api_key(
+    State(state): State<AppState>,
+    Extension(_auth): Extension<AuthContext>,
+    Path(org_id): Path<Uuid>,
+    Json(payload): Json<IssueKeyRequest>,
+) -> Result<(StatusCode, Json<IssuedKeyResponse>), StatusCode> {
+    let name = payload.name.trim();
+    if name.is_empty()
+        || name.len() > 256
+        || payload.scopes.is_empty()
+        || payload.scopes.iter().any(|s| s.is_empty() || s.len() > 64)
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let repo = Repository::new(state.storage.pool());
+    let (id, key) = repo
+        .create_api_key_for_org(org_id, name, &payload.scopes, payload.expires_at)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(IssuedKeyResponse {
+            id,
+            org_id,
+            name: name.to_string(),
+            scopes: payload.scopes,
+            key,
+            expires_at: payload.expires_at,
+        }),
+    ))
+}
+
+/// `DELETE /v1/admin/keys/:key_id` — requires `admin:*`.
+pub async fn revoke_api_key(
+    State(state): State<AppState>,
+    Extension(_auth): Extension<AuthContext>,
+    Path(key_id): Path<Uuid>,
+) -> Result<StatusCode, StatusCode> {
+    let repo = Repository::new(state.storage.pool());
+    if repo
+        .revoke_api_key(key_id)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(StatusCode::NOT_FOUND)
+    }
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+    use rgaa_core::AuditConfig;
+
+    #[test]
+    fn scopes_are_checked_with_admin_wildcard() {
+        let ctx = AuthContext {
+            org_id: legacy_org_id(),
+            key_id: Uuid::nil(),
+            scopes: vec![ADMIN_SCOPE.to_string()],
+        };
+        assert!(ctx.has_scope(ADMIN_SCOPE));
+        assert!(!ctx.has_scope(AUDIT_SCOPE));
+        let wildcard = AuthContext {
+            scopes: vec!["*".to_string()],
+            ..ctx
+        };
+        assert!(wildcard.has_scope(ADMIN_SCOPE));
+        assert!(wildcard.has_scope(AUDIT_SCOPE));
+    }
+
+    #[test]
+    fn bootstrap_secret_is_compared_in_constant_time_and_is_one_shot() {
+        assert!(secret_matches("secret-a", "secret-a"));
+        assert!(!secret_matches("secret-a", "secret-b"));
+        assert!(!secret_matches("a", "a-longer-secret"));
+        assert!(bootstrap_allowed(Some("s3cret"), "s3cret", false));
+        assert!(!bootstrap_allowed(Some("s3cret"), "wrong", false));
+        assert!(!bootstrap_allowed(None, "s3cret", false));
+        assert!(!bootstrap_allowed(Some("s3cret"), "s3cret", true));
+    }
+
+    #[test]
+    fn forbidden_ip_set_covers_loopback_private_linklocal_and_metadata() {
+        for ip in [
+            "127.0.0.1",
+            "10.0.0.1",
+            "172.16.5.4",
+            "192.168.1.1",
+            "169.254.169.254", // cloud metadata
+            "100.64.0.1",      // CGNAT
+            "198.18.0.1",      // benchmarking
+            "0.0.0.0",
+            "224.0.0.1",
+            "240.0.0.1",
+            "::1",
+            "fc00::1",
+            "fe80::1",
+            "::ffff:127.0.0.1", // IPv4-mapped loopback
+            "2002:7f00:1::1",   // 6to4 loopback
+        ] {
+            assert!(is_forbidden_ip(ip.parse().unwrap()), "{ip} must be blocked");
+        }
+        for ip in ["93.184.216.34", "2606:4700::1111"] {
+            assert!(
+                !is_forbidden_ip(ip.parse().unwrap()),
+                "{ip} must be allowed"
+            );
+        }
+    }
+
+    #[test]
+    fn hostnames_that_only_resolve_locally_are_blocked_by_name() {
+        for host in [
+            "localhost",
+            "foo.localhost",
+            "printer.local",
+            "service.internal",
+            "metadata.google.internal",
+        ] {
+            assert!(forbidden_domain(host), "{host} must be blocked");
+        }
+        assert!(!forbidden_domain("example.org"));
+    }
+
+    #[tokio::test]
+    async fn audit_url_guard_rejects_non_http_and_local_targets() {
+        for url in [
+            "file:///etc/passwd",
+            "ftp://example.org/file",
+            "https://user:pass@example.org/",
+            "http://127.0.0.1:8080/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[::1]/",
+            "http://localhost/",
+            "not a url",
+        ] {
+            assert_eq!(
+                validate_audit_url(url).await,
+                Err(StatusCode::BAD_REQUEST),
+                "{url} must be refused"
+            );
+        }
+    }
+
+    fn test_bundle() -> AuditBundle {
+        let mut bundle =
+            AuditBundle::new("text-id", "https://example.test", AuditConfig::default());
+        bundle.schema_version = "1.0".to_string();
+        bundle
+    }
+
+    #[test]
+    fn bundle_validation_accepts_a_plain_bundle() {
+        assert_eq!(validate_bundle(&test_bundle()), Ok(()));
+    }
+
+    #[test]
+    fn bundle_validation_rejects_control_characters_and_duplicate_children() {
+        use rgaa_core::{CheckpointResult, CriterionStatus, Finding};
+        let mut bundle = test_bundle();
+        bundle.audit_id = "bad\nid".to_string();
+        assert_eq!(validate_bundle(&bundle), Err(StatusCode::BAD_REQUEST));
+
+        let mut bundle = test_bundle();
+        bundle.audit_id = String::new();
+        assert_eq!(validate_bundle(&bundle), Err(StatusCode::BAD_REQUEST));
+
+        let mut bundle = test_bundle();
+        let finding = Finding::new("f1");
+        bundle.findings.push(finding.clone());
+        bundle.findings.push(finding);
+        assert_eq!(validate_bundle(&bundle), Err(StatusCode::BAD_REQUEST));
+
+        let mut bundle = test_bundle();
+        let cp = CheckpointResult {
+            checkpoint_id: "cp-1".into(),
+            criterion_id: "1.1".into(),
+            status: CriterionStatus::Fail,
+            evidence: Vec::new(),
+            summary: "nope".into(),
+        };
+        bundle.checkpoints.push(cp.clone());
+        bundle.checkpoints.push(cp);
+        assert_eq!(validate_bundle(&bundle), Err(StatusCode::BAD_REQUEST));
+    }
 }

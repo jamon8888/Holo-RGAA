@@ -142,6 +142,11 @@ pub fn validate_automatic_verdict_coverage(
             missing.push(id.to_owned());
             continue;
         };
+        if result.review_events.last().is_some()
+            && rgaa_report::verified_status_for(result).is_some()
+        {
+            continue;
+        }
         let mut complete = !duplicate_ids.contains(id);
         if let Some(test_map) = RgaaCatalog::tests(id) {
             let mut has_complete_route = false;
@@ -557,6 +562,18 @@ fn outcome_after_persistence<T, E: std::fmt::Display>(
     }
 }
 
+fn format_persistence_failures(failures: &[(String, String)]) -> String {
+    format!(
+        "batch could not persist {} audit(s): {}",
+        failures.len(),
+        failures
+            .iter()
+            .map(|(url, error)| format!("{url}: {error}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
 fn pages_have_complete_automatic_coverage(pages: &[PageResult], audit_type: AuditType) -> bool {
     !pages.is_empty()
         && pages
@@ -853,8 +870,13 @@ impl Orchestrator {
         config: &CrawlConfig,
         observer: BatchObserver,
     ) -> Result<HashMap<String, AuditResult>, String> {
-        self.run_batch_observed_scoped(urls, config, observer, None)
-            .await
+        let (results, failures) = self
+            .run_batch_observed_scoped(urls, config, observer, None)
+            .await?;
+        if !failures.is_empty() {
+            return Err(format_persistence_failures(&failures));
+        }
+        Ok(results)
     }
 
     /// Run a batch whose results must be stored in the caller's organization.
@@ -868,9 +890,14 @@ impl Orchestrator {
         if self.storage.is_none() {
             return Err("tenant-scoped batch requires storage".to_string());
         }
-        self.run_batch_observed_scoped(urls, config, observer, Some(org_id))
-            .await
-            .map(|_| ())
+        let (_, failures) = self
+            .run_batch_observed_scoped(urls, config, observer, Some(org_id))
+            .await?;
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(format_persistence_failures(&failures))
+        }
     }
 
     async fn run_batch_observed_scoped(
@@ -879,7 +906,7 @@ impl Orchestrator {
         config: &CrawlConfig,
         observer: BatchObserver,
         org_id: Option<uuid::Uuid>,
-    ) -> Result<HashMap<String, AuditResult>, String> {
+    ) -> Result<(HashMap<String, AuditResult>, Vec<(String, String)>), String> {
         use futures::stream::{self, StreamExt};
 
         let bridge = {
@@ -928,6 +955,11 @@ impl Orchestrator {
                         _ => None,
                     };
                     let persist_failed = matches!(save, Some(Err(_)));
+                    let partial = if persist_failed && org_id.is_none() {
+                        audit_outcome.as_ref().ok().cloned()
+                    } else {
+                        None
+                    };
                     let outcome = outcome_after_persistence(&url, audit_outcome, save);
 
                     // Fired after the persist attempt, so an observer that
@@ -935,19 +967,16 @@ impl Orchestrator {
                     // is not yet readable from storage.
                     observer(&url, outcome.as_ref().map_err(String::as_str));
 
-                    (url, outcome, persist_failed)
+                    (url, outcome, persist_failed, partial)
                 }
             })
             .buffer_unordered(MAX_CONCURRENT_AUDITS);
 
         let mut results = HashMap::new();
         let mut persistence_failures = Vec::new();
-        while let Some((url, outcome, persist_failed)) = outcomes.next().await {
+        while let Some((url, outcome, persist_failed, partial)) = outcomes.next().await {
             match outcome {
                 Ok(audit) => {
-                    if persist_failed {
-                        persistence_failures.push(url.clone());
-                    }
                     if org_id.is_none() {
                         results.insert(url, audit);
                     }
@@ -955,20 +984,15 @@ impl Orchestrator {
                 Err(e) => {
                     tracing::warn!(url, error = %e, "audit failed; excluded from batch results");
                     if persist_failed {
-                        persistence_failures.push(format!("{url}: {e}"));
+                        persistence_failures.push((url.clone(), e));
+                        if let Some(audit) = partial {
+                            results.insert(url, audit);
+                        }
                     }
                 }
             }
         }
-
-        if !persistence_failures.is_empty() {
-            return Err(format!(
-                "batch could not persist {} audit(s): {}",
-                persistence_failures.len(),
-                persistence_failures.join(", ")
-            ));
-        }
-        Ok(results)
+        Ok((results, persistence_failures))
     }
 
     /// Audit a single URL with progress reporting.
@@ -1039,13 +1063,20 @@ impl Orchestrator {
             results.insert(url, audit);
         }
 
+        let mut save_failures = Vec::new();
         if let Some(storage) = &self.storage {
             for (url, audit) in &results {
-                storage
-                    .save_audit(audit)
-                    .await
-                    .map_err(|e| format!("failed to save audit for {url}: {e}"))?;
+                if let Err(error) = storage.save_audit(audit).await {
+                    save_failures.push(format!("{url}: {error}"));
+                }
             }
+        }
+        if !save_failures.is_empty() {
+            return Err(format!(
+                "failed to save {} audit(s): {}",
+                save_failures.len(),
+                save_failures.join(", ")
+            ));
         }
 
         Ok(results)
@@ -1128,13 +1159,16 @@ async fn audit_discovered_urls(
             }
         }
     });
-    let mut batch_results = orchestrator
-        .run_batch_observed(&urls, config, observer)
+    let (mut batch_results, persistence_failures) = orchestrator
+        .run_batch_observed_scoped(&urls, config, observer, None)
         .await?;
-    let failures = failures
+    let mut failures = failures
         .lock()
         .map(|failures| failures.clone())
         .unwrap_or_default();
+    for (page_url, error) in persistence_failures {
+        failures.insert(page_url, error);
+    }
 
     // Extract PageResults in the caller's requested order — run_batch
     // returns a HashMap, whose iteration order is arbitrary and would
@@ -1142,10 +1176,10 @@ async fn audit_discovered_urls(
     // priority ranking) that report/export consumers rely on.
     let mut all_pages = Vec::new();
     for page_url in &urls {
-        if let Some(audit) = batch_results.remove(page_url) {
-            all_pages.extend(audit.pages);
-        } else if let Some(error) = failures.get(page_url) {
+        if let Some(error) = failures.get(page_url) {
             all_pages.push(failed_page_result(page_url, error, audit_type));
+        } else if let Some(audit) = batch_results.remove(page_url) {
+            all_pages.extend(audit.pages);
         } else {
             all_pages.push(failed_page_result(
                 page_url,
@@ -1370,6 +1404,7 @@ async fn discover_rgaa_sample_pages(
     config: &CrawlConfig,
 ) -> Result<Vec<String>, String> {
     let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(5))
         .build()
         .map_err(|e| e.to_string())?;
@@ -1469,6 +1504,15 @@ fn criterion_has_decision(criterion: &CriterionResult) -> bool {
             CriterionStatus::Pass | CriterionStatus::Fail | CriterionStatus::NotApplicable
         )
     };
+    if EnginePlan::primary(&criterion.criterion_id) == Some(PlanEngine::Human) {
+        return match verified_status_for(criterion) {
+            Some(CriterionStatus::Pass | CriterionStatus::NotApplicable) => {
+                criterion.review_events.last().is_some()
+            }
+            Some(CriterionStatus::Fail) => true,
+            _ => false,
+        };
+    }
     if criterion.classification == Classification::Manuel || criterion.review_required {
         return verified_status_for(criterion).as_ref().is_some_and(decided);
     }
@@ -2033,6 +2077,32 @@ mod routing_tests {
                 });
         }
         results.into_values().collect()
+    }
+
+    fn complete_decision_set() -> Vec<CriterionResult> {
+        let mut results = complete_prediction_set();
+        for result in &mut results {
+            result.status = CriterionStatus::Pass;
+            result.source = "axe-core".into();
+            result.evidence = vec![rgaa_core::EvidenceRef::new("dom", "sha256:proof")];
+            for outcome in &mut result.tests {
+                outcome.status = CriterionStatus::Pass;
+                outcome.source = "axe-core".into();
+                outcome.evidence = Some("dom node inspected".into());
+            }
+            if result.classification == Classification::Manuel
+                || EnginePlan::primary(&result.criterion_id) == Some(PlanEngine::Human)
+            {
+                result.review_events.push(rgaa_core::ReviewEvent {
+                    status: CriterionStatus::Pass,
+                    author: "auditor".into(),
+                    reviewed_at: "2026-11-30T10:00:00Z".into(),
+                    reason: "reviewed".into(),
+                    evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:review")],
+                });
+            }
+        }
+        results
     }
 
     /// #428: a partial audit must not evaluate, count or report criteria
@@ -2692,5 +2762,97 @@ mod routing_tests {
         let (rate, _, _) = aggregate_site_compliance(&pages);
         assert_eq!(rate, 50.0);
         assert!(!audit_scope_is_complete(&pages, AuditType::Complet));
+    }
+
+    #[test]
+    fn valid_human_review_closes_automated_tests_that_remain_unresolved() {
+        let mut criteria = complete_decision_set();
+        {
+            let reviewed = criteria
+                .iter_mut()
+                .find(|result| result.criterion_id == "1.2")
+                .expect("criterion 1.2 exists");
+            reviewed.automated_verdict = None;
+            for outcome in &mut reviewed.tests {
+                outcome.status = CriterionStatus::NeedsReview;
+                outcome.evidence = None;
+            }
+        }
+        let pages = [PageResult {
+            url: "https://example.test".into(),
+            title: None,
+            criteria: criteria.clone(),
+            compliance_rate: 100.0,
+            crawl_depth: 0,
+        }];
+        assert!(!audit_scope_is_complete(&pages, AuditType::Complet));
+
+        criteria
+            .iter_mut()
+            .find(|result| result.criterion_id == "1.2")
+            .expect("criterion 1.2 exists")
+            .review_events
+            .push(rgaa_core::ReviewEvent {
+                status: CriterionStatus::Pass,
+                author: "auditor".into(),
+                reviewed_at: "2026-11-30T11:00:00Z".into(),
+                reason: "manual review resolves the remaining checks".into(),
+                evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:reviewed")],
+            });
+        let pages = [PageResult {
+            url: "https://example.test".into(),
+            title: None,
+            criteria,
+            compliance_rate: 100.0,
+            crawl_depth: 0,
+        }];
+        assert!(audit_scope_is_complete(&pages, AuditType::Complet));
+    }
+
+    #[test]
+    fn human_owned_not_applicable_requires_a_human_review_event() {
+        let mut criteria = complete_decision_set();
+        {
+            let human = criteria
+                .iter_mut()
+                .find(|result| result.criterion_id == "4.2")
+                .expect("criterion 4.2 exists");
+            human.status = CriterionStatus::Fail;
+            human.review_events.clear();
+            assert!(
+                criterion_has_decision(human),
+                "a verified failure remains a decision"
+            );
+            human.status = CriterionStatus::NotApplicable;
+        }
+        let pages = [PageResult {
+            url: "https://example.test".into(),
+            title: None,
+            criteria: criteria.clone(),
+            compliance_rate: 100.0,
+            crawl_depth: 0,
+        }];
+        assert!(!audit_scope_is_complete(&pages, AuditType::Complet));
+
+        criteria
+            .iter_mut()
+            .find(|result| result.criterion_id == "4.2")
+            .expect("criterion 4.2 exists")
+            .review_events
+            .push(rgaa_core::ReviewEvent {
+                status: CriterionStatus::NotApplicable,
+                author: "auditor".into(),
+                reviewed_at: "2026-11-30T11:00:00Z".into(),
+                reason: "confirmed not applicable".into(),
+                evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:reviewed")],
+            });
+        let pages = [PageResult {
+            url: "https://example.test".into(),
+            title: None,
+            criteria,
+            compliance_rate: 100.0,
+            crawl_depth: 0,
+        }];
+        assert!(audit_scope_is_complete(&pages, AuditType::Complet));
     }
 }

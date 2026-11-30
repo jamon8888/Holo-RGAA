@@ -618,6 +618,7 @@ pub fn validate_bundle(bundle: &AuditBundle) -> Result<(), StatusCode> {
         || id.chars().any(|c| c.is_control())
         || bundle.schema_version.is_empty()
         || bundle.schema_version.len() > MAX_SCHEMA_VERSION_LEN
+        || bundle.schema_version.chars().any(char::is_control)
         || bundle.url.is_empty()
     {
         return Err(StatusCode::BAD_REQUEST);
@@ -713,9 +714,9 @@ pub async fn list_audit_bundles(
             audit_id: row.id.to_string(),
             url: row.url,
             schema_version: "1.0".to_string(),
-            status: if row.taux_global >= 100.0 {
+            status: if row.etat_conformite == "totale" {
                 "passed"
-            } else if row.taux_global >= 50.0 {
+            } else if row.etat_conformite == "incomplet" || row.etat_conformite == "partielle" {
                 "needs_review"
             } else {
                 "failed"
@@ -783,8 +784,7 @@ pub async fn evaluate_policy(
             .storage
             .get_bundle_for_org(auth.org_id, &baseline_id)
             .await
-            .ok()
-            .flatten()
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     } else {
         None
     };
@@ -891,7 +891,7 @@ pub async fn list_organizations(
 /// `POST /v1/admin/organizations/:org_id/keys` — requires `admin:*`.
 pub async fn issue_api_key(
     State(state): State<AppState>,
-    Extension(_auth): Extension<AuthContext>,
+    Extension(auth): Extension<AuthContext>,
     Path(org_id): Path<Uuid>,
     Json(payload): Json<IssueKeyRequest>,
 ) -> Result<(StatusCode, Json<IssuedKeyResponse>), StatusCode> {
@@ -903,11 +903,40 @@ pub async fn issue_api_key(
     {
         return Err(StatusCode::BAD_REQUEST);
     }
+    if payload
+        .expires_at
+        .is_some_and(|expires_at| expires_at <= chrono::Utc::now())
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     let repo = Repository::new(state.storage.pool());
-    let (id, key) = repo
-        .create_api_key_for_org(org_id, name, &payload.scopes, payload.expires_at)
+    if !repo
+        .organization_exists(org_id)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let bootstrap_claim = auth.key_id.is_nil();
+    let issued = if bootstrap_claim {
+        repo.create_bootstrap_api_key_for_org(org_id, name, &payload.scopes, payload.expires_at)
+            .await
+    } else {
+        repo.create_api_key_for_org(org_id, name, &payload.scopes, payload.expires_at)
+            .await
+    };
+    let (id, key) = issued.map_err(|error| {
+        if bootstrap_claim
+            && error
+                .to_string()
+                .contains("bootstrap secret was already consumed")
+        {
+            StatusCode::CONFLICT
+        } else {
+            tracing::error!(error = %error, "failed to issue API key");
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+    })?;
     Ok((
         StatusCode::CREATED,
         Json(IssuedKeyResponse {

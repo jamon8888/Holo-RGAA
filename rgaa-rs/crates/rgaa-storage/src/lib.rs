@@ -60,20 +60,32 @@ pub trait Storage: Send + Sync {
         audit_id: &str,
     ) -> Result<Option<AuditBundle>, StorageError>;
 
-    // Tenant-scoped variants. Unlike the legacy methods above, which keep
-    // serving unscoped callers by writing to the legacy organization, each of
-    // these takes the caller's `org_id` and filters on it. A row owned by a
-    // different organization is indistinguishable from a missing row.
+    /// Saves the audit under `org_id`, refusing to overwrite another
+    /// organization's audit with the same id.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError::NotFound`] if that id belongs to another
+    /// organization, or a serialization/database error if the write fails.
     async fn save_audit_for_org(
         &self,
         org_id: Uuid,
         audit: &AuditResult,
     ) -> Result<String, StorageError>;
+    /// Gets an audit only when it belongs to `org_id`.
+    ///
+    /// Returns `Ok(None)` for a missing audit or one owned by another
+    /// organization. A database or decoding failure is returned as an error.
     async fn get_audit_for_org(
         &self,
         org_id: Uuid,
         id: &str,
     ) -> Result<Option<AuditResult>, StorageError>;
+    /// Lists only audits owned by `org_id`, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns a database error if the query fails.
     async fn list_audits_for_org(
         &self,
         org_id: Uuid,
@@ -83,12 +95,28 @@ pub trait Storage: Send + Sync {
     /// Deletes only when the row belongs to `org_id`. A missing or foreign
     /// row is reported as [`StorageError::NotFound`] so callers can answer
     /// 404 without revealing that the id exists in another organization.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError::NotFound`] for a missing or foreign-owned row,
+    /// or a database error if the delete fails.
     async fn delete_audit_for_org(&self, org_id: Uuid, id: &str) -> Result<(), StorageError>;
+    /// Stores a bundle only under `org_id`; it cannot take over another
+    /// organization's audit id.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError::NotFound`] for a foreign-owned audit id, or a
+    /// serialization/database error if the write fails.
     async fn put_bundle_for_org(
         &self,
         org_id: Uuid,
         bundle: &AuditBundle,
     ) -> Result<(), StorageError>;
+    /// Gets a bundle only when its audit belongs to `org_id`.
+    ///
+    /// Returns `Ok(None)` for a missing or foreign-owned audit. A database or
+    /// decoding failure is returned as an error.
     async fn get_bundle_for_org(
         &self,
         org_id: Uuid,

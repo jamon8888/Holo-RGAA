@@ -35,7 +35,7 @@ pub struct AnalyzeArgs {
         long,
         value_enum,
         default_value = "complet",
-        help = "Audit scope: rapide (25 criteria), complementaire (50), complet (106)"
+        help = "Audit scope: rapide (25 criteria), complementaire (50), complet (106); partial scopes always exit 1"
     )]
     pub audit_type: AuditTypeArg,
 }

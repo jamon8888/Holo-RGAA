@@ -176,11 +176,16 @@ pub async fn storage() -> Result<Storage, StorageError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
 
     /// A database of its own per test, so the suite never touches
     /// `~/.rgaa/audits.db`.
     fn temp_db() -> (tempfile::TempDir, std::path::PathBuf) {
         let directory = tempfile::tempdir().expect("private temporary directory");
+        #[cfg(unix)]
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o755))
+            .expect("make fixture directory permissive before storage opens it");
         let path = directory.path().join("audits.db");
         (directory, path)
     }

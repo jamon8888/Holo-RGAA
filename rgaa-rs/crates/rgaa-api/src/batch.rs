@@ -21,9 +21,9 @@ use axum::{
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc::error::TrySendError, Semaphore};
+use tokio::sync::Semaphore;
 
 use rgaa_core::{AuditResult, AuditType, CrawlConfig};
 use rgaa_license::{Feature, LicenseGate};
@@ -40,13 +40,11 @@ pub const BATCH_TTL_HOURS: i64 = 24;
 /// more would be accepted and then never finish inside its own TTL.
 pub const MAX_BATCH_URLS: usize = 1000;
 
-/// Upper bound on outcomes waiting for the store writer. The orchestrator's
-/// observer is synchronous, so it cannot await a full channel: overflow is
-/// kept in a second, equally bounded queue and the batch is marked failed if
-/// that one fills too. Without both bounds a slow database could grow one
-/// queued audit result per URL with no ceiling.
-pub const BATCH_RESULT_CHANNEL_CAPACITY: usize = 32;
-const BATCH_RESULT_OVERFLOW_CAPACITY: usize = BATCH_RESULT_CHANNEL_CAPACITY;
+/// Upper bound on outcomes waiting for the store writer. One result is
+/// emitted per submitted URL, so this retains even a full batch during a
+/// temporary store stall.
+pub const BATCH_RESULT_CHANNEL_CAPACITY: usize = MAX_BATCH_URLS;
+const BATCH_RUNNER_LEASE: ChronoDuration = ChronoDuration::seconds(90);
 
 /// Supplies "now". Injected rather than calling [`Utc::now`] directly so
 /// expiry can be tested by moving the clock instead of sleeping 24 hours.
@@ -117,6 +115,9 @@ pub struct BatchRecord {
     /// batches, including legacy records written before this field existed.
     #[serde(default)]
     pub error: Option<String>,
+    /// Refreshed while a runner is alive so a rolling restart preserves it.
+    #[serde(default)]
+    pub runner_lease_until: Option<DateTime<Utc>>,
 }
 
 impl BatchRecord {
@@ -151,19 +152,13 @@ impl BatchRecord {
                 })
                 .collect(),
             error: None,
+            runner_lease_until: None,
         }
     }
 
     #[must_use]
     pub fn is_expired(&self, now: DateTime<Utc>) -> bool {
         now >= self.expires_at
-    }
-
-    fn completed_count(&self) -> usize {
-        self.urls
-            .iter()
-            .filter(|u| u.state != UrlState::Pending)
-            .count()
     }
 
     /// Records one item's outcome against its stable `item_id` and promotes
@@ -199,9 +194,6 @@ impl BatchRecord {
                 }
             }
         }
-        if self.completed_count() == self.urls.len() {
-            self.state = BatchState::Completed;
-        }
     }
 
     /// Marks every still-pending URL failed and settles the batch. Needed
@@ -221,12 +213,15 @@ impl BatchRecord {
         }
         self.state = state;
         self.error = Some(error.to_string());
+        self.runner_lease_until = None;
     }
 
     /// Reconciliation after a restart: a batch left `Running` has no live
     /// task behind it, so it must never be polled as if it were still working.
-    fn reconcile_after_restart(&mut self, error: &str) -> bool {
-        if self.state != BatchState::Running {
+    fn reconcile_after_restart(&mut self, error: &str, now: DateTime<Utc>) -> bool {
+        if self.state != BatchState::Running
+            || self.runner_lease_until.is_some_and(|lease| lease > now)
+        {
             return false;
         }
         self.fail_pending_as(error, BatchState::Failed);
@@ -522,7 +517,7 @@ impl BatchService {
                 std::env::var("RGAA_BATCH_MAX_CONCURRENT_BATCHES")
                     .ok()
                     .and_then(|v| v.parse().ok())
-                    .filter(|&v| v > 0)
+                    .filter(|&v| v > 0 && v <= Semaphore::MAX_PERMITS)
                     .unwrap_or(1),
             )),
         }
@@ -541,7 +536,7 @@ impl BatchService {
     /// default of one, which keeps total audits within the pipeline bound.
     #[must_use]
     pub fn with_concurrent_batches(mut self, slots: usize) -> Self {
-        self.run_slots = Arc::new(Semaphore::new(slots.max(1)));
+        self.run_slots = Arc::new(Semaphore::new(slots.clamp(1, Semaphore::MAX_PERMITS)));
         self
     }
 
@@ -555,7 +550,7 @@ impl BatchService {
     /// has not run yet (or died) would keep serving a batch past its
     /// advertised `expires_at`, and the 24h guarantee would then depend on
     /// the sweeper's liveness instead of on the record itself.
-    async fn load_live(&self, batch_id: &str) -> Result<BatchRecord, StatusCode> {
+    async fn load_live(&self, batch_id: &str, org_id: Uuid) -> Result<BatchRecord, StatusCode> {
         let record = self
             .store
             .load(batch_id)
@@ -566,6 +561,9 @@ impl BatchService {
             })?
             .ok_or(StatusCode::NOT_FOUND)?;
 
+        if record.org_id != org_id {
+            return Err(StatusCode::NOT_FOUND);
+        }
         if record.is_expired(self.now()) {
             // 410, not 404: the id was valid and the client's own poll loop
             // should stop rather than retry a batch that will never return.
@@ -584,21 +582,40 @@ impl BatchService {
         const REASON: &str = "server restarted before the batch finished";
         let now = self.now();
         let mut reconciled = 0;
+        let mut failures = Vec::new();
         for record in self.store.list_active().await? {
-            if record.is_expired(now) {
+            if record.is_expired(now) || record.runner_lease_until.is_some_and(|lease| lease > now)
+            {
                 continue;
             }
             let batch_id = record.batch_id.clone();
+            let did_reconcile = std::sync::atomic::AtomicBool::new(false);
             match self
                 .store
                 .update(&batch_id, &|r| {
-                    r.reconcile_after_restart(REASON);
+                    did_reconcile.store(
+                        r.reconcile_after_restart(REASON, now),
+                        std::sync::atomic::Ordering::Relaxed,
+                    );
                 })
                 .await
             {
-                Ok(()) => reconciled += 1,
-                Err(e) => tracing::error!(batch_id, error = %e, "failed to reconcile stale batch"),
+                Ok(()) => {
+                    reconciled +=
+                        usize::from(did_reconcile.load(std::sync::atomic::Ordering::Relaxed));
+                }
+                Err(e) => {
+                    tracing::error!(batch_id, error = %e, "failed to reconcile stale batch");
+                    failures.push(format!("{batch_id}: {e}"));
+                }
             }
+        }
+        if !failures.is_empty() {
+            return Err(BatchStoreError(format!(
+                "failed to reconcile {} stale batches: {}",
+                failures.len(),
+                failures.join(", ")
+            )));
         }
         Ok(reconciled)
     }
@@ -731,6 +748,15 @@ pub async fn create_batch(
     // URL validation runs on the wired (authenticated) router. Serving this
     // router standalone is a test seam for the state machine, not a public
     // listener, so it needs neither auth nor DNS-based SSRF checks.
+    if payload.urls.is_empty() {
+        return bad_request("urls must not be empty").into_response();
+    }
+    if payload.urls.len() > MAX_BATCH_URLS {
+        return bad_request(&format!("at most {MAX_BATCH_URLS} urls per batch")).into_response();
+    }
+    if let Some(duplicate) = first_duplicate(&payload.urls) {
+        return bad_request(&format!("duplicate url: {duplicate}")).into_response();
+    }
     if auth.is_some() {
         for url in &payload.urls {
             if crate::routes::validate_audit_url(url).await.is_err() {
@@ -738,18 +764,9 @@ pub async fn create_batch(
             }
         }
     }
-    if payload.urls.is_empty() {
-        return bad_request("urls must not be empty").into_response();
-    }
-    if payload.urls.len() > MAX_BATCH_URLS {
-        return bad_request(&format!("at most {MAX_BATCH_URLS} urls per batch")).into_response();
-    }
     // Two identical URLs would compete for one slot: the second outcome
     // would overwrite the first and the batch could never tell them apart.
     // Refuse the whole request rather than silently dropping half the work.
-    if let Some(duplicate) = first_duplicate(&payload.urls) {
-        return bad_request(&format!("duplicate url: {duplicate}")).into_response();
-    }
 
     // One unit per URL, all or nothing: a batch the quota cannot cover is
     // refused whole and consumes nothing, rather than half-run. Checked after
@@ -795,6 +812,7 @@ pub async fn create_batch(
         now,
     );
     record.org_id = batch_org(&auth);
+    record.runner_lease_until = Some(now + BATCH_RUNNER_LEASE);
 
     // Units admitted above stay consumed if the insert fails (documented in
     // docs/plugin-integration.md): usage is never refunded, so a reported
@@ -846,8 +864,26 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
     let org_id = record.org_id;
     let config = record.config.clone();
     let run_slots = Arc::clone(&service.run_slots);
+    let lease_store = Arc::clone(&service.store);
+    let lease_batch_id = batch_id.clone();
+    let lease_clock = Arc::clone(&service.clock);
 
     tokio::spawn(async move {
+        let heartbeat = tokio::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+            loop {
+                interval.tick().await;
+                if let Err(error) = lease_store
+                    .update(&lease_batch_id, &|record| {
+                        record.runner_lease_until = Some(lease_clock() + BATCH_RUNNER_LEASE);
+                    })
+                    .await
+                {
+                    tracing::warn!(batch_id = lease_batch_id, error = %error, "failed to renew batch runner lease");
+                }
+            }
+        });
+
         // Keep the number of active batches bounded. A queued batch stays
         // Pending and readable until a slot frees.
         let _slot = run_slots
@@ -861,8 +897,8 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
         // in flight when the run returns. Queue only the fields used by batch
         // progress, rather than cloning a full audit for each URL.
         type Outcome = (usize, Result<(String, f64, String), String>);
-        let (tx, mut rx) = tokio::sync::mpsc::channel::<Outcome>(BATCH_RESULT_CHANNEL_CAPACITY);
-        let overflow: Arc<Mutex<VecDeque<Outcome>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let channel_capacity = urls.len().clamp(1, BATCH_RESULT_CHANNEL_CAPACITY);
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Outcome>(channel_capacity);
         let infrastructure_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
         let writer_store = Arc::clone(&service.store);
@@ -893,7 +929,6 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
 
         let observer_items = item_ids;
         let observer_tx = tx.clone();
-        let observer_overflow = Arc::clone(&overflow);
         let observer_error = Arc::clone(&infrastructure_error);
         let observer: rgaa_orchestrator::BatchObserver =
             Arc::new(move |url: &str, outcome: Result<&AuditResult, &str>| {
@@ -919,23 +954,16 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
                 );
                 match observer_tx.try_send(item) {
                     Ok(()) => {}
-                    Err(TrySendError::Full(item)) => {
-                        // The observer cannot await; keep the outcome in a
-                        // second bounded queue and flush it once the run is
-                        // over (nothing else produces by then).
-                        let mut queued =
-                            observer_overflow.lock().unwrap_or_else(|e| e.into_inner());
-                        if queued.len() < BATCH_RESULT_OVERFLOW_CAPACITY {
-                            queued.push_back(item);
-                        } else {
-                            let mut guard =
-                                observer_error.lock().unwrap_or_else(|e| e.into_inner());
-                            if guard.is_none() {
-                                *guard = Some("batch result queue saturated".to_string());
-                            }
+                    Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                        let mut guard = observer_error.lock().unwrap_or_else(|e| e.into_inner());
+                        if guard.is_none() {
+                            *guard = Some(
+                                "batch runner reported more outcomes than submitted URLs"
+                                    .to_string(),
+                            );
                         }
                     }
-                    Err(TrySendError::Closed(_)) => {
+                    Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
                         tracing::warn!(url, "batch writer is gone; outcome dropped");
                         let mut guard = observer_error.lock().unwrap_or_else(|e| e.into_inner());
                         if guard.is_none() {
@@ -947,18 +975,6 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
 
         let run = service.runner.run(org_id, urls, config, observer).await;
 
-        // Flush the overflow before closing the channel, then await the
-        // writer: every reported outcome is durable before the batch settles.
-        let pending: Vec<Outcome> = overflow
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .drain(..)
-            .collect();
-        for item in pending {
-            if tx.send(item).await.is_err() {
-                break;
-            }
-        }
         drop(tx);
         if let Err(e) = writer.await {
             let mut guard = infrastructure_error
@@ -994,16 +1010,30 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
                 ),
             },
         };
-        if let Err(e) = service
-            .store
-            .update(&batch_id, &move |record: &mut BatchRecord| {
-                if force || record.state != BatchState::Completed {
-                    record.fail_pending_as(&reason, state);
+        heartbeat.abort();
+        for attempt in 0..3 {
+            match service
+                .store
+                .update(&batch_id, &|record: &mut BatchRecord| {
+                    if force || record.state != BatchState::Completed {
+                        record.fail_pending_as(&reason, state);
+                        if !force {
+                            record.error = None;
+                        }
+                    }
+                    record.runner_lease_until = None;
+                })
+                .await
+            {
+                Ok(()) => break,
+                Err(error) => {
+                    tracing::warn!(batch_id, attempt = attempt + 1, error = %error, "failed to settle batch");
+                    if attempt < 2 {
+                        tokio::time::sleep(std::time::Duration::from_millis(100 * (attempt + 1)))
+                            .await;
+                    }
                 }
-            })
-            .await
-        {
-            tracing::error!(batch_id, error = %e, "failed to settle batch");
+            }
         }
     });
 }
@@ -1013,10 +1043,7 @@ pub async fn get_batch_status(
     auth: Option<Extension<crate::routes::AuthContext>>,
     Path(batch_id): Path<String>,
 ) -> Result<Json<BatchStatusResponse>, StatusCode> {
-    let record = service.load_live(&batch_id).await?;
-    if record.org_id != batch_org(&auth) {
-        return Err(StatusCode::NOT_FOUND);
-    }
+    let record = service.load_live(&batch_id, batch_org(&auth)).await?;
 
     let completed = count_state(&record, UrlState::Completed);
     let failed = count_state(&record, UrlState::Failed);
@@ -1041,10 +1068,7 @@ pub async fn get_batch_results(
     auth: Option<Extension<crate::routes::AuthContext>>,
     Path(batch_id): Path<String>,
 ) -> Result<Json<BatchResultsResponse>, StatusCode> {
-    let record = service.load_live(&batch_id).await?;
-    if record.org_id != batch_org(&auth) {
-        return Err(StatusCode::NOT_FOUND);
-    }
+    let record = service.load_live(&batch_id, batch_org(&auth)).await?;
 
     if record.state != BatchState::Completed {
         // 409, not an empty 200: these are the *final* aggregated results,
@@ -1112,12 +1136,13 @@ mod tests {
     }
 
     #[test]
-    fn a_batch_completes_only_once_every_url_has_an_outcome() {
+    fn per_url_outcomes_do_not_settle_the_batch() {
         let mut record = record_at(Utc::now());
         record.record_outcome(0, Err("boom"));
         assert_eq!(record.state, BatchState::Running);
         record.record_outcome(1, Err("boom"));
-        assert_eq!(record.state, BatchState::Completed);
+        assert_eq!(record.state, BatchState::Running);
+        assert!(record.urls.iter().all(|url| url.state == UrlState::Failed));
     }
 
     #[test]
@@ -1129,7 +1154,7 @@ mod tests {
         assert_eq!(record.urls[1].state, UrlState::Failed);
         assert_eq!(record.urls[1].error.as_deref(), Some("second failed"));
         record.record_outcome(0, Err("first failed"));
-        assert_eq!(record.state, BatchState::Completed);
+        assert_eq!(record.state, BatchState::Running);
     }
 
     #[test]
@@ -1153,15 +1178,26 @@ mod tests {
 
     #[test]
     fn restart_reconciliation_settles_a_stale_running_batch_as_failed() {
-        let mut record = record_at(Utc::now());
+        let now = Utc::now();
+        let mut record = record_at(now);
+        record.runner_lease_until = Some(now - ChronoDuration::seconds(1));
         record.record_outcome(0, Err("already settled"));
-        assert!(record.reconcile_after_restart("server restarted"));
+        assert!(record.reconcile_after_restart("server restarted", now));
         assert_eq!(record.state, BatchState::Failed);
         assert_eq!(record.error.as_deref(), Some("server restarted"));
         assert_eq!(record.urls[0].error.as_deref(), Some("already settled"));
         assert_eq!(record.urls[1].error.as_deref(), Some("server restarted"));
         // Idempotent: a second pass leaves the record alone.
-        assert!(!record.reconcile_after_restart("server restarted"));
+        assert!(!record.reconcile_after_restart("server restarted", now));
+    }
+
+    #[test]
+    fn restart_reconciliation_preserves_a_batch_with_a_live_runner_lease() {
+        let now = Utc::now();
+        let mut record = record_at(now);
+        record.runner_lease_until = Some(now + ChronoDuration::seconds(30));
+        assert!(!record.reconcile_after_restart("server restarted", now));
+        assert_eq!(record.state, BatchState::Running);
     }
 
     #[test]

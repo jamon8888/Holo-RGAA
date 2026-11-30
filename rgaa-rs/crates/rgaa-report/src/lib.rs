@@ -273,9 +273,11 @@ pub fn verified_status_for(criterion: &CriterionResult) -> Option<CriterionStatu
         .any(|evidence| !evidence.kind.trim().is_empty() && !evidence.hash.trim().is_empty())
         || !criterion.violations.is_empty()
         || criterion.tests.iter().any(|test| {
-            test.evidence
-                .as_deref()
-                .is_some_and(|value| !value.trim().is_empty())
+            !is_model_source(&test.source)
+                && test
+                    .evidence
+                    .as_deref()
+                    .is_some_and(|value| !value.trim().is_empty())
         });
     if !has_proof {
         return None;
@@ -757,6 +759,19 @@ mod tests {
             reviewed_at: "2026-11-30T10:00:00Z".into(),
             reason: "pending".into(),
             evidence: criterion.evidence.clone(),
+        });
+        assert_eq!(verified_status_for(&criterion), None);
+    }
+
+    #[test]
+    fn model_test_evidence_cannot_verify_a_non_model_criterion() {
+        let mut criterion = result("1.1", CriterionStatus::Pass);
+        criterion.evidence.clear();
+        criterion.tests.push(TestOutcome {
+            test_key: "1".into(),
+            status: CriterionStatus::Pass,
+            source: "agent-estimate".into(),
+            evidence: Some("model-supplied pointer".into()),
         });
         assert_eq!(verified_status_for(&criterion), None);
     }

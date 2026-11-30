@@ -14,7 +14,7 @@ Every one of the 106 criteria is classified in `rgaa-core/data/rgaa-4.1.2/automa
 
 | Catalog classification | Count | Method |
 |------------------------|-------|--------|
-| **Fully automatable** (`Deterministe`) | 45 | axe-core + gap-fix heuristics, all tests decidable automatically |
+| **Fully automatable** (`Deterministe`) | 45 | Catalog classification; installed probes still vary by criterion, and partial probes cannot produce a conformant `Pass` |
 | **Partially automatable** (`IaAssiste`) | 45 | MyIA LLM evaluates judgment-required criteria using page context (alt-text relevance, focus visibility, reading order, link purpose, media alternatives); low confidence escalates to `NeedsReview`, never a fake PASS |
 | **Not automatable** (`Manuel`) | 16 | Human decision guided by the IGT/test protocol; the result declares the audit incomplete until they are decided |
 
@@ -22,7 +22,7 @@ These are catalog labels, not engine routing counts. Some `Deterministe` criteri
 
 Every finding ships with DOM node, AXTree path, screenshot hash, and justification. `rgaa-remediation` turns verdicts into framework-aware patches (React/Vue/Angular/vanilla) that the agent re-verifies against a fresh screenshot.
 
-**Speed**: ~20–40× faster than manual audits (≈1–2h of consultant review for a 15-page site instead of 45–75h), with up to 8 concurrent audits and tiered LLM routing.
+**Speed**: ~20–40× faster than manual audits (≈1–2h of consultant review for a 15-page site instead of 45–75h), with up to 8 concurrent page audits per process and tiered LLM routing.
 
 ---
 
@@ -312,7 +312,7 @@ print(f"Status: {result['etat_conformite']}")
 
 ## Performance & Scalability
 
-Production scale is enforced in code, not documentation: static data built once (`OnceLock`), up to 8 concurrent audits globally (a global gate keeps two batch fan-outs from doubling that budget), LLM tiered routing with capped 8k-char page contexts and circuit breaker, polite streaming crawler with an always-on crawl budget, metadata-only history reads, per-request API limits with load shedding, and bounded batch result queues.
+Production scale is enforced in code, not documentation: static data built once (`OnceLock`), up to 8 concurrent page audits per process (a global gate keeps two batch fan-outs from doubling that budget), LLM tiered routing with capped 8k-char page contexts and circuit breaker, polite streaming crawler with an always-on crawl budget, metadata-only history reads, per-request API limits with load shedding, and bounded batch result queues.
 
 ---
 
@@ -379,6 +379,16 @@ bootstrap secret. `GET /v1/admin/organizations` lists organizations and
 `DELETE /v1/admin/keys/:key_id` revokes a key. Audit keys need `audit:write`;
 all audit reads and writes are scoped to their organization. A full audit stays
 `incomplet` until every criterion has a supported decision and evidence.
+
+For migrated data, issue or confirm an `audit:write` key for the Legacy
+organization (`00000000-0000-0000-0000-000000000001`) using an admin key:
+`POST /v1/admin/organizations/00000000-0000-0000-0000-000000000001/keys`.
+Existing integrations must send that key as `Authorization: Bearer ...` on
+`POST /audit` and `GET /audit/:id` to read and write legacy-owned audits.
+
+The PostgreSQL tenancy integration test is ignored by default because it
+creates and deletes rows. Run it only against a disposable database with
+`DATABASE_URL=postgres://... cargo nextest run -p rgaa-storage --test tenancy --run-ignored ignored-only`.
 
 Legacy `HOLO3_API_KEY`, `HOLO3_BASE_URL` and `HOLO3_MODEL` remain available
 for migration. With no explicit provider and no `MYIA_API_KEY`, they select the

@@ -91,7 +91,11 @@ impl Configuration {
         if let Some(source) = texte_optionnel(options, "source") {
             self.source = source;
         }
-        if let Some(directory) = texte_optionnel(options, "dossier_artefacts") {
+        if let Some(directory) = options
+            .get("dossier_artefacts")
+            .and_then(Value::as_str)
+            .filter(|directory| !directory.trim().is_empty())
+        {
             self.dossier_artefacts = Some(directory.into());
         }
         if let Some(detecte) = options.get("nvda_detecte").and_then(Value::as_bool) {
@@ -466,6 +470,17 @@ mod tests {
             Some("NVDA 2026.3.1 + Firefox 141.0")
         );
         assert_eq!(configuration.nvda_detecte, Some(false));
+    }
+
+    #[test]
+    fn le_chemin_dartefacts_preserve_les_espaces_fournis() {
+        let configuration = Configuration::depuis_options(&json!({
+            "dossier_artefacts": " /tmp/artifacts "
+        }));
+        assert_eq!(
+            configuration.dossier_artefacts,
+            Some(std::path::PathBuf::from(" /tmp/artifacts "))
+        );
     }
 
     #[test]

@@ -2,6 +2,7 @@ use crate::error::SpiderError;
 use crate::types::{CrawlSiteArgs, CrawlSiteOutput, CrawlStats, PageSummary};
 use rig_core::tool::PortableTool;
 use serde::{Deserialize, Serialize};
+use spider::configuration::RedirectPolicy;
 use spider::website::Website;
 use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
@@ -87,7 +88,8 @@ impl PortableTool for SpiderTool {
             .with_depth(max_depth as usize)
             .with_limit(max_pages)
             .with_respect_robots_txt(respect_robots)
-            .with_user_agent(Some("RGAA-Audit-Bot/1.0"));
+            .with_user_agent(Some("RGAA-Audit-Bot/1.0"))
+            .with_redirect_policy(RedirectPolicy::Strict);
 
         if let Some(limit) = args.concurrency_limit {
             website.with_concurrency_limit(Some(limit));
@@ -114,7 +116,9 @@ impl PortableTool for SpiderTool {
         // every page the crawler saw; `pages` is capped at `max_pages`.
         let mut rx = website.subscribe(SUBSCRIBE_CAPACITY);
         let crawl_handle = tokio::spawn(async move {
+            let crawl_started = std::time::Instant::now();
             website.crawl().await;
+            let timed_out = crawl_started.elapsed() >= crawl_timeout;
             let blocked_by_robots = website.get_extra_links().len();
             // Drop `website` (and its broadcast sender) here, at the end of
             // the task's own execution, rather than returning it: the sender
@@ -123,7 +127,7 @@ impl PortableTool for SpiderTool {
             // `website` instead would keep it (and the sender) alive inside
             // the still-unpolled JoinHandle result, deadlocking `drain`.
             drop(website);
-            blocked_by_robots
+            (blocked_by_robots, timed_out)
         });
         let crawl_abort = crawl_handle.abort_handle();
 
@@ -179,7 +183,7 @@ impl PortableTool for SpiderTool {
             match tokio::time::timeout(outer_budget, futures::future::join(drain, crawl_handle))
                 .await
             {
-                Ok((_, Ok(blocked_by_robots))) => (false, blocked_by_robots),
+                Ok((_, Ok((blocked_by_robots, timed_out)))) => (timed_out, blocked_by_robots),
                 Ok((_, Err(_join_err))) => (false, 0),
                 Err(_elapsed) => {
                     // Outer guard fired: the internal crawl_timeout didn't stop

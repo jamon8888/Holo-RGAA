@@ -42,15 +42,18 @@ struct Keys;
 
 #[async_trait::async_trait]
 impl ApiKeyValidator for Keys {
-    async fn authenticate(&self, key: &str, _required_scope: &str) -> Option<AuthContext> {
-        if key != KEY {
-            return None;
-        }
-        Some(AuthContext {
+    async fn authenticate(&self, key: &str, required_scope: &str) -> Option<AuthContext> {
+        let scopes = match key {
+            KEY => vec!["audit:write".to_string()],
+            "admin-test-key" => vec!["admin:*".to_string()],
+            _ => return None,
+        };
+        let context = AuthContext {
             org_id: rgaa_storage::legacy_org_id(),
             key_id: uuid::Uuid::nil(),
-            scopes: vec!["audit:write".to_string()],
-        })
+            scopes,
+        };
+        context.has_scope(required_scope).then_some(context)
     }
 }
 
@@ -229,7 +232,7 @@ fn bundle_body() -> Value {
 }
 
 fn batch_body(n: usize) -> Value {
-    let urls: Vec<String> = (0..n).map(|i| format!("https://example.com/{i}")).collect();
+    let urls: Vec<String> = (0..n).map(|i| format!("https://8.8.8.8/{i}")).collect();
     json!({ "urls": urls })
 }
 
@@ -283,6 +286,31 @@ async fn invalid_licence_refuses_v1_with_401() {
     let r = send(&app, Method::GET, "/v1/audit-bundles", Some(KEY), None).await;
     assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(json_body(r).await["code"], "license_invalid");
+}
+
+#[tokio::test]
+async fn assembled_router_rejects_keys_with_the_wrong_scope() {
+    let app = app(Arc::new(LicenseGate::unrestricted()));
+
+    let admin = send(
+        &app,
+        Method::POST,
+        "/v1/admin/organizations",
+        Some(KEY),
+        Some(json!({ "name": "must-not-reach-handler" })),
+    )
+    .await;
+    assert_eq!(admin.status(), StatusCode::UNAUTHORIZED);
+
+    let audit = send(
+        &app,
+        Method::POST,
+        "/v1/audit-bundles",
+        Some("admin-test-key"),
+        Some(bundle_body()),
+    )
+    .await;
+    assert_eq!(audit.status(), StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]

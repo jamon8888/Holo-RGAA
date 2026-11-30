@@ -115,12 +115,11 @@ async fn crawl_never_hangs_past_its_timeout_budget() {
         url_blacklist: None,
     };
 
-    let result = tokio::time::timeout(std::time::Duration::from_secs(15), tool.call(args)).await;
-
-    assert!(
-        result.is_ok(),
-        "crawl_site must return well within its timeout budget, not hang the caller"
-    );
+    let output = tokio::time::timeout(std::time::Duration::from_secs(15), tool.call(args))
+        .await
+        .expect("crawl_site must return well within its timeout budget")
+        .expect("crawl_site should return partial results on timeout");
+    assert!(output.crawl_stats.timed_out);
 }
 
 #[tokio::test]

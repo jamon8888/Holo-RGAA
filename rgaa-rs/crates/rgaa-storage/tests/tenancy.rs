@@ -1,8 +1,8 @@
 //! Tenant isolation at the storage seam.
 //!
 //! Requires `DATABASE_URL` pointing at a **disposable** database (orgs,
-//! bundles and audit rows are created). Skipped when unset — no test here
-//! can silently pass without Postgres.
+//! bundles and audit rows are created). Run with
+//! `DATABASE_URL=... cargo nextest run -p rgaa-storage --test tenancy --run-ignored ignored-only`.
 
 use rgaa_core::{AuditBundle, AuditConfig, CheckpointResult, CriterionStatus, Finding};
 use rgaa_storage::{compute_bundle_hash, PostgresStorage, Repository, Storage};
@@ -42,14 +42,13 @@ fn bundle(id: &str) -> AuditBundle {
 }
 
 #[tokio::test]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
 async fn org_isolation_stale_children_hash_and_cascade() {
-    let url = match std::env::var("DATABASE_URL") {
-        Ok(url) => url,
-        Err(_) => {
-            eprintln!("skipping tenancy test: DATABASE_URL not set");
-            return;
-        }
-    };
+    let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");
+    assert!(sqlx::migrate!("./migrations")
+        .migrations
+        .iter()
+        .any(|migration| migration.version == 4 && migration.no_tx));
 
     let storage = PostgresStorage::new(&url)
         .await
@@ -116,6 +115,13 @@ async fn org_isolation_stale_children_hash_and_cascade() {
         .expect("findings after replacement");
     assert_eq!(findings.len(), 1);
     assert!(findings.iter().all(|f| f.org_id == org_a.id));
+    let checkpoints: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM checkpoints WHERE audit_id = $1")
+            .bind(&audit_id)
+            .fetch_one(storage.pool())
+            .await
+            .expect("checkpoints after replacement");
+    assert_eq!(checkpoints, 1, "replacement prunes removed checkpoints");
 
     // Deleting as the wrong org is a NotFound and removes nothing.
     assert!(storage
@@ -137,4 +143,10 @@ async fn org_isolation_stale_children_hash_and_cascade() {
         .await
         .expect("orphan check");
     assert_eq!(remaining, 0, "cascade must not leave stale children");
+    let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM checkpoints WHERE audit_id = $1")
+        .bind(&audit_id)
+        .fetch_one(storage.pool())
+        .await
+        .expect("checkpoint orphan check");
+    assert_eq!(remaining, 0, "cascade must not leave stale checkpoints");
 }

@@ -94,35 +94,51 @@ WHERE NOT EXISTS (
 -- must remain so. The FK only constrains child -> existing parent.
 DO $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_findings_audit') THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_findings_audit' AND conrelid = 'findings'::regclass) THEN
         ALTER TABLE findings ADD CONSTRAINT fk_findings_audit
-            FOREIGN KEY (audit_id) REFERENCES audits(id) ON DELETE CASCADE;
+            FOREIGN KEY (audit_id) REFERENCES audits(id) ON DELETE CASCADE NOT VALID;
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_checkpoints_audit') THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_checkpoints_audit' AND conrelid = 'checkpoints'::regclass) THEN
         ALTER TABLE checkpoints ADD CONSTRAINT fk_checkpoints_audit
-            FOREIGN KEY (audit_id) REFERENCES audits(id) ON DELETE CASCADE;
+            FOREIGN KEY (audit_id) REFERENCES audits(id) ON DELETE CASCADE NOT VALID;
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_bundle_versions_audit') THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_bundle_versions_audit' AND conrelid = 'audit_bundle_versions'::regclass) THEN
         ALTER TABLE audit_bundle_versions ADD CONSTRAINT fk_bundle_versions_audit
-            FOREIGN KEY (audit_id) REFERENCES audits(id) ON DELETE CASCADE;
+            FOREIGN KEY (audit_id) REFERENCES audits(id) ON DELETE CASCADE NOT VALID;
     END IF;
 END $$;
 
-ALTER TABLE audits ALTER COLUMN org_id SET NOT NULL;
-ALTER TABLE findings ALTER COLUMN org_id SET NOT NULL;
-ALTER TABLE checkpoints ALTER COLUMN org_id SET NOT NULL;
-ALTER TABLE audit_bundle_versions ALTER COLUMN org_id SET NOT NULL;
-ALTER TABLE audit_logs ALTER COLUMN org_id SET NOT NULL;
-ALTER TABLE audit_batches ALTER COLUMN org_id SET NOT NULL;
-ALTER TABLE api_keys ALTER COLUMN org_id SET NOT NULL;
+DO $$
+DECLARE
+    table_name TEXT;
+BEGIN
+    FOREACH table_name IN ARRAY ARRAY[
+        'audits', 'findings', 'checkpoints', 'audit_bundle_versions',
+        'audit_logs', 'audit_batches', 'api_keys'
+    ] LOOP
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conname = 'fk_' || table_name || '_org'
+              AND conrelid = table_name::regclass
+        ) THEN
+            EXECUTE format(
+                'ALTER TABLE %I ADD CONSTRAINT %I FOREIGN KEY (org_id) REFERENCES organizations(id) NOT VALID',
+                table_name,
+                'fk_' || table_name || '_org'
+            );
+        END IF;
+    END LOOP;
+END $$;
 
-CREATE INDEX IF NOT EXISTS idx_audits_org_created ON audits (org_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_findings_org_audit ON findings (org_id, audit_id);
-CREATE INDEX IF NOT EXISTS idx_checkpoints_org_audit ON checkpoints (org_id, audit_id);
-CREATE INDEX IF NOT EXISTS idx_bundle_versions_org_audit ON audit_bundle_versions (org_id, audit_id);
-CREATE INDEX IF NOT EXISTS idx_audit_logs_org_audit ON audit_logs (org_id, audit_id);
-CREATE INDEX IF NOT EXISTS idx_audit_batches_org ON audit_batches (org_id);
-CREATE INDEX IF NOT EXISTS idx_api_keys_org ON api_keys (org_id);
+-- Let the follow-up migration validate these checks before PostgreSQL applies
+-- the metadata-only NOT NULL flags, avoiding a repeated table scan here.
+ALTER TABLE audits ADD CONSTRAINT audits_org_id_not_null CHECK (org_id IS NOT NULL) NOT VALID;
+ALTER TABLE findings ADD CONSTRAINT findings_org_id_not_null CHECK (org_id IS NOT NULL) NOT VALID;
+ALTER TABLE checkpoints ADD CONSTRAINT checkpoints_org_id_not_null CHECK (org_id IS NOT NULL) NOT VALID;
+ALTER TABLE audit_bundle_versions ADD CONSTRAINT versions_org_id_not_null CHECK (org_id IS NOT NULL) NOT VALID;
+ALTER TABLE audit_logs ADD CONSTRAINT audit_logs_org_id_not_null CHECK (org_id IS NOT NULL) NOT VALID;
+ALTER TABLE audit_batches ADD CONSTRAINT audit_batches_org_id_not_null CHECK (org_id IS NOT NULL) NOT VALID;
+ALTER TABLE api_keys ADD CONSTRAINT api_keys_org_id_not_null CHECK (org_id IS NOT NULL) NOT VALID;
 
 -- Bootstrap secret is accepted only until the first admin key is issued.
 -- The flag is sticky: revoking that key must not re-open the bootstrap path.

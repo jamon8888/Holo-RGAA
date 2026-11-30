@@ -210,6 +210,7 @@ impl BatchStore for FailFirstUpdatesStore {
 struct GatedRunner {
     active: Arc<AtomicUsize>,
     peak: Arc<AtomicUsize>,
+    started: tokio::sync::mpsc::Sender<()>,
     receiver: tokio::sync::Mutex<tokio::sync::mpsc::Receiver<()>>,
 }
 
@@ -224,6 +225,10 @@ impl BatchRunner for GatedRunner {
     ) -> Result<(), String> {
         let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
         self.peak.fetch_max(now, Ordering::SeqCst);
+        self.started
+            .send(())
+            .await
+            .map_err(|_| "test stopped receiving runner starts".to_string())?;
         self.receiver.lock().await.recv().await;
         self.active.fetch_sub(1, Ordering::SeqCst);
         Ok(())
@@ -366,6 +371,8 @@ async fn final_results_aggregate_only_the_urls_that_produced_an_audit() {
     .expect("create json");
     let id = body["batch_id"].as_str().expect("batch_id").to_string();
     poll_until(addr, &id, |b| b["state"] == "completed").await;
+    let settled: Value = status(addr, &id).await.json().await.expect("status json");
+    assert_eq!(settled["error"], Value::Null);
 
     let aggregated: Value = results(addr, &id).await.json().await.expect("results json");
     assert_eq!(aggregated["audited"], 2);
@@ -559,11 +566,13 @@ async fn the_global_gate_keeps_two_batches_from_fanning_out_together() {
     let active = Arc::new(AtomicUsize::new(0));
     let peak = Arc::new(AtomicUsize::new(0));
     let (tx, rx) = tokio::sync::mpsc::channel(4);
+    let (started_tx, mut started_rx) = tokio::sync::mpsc::channel(2);
     let service = BatchService::new(
         Arc::new(InMemoryBatchStore::new()),
         Arc::new(GatedRunner {
             active: Arc::clone(&active),
             peak: Arc::clone(&peak),
+            started: started_tx,
             receiver: tokio::sync::Mutex::new(rx),
         }),
         TestClock::new().as_clock(),
@@ -581,13 +590,24 @@ async fn the_global_gate_keeps_two_batches_from_fanning_out_together() {
 
     assert_eq!(create(addr, &["https://a.test"]).await.status(), 202);
     assert_eq!(create(addr, &["https://b.test"]).await.status(), 202);
-    // Let the first fan-out start, then give the second a chance to prove it
-    // is blocked behind the gate rather than running concurrently.
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    tokio::time::timeout(Duration::from_secs(1), started_rx.recv())
+        .await
+        .expect("first runner should start")
+        .expect("first runner start signal");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), started_rx.recv())
+            .await
+            .is_err(),
+        "second runner must wait for the first slot"
+    );
     assert_eq!(peak.load(Ordering::SeqCst), 1);
     assert_eq!(active.load(Ordering::SeqCst), 1);
     tx.send(()).await.expect("release first");
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    tokio::time::timeout(Duration::from_secs(1), started_rx.recv())
+        .await
+        .expect("second runner should start after release")
+        .expect("second runner start signal");
     assert_eq!(peak.load(Ordering::SeqCst), 1);
+    assert_eq!(active.load(Ordering::SeqCst), 1);
     tx.send(()).await.expect("release second");
 }

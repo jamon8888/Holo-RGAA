@@ -196,28 +196,8 @@ impl Repository {
         scopes: &[String],
         expires_at: Option<DateTime<Utc>>,
     ) -> anyhow::Result<(Uuid, String)> {
-        let key = Uuid::new_v4().to_string();
-        let key_hash = hash_api_key(&key);
-        let id = Uuid::new_v4();
-        sqlx::query(
-            r#"
-            INSERT INTO api_keys (id, key_hash, name, scopes, expires_at, created_at)
-            VALUES ($1, $2, $3, $4, $5, NOW())
-            "#,
-        )
-        .bind(id)
-        .bind(&key_hash)
-        .bind(name)
-        .bind(scopes)
-        .bind(expires_at)
-        .execute(&self.pool)
-        .await?;
-        // A legacy caller can still mint an admin key; either way the
-        // bootstrap secret stops working the moment an admin key exists.
-        if scopes.iter().any(|s| s == "admin:*" || s == "*") {
-            self.consume_bootstrap().await?;
-        }
-        Ok((id, key))
+        self.create_api_key_for_org(crate::legacy_org_id(), name, scopes, expires_at)
+            .await
     }
 
     /// Creates an organization and returns it. Used only by the admin API,
@@ -250,6 +230,15 @@ impl Repository {
         .await?)
     }
 
+    pub async fn organization_exists(&self, org_id: Uuid) -> anyhow::Result<bool> {
+        Ok(
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM organizations WHERE id = $1)")
+                .bind(org_id)
+                .fetch_one(&self.pool)
+                .await?,
+        )
+    }
+
     /// Issues a key owned by `org_id`. The plaintext is returned exactly once
     /// — only its hash is persisted (see [`hash_api_key`]).
     pub async fn create_api_key_for_org(
@@ -259,10 +248,44 @@ impl Repository {
         scopes: &[String],
         expires_at: Option<DateTime<Utc>>,
     ) -> anyhow::Result<(Uuid, String)> {
+        self.issue_api_key_for_org(org_id, name, scopes, expires_at, false)
+            .await
+    }
+
+    pub async fn create_bootstrap_api_key_for_org(
+        &self,
+        org_id: Uuid,
+        name: &str,
+        scopes: &[String],
+        expires_at: Option<DateTime<Utc>>,
+    ) -> anyhow::Result<(Uuid, String)> {
+        self.issue_api_key_for_org(org_id, name, scopes, expires_at, true)
+            .await
+    }
+
+    async fn issue_api_key_for_org(
+        &self,
+        org_id: Uuid,
+        name: &str,
+        scopes: &[String],
+        expires_at: Option<DateTime<Utc>>,
+        bootstrap_claim: bool,
+    ) -> anyhow::Result<(Uuid, String)> {
         let key = Uuid::new_v4().to_string();
         let key_hash = hash_api_key(&key);
         let id = Uuid::new_v4();
         let mut tx = self.pool.begin().await?;
+        if bootstrap_claim {
+            let claimed: Option<bool> = sqlx::query_scalar(
+                "UPDATE admin_bootstrap SET consumed = TRUE WHERE singleton = TRUE AND consumed = FALSE RETURNING consumed",
+            )
+            .fetch_optional(&mut *tx)
+            .await?;
+            anyhow::ensure!(
+                claimed == Some(true),
+                "bootstrap secret was already consumed"
+            );
+        }
         sqlx::query(
             r#"
             INSERT INTO api_keys (id, org_id, key_hash, name, scopes, expires_at, created_at)
@@ -277,7 +300,7 @@ impl Repository {
         .bind(expires_at)
         .execute(&mut *tx)
         .await?;
-        if scopes.iter().any(|s| s == "admin:*" || s == "*") {
+        if !bootstrap_claim && scopes.iter().any(|s| s == "admin:*" || s == "*") {
             sqlx::query("UPDATE admin_bootstrap SET consumed = TRUE WHERE singleton = TRUE")
                 .execute(&mut *tx)
                 .await?;
@@ -305,13 +328,6 @@ impl Repository {
         Ok(consumed.unwrap_or(true)) // fail closed if the marker row is missing
     }
 
-    async fn consume_bootstrap(&self) -> anyhow::Result<()> {
-        sqlx::query("UPDATE admin_bootstrap SET consumed = TRUE WHERE singleton = TRUE")
-            .execute(&self.pool)
-            .await?;
-        Ok(())
-    }
-
     pub async fn get_bundle_by_audit_id(&self, audit_id: &str) -> anyhow::Result<Option<Value>> {
         let row: Option<(Value,)> = sqlx::query_as(
             r#"
@@ -322,119 +338,6 @@ impl Repository {
         .fetch_optional(&self.pool)
         .await?;
         Ok(row.map(|(result,)| result))
-    }
-
-    pub async fn put_bundle(&self, bundle: &rgaa_core::AuditBundle) -> anyhow::Result<()> {
-        let mut tx = self.pool.begin().await?;
-
-        // Upsert audit
-        let audit_id = &bundle.audit_id;
-        sqlx::query(
-            r#"
-            INSERT INTO audits (id, url, status, result, schema_version, audit_id, config, created_at, updated_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
-            ON CONFLICT (audit_id, schema_version) DO UPDATE SET
-                url = EXCLUDED.url,
-                status = EXCLUDED.status,
-                result = EXCLUDED.result,
-                config = EXCLUDED.config,
-                updated_at = NOW()
-            "#,
-        )
-        .bind(audit_id)
-        .bind(&bundle.url)
-        .bind(compute_audit_status(bundle))  // Use computed status instead of bundle.status
-        .bind(serde_json::to_value(bundle)?)
-        .bind(&bundle.schema_version)
-        .bind(audit_id)
-        .bind(serde_json::to_value(&bundle.config)?)
-        .execute(&mut *tx)
-        .await?;
-
-        // Store findings
-        let audit_id = &bundle.audit_id;
-        for finding in &bundle.findings {
-            sqlx::query(
-                r#"
-                INSERT INTO findings (id, audit_id, finding_id, rule, criterion_id, url, target, component_path, status, severity, fingerprint, evidence_kind, evidence_hash, source, details, created_at)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW())
-                ON CONFLICT (audit_id, finding_id) DO UPDATE SET
-                    rule = EXCLUDED.rule,
-                    criterion_id = EXCLUDED.criterion_id,
-                    url = EXCLUDED.url,
-                    target = EXCLUDED.target,
-                    component_path = EXCLUDED.component_path,
-                    status = EXCLUDED.status,
-                    severity = EXCLUDED.severity,
-                    fingerprint = EXCLUDED.fingerprint,
-                    evidence_kind = EXCLUDED.evidence_kind,
-                    evidence_hash = EXCLUDED.evidence_hash,
-                    source = EXCLUDED.source,
-                    details = EXCLUDED.details
-                "#,
-            )
-            .bind(Uuid::new_v4())
-            .bind(audit_id)
-            .bind(&finding.id)
-            .bind(&finding.rule)
-            .bind(&finding.criterion_id)
-            .bind(&finding.url)
-            .bind(&finding.target)
-            .bind(&finding.component_path)
-            .bind(format!("{:?}", finding.status))
-            .bind(&finding.severity)
-            .bind(rgaa_core::FindingFingerprint::from_finding(finding))
-            .bind(finding.evidence.iter().map(|e| e.kind.clone()).collect::<Vec<_>>())
-            .bind(finding.evidence.iter().map(|e| e.hash.clone()).collect::<Vec<_>>())
-            .bind(&finding.source)
-            .bind(serde_json::to_value(&finding.details)?)
-            .execute(&mut *tx)
-            .await?;
-        }
-
-        // Store checkpoints
-        for checkpoint in &bundle.checkpoints {
-            sqlx::query(
-                r#"
-                INSERT INTO checkpoints (id, audit_id, checkpoint_id, criterion_id, status, evidence, summary, created_at)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
-                ON CONFLICT (audit_id, checkpoint_id) DO UPDATE SET
-                    criterion_id = EXCLUDED.criterion_id,
-                    status = EXCLUDED.status,
-                    evidence = EXCLUDED.evidence,
-                    summary = EXCLUDED.summary
-                "#,
-            )
-            .bind(Uuid::new_v4())
-            .bind(audit_id)
-            .bind(&checkpoint.checkpoint_id)
-            .bind(&checkpoint.criterion_id)
-            .bind(format!("{:?}", checkpoint.status))
-            .bind(serde_json::to_value(&checkpoint.evidence)?)
-            .bind(&checkpoint.summary)
-            .execute(&mut *tx)
-            .await?;
-        }
-
-        // Record bundle version
-        let audit_id_str = &bundle.audit_id;
-        let _version = sqlx::query_scalar::<_, i32>(
-            r#"
-            INSERT INTO audit_bundle_versions (id, audit_id, version, bundle_hash, schema_version, uploaded_at)
-            VALUES ($1, $2, COALESCE((SELECT MAX(version) FROM audit_bundle_versions WHERE audit_id = $2), 0) + 1, $3, $4, NOW())
-            ON CONFLICT (audit_id, version) DO NOTHING
-            RETURNING version
-            "#,
-        )
-        .bind(Uuid::new_v4())
-        .bind(audit_id_str)
-        .bind(compute_bundle_hash(bundle)?)
-        .bind(&bundle.schema_version)
-        .fetch_optional(&mut *tx)
-        .await?;
-
-        tx.commit().await?;
-        Ok(())
     }
 
     /// Lists findings for `audit_id`.
@@ -458,6 +361,7 @@ impl Repository {
 
     /// Tenant-scoped counterpart of [`Self::list_findings`]. Rows from any
     /// other organization are invisible, not merely unlabelled.
+    #[allow(clippy::too_many_arguments)]
     pub async fn list_findings_for_org(
         &self,
         org_id: Uuid,
@@ -480,6 +384,7 @@ impl Repository {
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn list_findings_inner(
         &self,
         org_id: Option<Uuid>,
@@ -598,22 +503,6 @@ fn status_key(status: &str) -> String {
         .filter(|c| !matches!(c, '-' | '_' | ' '))
         .flat_map(char::to_lowercase)
         .collect()
-}
-
-fn compute_audit_status(bundle: &rgaa_core::AuditBundle) -> String {
-    let total = bundle.summary.passed
-        + bundle.summary.failed
-        + bundle.summary.needs_review
-        + bundle.summary.errors;
-    if total == 0 {
-        "completed".to_string()
-    } else if bundle.summary.failed > 0 || bundle.summary.errors > 0 {
-        "failed".to_string()
-    } else if bundle.summary.needs_review > 0 {
-        "needs_review".to_string()
-    } else {
-        "passed".to_string()
-    }
 }
 
 /// Full-content SHA-256 of a bundle, hex encoded.

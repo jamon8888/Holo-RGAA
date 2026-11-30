@@ -69,12 +69,7 @@ fn entry_has_tag(entry: &serde_json::Value, tags: &[&str]) -> bool {
         .iter()
         .filter_map(|key| entry.get(*key))
         .filter_map(serde_json::Value::as_str)
-        .any(|tag| {
-            tags.contains(&tag)
-                || (tag == "input[type=image]"
-                    && (entry.get("carrier").and_then(|v| v.as_str()) == Some("input[type=image]")
-                        || entry.get("input_type").and_then(|v| v.as_str()) == Some("image")))
-        })
+        .any(|tag| tags.contains(&tag))
 }
 
 fn entry_has_role(entry: &serde_json::Value, roles: &[&str]) -> bool {
@@ -329,6 +324,17 @@ mod tests {
         let na = detect_na(&context);
         assert_eq!(na.get("11.1"), Some(&true));
         assert_eq!(na.get("1.1"), Some(&false));
+    }
+
+    #[test]
+    fn image_input_does_not_make_empty_table_capture_applicable() {
+        let context = serde_json::json!({
+            "images": [{"tag":"input[type=image]", "input_type":"image"}],
+            "tables": []
+        });
+        let na = detect_na(&context);
+        assert_eq!(na.get("1.1"), Some(&true));
+        assert_eq!(na.get("5.1"), Some(&false));
     }
 
     /// `role="img"` is an image carrier even when the dedicated `images` array

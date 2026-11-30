@@ -109,8 +109,10 @@ fn write_html_summary(html: &mut String, bundle: &AuditBundle) {
                 .collect::<std::collections::HashSet<_>>()
                 .is_superset(&expected_ids)
         });
-    let is_conforme =
-        metrics.verified_compliance_percent >= 100.0 && bundle.summary.errors == 0 && is_complete;
+    let is_conforme = bundle.audit_complete == Some(true)
+        && metrics.verified_compliance_percent >= 100.0
+        && bundle.summary.errors == 0
+        && is_complete;
     let conformity_badge_class = if is_conforme { "pass" } else { "fail" };
     let conformity_text = if is_conforme {
         "Conforme"
@@ -503,11 +505,17 @@ fn assessment_cell(criterion: &CriterionResult) -> String {
     }
     for event in &criterion.review_events {
         parts.push(format!(
-            "Revue {} par {} le {} : {}",
+            "Revue {} par {} le {} : {} [{}]",
             status_text(&event.status),
             event.author,
             event.reviewed_at,
-            event.reason
+            event.reason,
+            event
+                .evidence
+                .iter()
+                .map(|e| format!("{}:{}", e.kind, e.hash))
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
     }
     if parts.is_empty() {

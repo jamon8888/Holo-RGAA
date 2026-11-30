@@ -92,6 +92,16 @@ async fn main() -> anyhow::Result<()> {
         license.clone(),
     );
     batches.reconcile_stale().await?;
+    let reconciler = batches.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+        loop {
+            interval.tick().await;
+            if let Err(error) = reconciler.reconcile_stale().await {
+                tracing::error!(error = %error, "batch reconciliation failed");
+            }
+        }
+    });
 
     let state = AppState {
         orchestrator,

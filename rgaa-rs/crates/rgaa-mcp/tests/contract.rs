@@ -16,6 +16,7 @@ use std::sync::Arc;
 /// server, so growing it is a deliberate act: #166 adds `lint_static`.
 #[test]
 fn exposes_every_registered_agent_tool() {
+    #[cfg_attr(not(feature = "dev-explore"), allow(unused_mut))]
     let mut expected: Vec<&str> = vec![
         "analyze",
         "remediate",

@@ -439,6 +439,14 @@ pub async fn run(options: ExploreOptions) -> Result<ExplorationResult, ExploreEr
     ))
 }
 
+// Candidates are deliberately empty in this phase: a hint must be interpreted
+// by a human or agent, never emitted as a settled classification. Keep the type
+// referenced so the contract stays stable when axe-based hints are added.
+#[allow(dead_code)]
+fn _candidate_type_is_part_of_the_contract(candidate: Candidate) -> String {
+    candidate.id
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -491,12 +499,4 @@ mod tests {
         let short = truncate("abc".to_owned(), 4);
         assert!(!short.truncated);
     }
-}
-
-// Candidates are deliberately empty in this phase: a hint must be interpreted
-// by a human or agent, never emitted as a settled classification. Keep the type
-// referenced so the contract stays stable when axe-based hints are added.
-#[allow(dead_code)]
-fn _candidate_type_is_part_of_the_contract(candidate: Candidate) -> String {
-    candidate.id
 }

@@ -94,7 +94,7 @@ pub async fn run(args: ExploreArgs) -> Result<i32, CliError> {
             .iter()
             .map(|name| {
                 name.parse::<ObservationKind>()
-                    .map_err(|error| CliError::invalid_input(error))
+                    .map_err(CliError::invalid_input)
             })
             .collect::<Result<Vec<_>, _>>()?;
     }
@@ -142,7 +142,7 @@ mod tests {
         assert_eq!(cli.explore.url, "https://example.com");
         assert_eq!(
             cli.explore.include.as_deref(),
-            Some(["snapshot", "console"].as_slice())
+            Some(["snapshot".to_owned(), "console".to_owned()].as_slice())
         );
         assert!(cli.explore.keep_open);
         assert!(cli.explore.json);

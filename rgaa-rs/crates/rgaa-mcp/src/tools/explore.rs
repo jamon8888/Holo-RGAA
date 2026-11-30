@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 /// Input for the exploratory study tool.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ExploreRequest {
     /// Public http(s) URL to study.
@@ -36,24 +36,6 @@ pub struct ExploreRequest {
     pub namespace: Option<String>,
     /// Isolated agent-browser session name.
     pub session: Option<String>,
-}
-
-impl Default for ExploreRequest {
-    fn default() -> Self {
-        Self {
-            url: String::new(),
-            executable_path: None,
-            include: None,
-            timeout_ms: None,
-            max_output: None,
-            keep_open: None,
-            allow_private_network: None,
-            artifact_dir: None,
-            viewport: None,
-            namespace: None,
-            session: None,
-        }
-    }
 }
 
 impl ExploreRequest {

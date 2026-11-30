@@ -31,7 +31,7 @@ class SelfTestTests(TempEnvTestCase):
 
     def test_unsupported_static_signals_do_not_change_status(self):
         # CLI installed and integration ok in static detection, still unsupported.
-        self.runner.programs["basemind"] = (0, "basemind 0.33.0\n", "")
+        self.runner.programs["basemind"] = (0, "basemind 0.34.0\n", "")
         report = run_self_test("pi", self.runner)
         self.assertEqual(report["static_detection"]["cli"]["status"], "installed")
         self.assertEqual(report["status"], "unsupported")

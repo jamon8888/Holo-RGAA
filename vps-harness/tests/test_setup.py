@@ -46,7 +46,7 @@ class SetupTests(unittest.TestCase):
     def test_missing_tools_fails_closed(self):
         def basemind(argv, **_):
             if argv[1:] == ["--version"]:
-                return 0, "basemind 0.33.0\n", ""
+                return 0, "basemind 0.34.0\n", ""
             if argv[1:] == ["--help"]:
                 return 0, "Commands: code git graph", ""
             return 0, '{"file_count": 7}', ""
@@ -76,7 +76,7 @@ class SetupTests(unittest.TestCase):
             with self.subTest(payload=payload):
                 def basemind(argv, **_):
                     if argv[1:] == ["--version"]:
-                        return 0, "basemind 0.33.0\n", ""
+                        return 0, "basemind 0.34.0\n", ""
                     if argv[1:] == ["--help"]:
                         return 0, "Commands: admin agents code git graph memory shell web workspace", ""
                     return 0, json.dumps(payload), ""

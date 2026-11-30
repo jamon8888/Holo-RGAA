@@ -53,7 +53,7 @@ class DoctorTests(TempEnvTestCase):
         self.assertEqual(report["required"]["basemind"]["status"], "ok")
 
     def test_prerelease_basemind_is_a_mismatch(self):
-        report = doctor(FakeRunner(programs=healthy_programs("basemind 0.33.0-rc1")))
+        report = doctor(FakeRunner(programs=healthy_programs("basemind 0.34.0-rc1")))
         self.assertEqual(report["required"]["basemind"]["status"], "version_mismatch")
 
     def test_installed_agent_not_wired_to_basemind_degrades(self):
@@ -64,7 +64,7 @@ class DoctorTests(TempEnvTestCase):
 
     def test_nonzero_version_probe_exit_is_error(self):
         programs = healthy_programs()
-        programs["basemind"] = (1, "basemind 0.33.0\n", "probe failed")
+        programs["basemind"] = (1, "basemind 0.34.0\n", "probe failed")
         report = doctor(FakeRunner(programs=programs))
         self.assertEqual(report["required"]["basemind"]["status"], "error")
         self.assertEqual(report["status"], "fail")

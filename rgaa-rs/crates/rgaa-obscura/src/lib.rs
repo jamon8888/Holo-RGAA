@@ -55,6 +55,19 @@ use sha2::{Digest, Sha256};
 
 const AXE_CORE_CDN: &str = "https://cdnjs.cloudflare.com/ajax/libs/axe-core/4.9.1/axe.min.js";
 
+/// Obscura 0.2.4 keeps `!important` inside `style.getPropertyValue()` and answers `""` to
+/// `getPropertyPriority()`, so axe's `avoid-inline-spacing` (10.12) could never fire.
+/// A conforming engine never puts `!important` in the value, so there the shim is inert.
+/// shortcut: patches the engine from the page, drop it once Obscura's CSSOM reports priority.
+const CSSOM_PRIORITY_SHIM: &str = r#"(() => {
+  const P = CSSStyleDeclaration.prototype, value = P.getPropertyValue, priority = P.getPropertyPriority;
+  const IMP = /\s*!\s*important\s*$/i;
+  P.getPropertyValue = function (n) { return String(value.call(this, n)).replace(IMP, ''); };
+  P.getPropertyPriority = function (n) {
+    return priority.call(this, n) || (IMP.test(String(value.call(this, n))) ? 'important' : '');
+  };
+})();"#;
+
 /// Cached axe-core source to avoid repeated CDN downloads
 static AXE_CORE_CACHE: OnceLock<String> = OnceLock::new();
 
@@ -1359,6 +1372,7 @@ impl ObscuraBridge {
             .text()
             .await
             .map_err(|e| format!("Failed to read axe-core: {e}"))?;
+        let source = format!("{CSSOM_PRIORITY_SHIM}\n{source}");
         AXE_CORE_CACHE.set(source.clone()).ok();
         Ok(source)
     }

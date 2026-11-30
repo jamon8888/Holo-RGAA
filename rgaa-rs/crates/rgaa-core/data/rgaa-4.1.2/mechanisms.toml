@@ -524,7 +524,7 @@ engine    = "obscura"
 coverage  = "partial"
 tests     = ["1.1.1", "1.1.4", "1.1.7", "1.1.8"]
 outcomes  = ["fail", "review"]
-fixtures  = ["1.1-t7-embed-pass", "1.1-t7-embed-fail", "1.1-t8-canvas-pass", "1.1-t8-canvas-fail", "1.1-t4-server-map-pass", "1.1-t4-server-map-fail"]
+fixtures  = ["1.1-t7-embed-pass", "1.1-t7-embed-fail", "1.1-t8-canvas-pass", "1.1-t8-canvas-fail", "1.1-t4-server-map-pass", "1.1-t4-server-map-review"]
 legacy    = false
 
 [[mechanism]]

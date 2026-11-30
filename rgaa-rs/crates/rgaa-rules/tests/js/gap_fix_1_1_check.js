@@ -22,7 +22,7 @@ const cases = [
   ['1.1-t7-embed-pass', 'review', null],
   ['1.1-t8-canvas-fail', 'fail', 'canvas#graphique'],
   ['1.1-t8-canvas-pass', 'review', null],
-  ['1.1-t4-server-map-fail', 'review', 'img:nth-of-type(1)'],
+  ['1.1-t4-server-map-review', 'review', 'img:nth-of-type(1)'],
   ['1.1-t4-server-map-pass', 'review', null],
 ];
 for (const [name, outcome, proof] of cases) {

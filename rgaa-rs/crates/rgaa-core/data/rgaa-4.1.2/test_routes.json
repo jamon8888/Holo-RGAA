@@ -758,7 +758,7 @@
     "criterion_id": "5.1",
     "test_key": "1",
     "mechanisms": [
-      "probe-5-1"
+      "gapfix-5-1"
     ],
     "coverage": "partial",
     "fallback": "holo_estimate"
@@ -781,7 +781,7 @@
     "criterion_id": "5.4",
     "test_key": "1",
     "mechanisms": [
-      "probe-5-4",
+      "gapfix-5-4",
       "axe-5-4"
     ],
     "coverage": "partial",
@@ -791,7 +791,7 @@
     "criterion_id": "5.5",
     "test_key": "1",
     "mechanisms": [
-      "probe-5-5"
+      "gapfix-5-5"
     ],
     "coverage": "partial",
     "fallback": "holo_estimate"
@@ -1003,7 +1003,7 @@
     "criterion_id": "8.1",
     "test_key": "1",
     "mechanisms": [
-      "probe-8-1"
+      "gapfix-8-1"
     ],
     "coverage": "partial",
     "fallback": "holo_estimate"
@@ -1012,7 +1012,7 @@
     "criterion_id": "8.1",
     "test_key": "2",
     "mechanisms": [
-      "probe-8-1"
+      "gapfix-8-1"
     ],
     "coverage": "partial",
     "fallback": "holo_estimate"
@@ -1083,7 +1083,7 @@
     "criterion_id": "8.9",
     "test_key": "1",
     "mechanisms": [
-      "probe-8-9"
+      "gapfix-8-9"
     ],
     "coverage": "partial",
     "fallback": "holo_estimate"
@@ -1161,7 +1161,7 @@
     "criterion_id": "9.4",
     "test_key": "1",
     "mechanisms": [
-      "probe-9-4"
+      "gapfix-9-4"
     ],
     "coverage": "partial",
     "fallback": "holo_estimate"
@@ -1170,7 +1170,7 @@
     "criterion_id": "9.4",
     "test_key": "2",
     "mechanisms": [
-      "probe-9-4"
+      "gapfix-9-4"
     ],
     "coverage": "partial",
     "fallback": "holo_estimate"
@@ -1512,7 +1512,7 @@
     "criterion_id": "11.6",
     "test_key": "1",
     "mechanisms": [
-      "probe-11-6"
+      "gapfix-11-6"
     ],
     "coverage": "partial",
     "fallback": "holo_estimate"
@@ -1612,7 +1612,7 @@
     "criterion_id": "11.11",
     "test_key": "1",
     "mechanisms": [
-      "probe-11-11-form-validation-guidance"
+      "gapfix-11-11"
     ],
     "coverage": "partial",
     "fallback": "holo_estimate"
@@ -1621,7 +1621,7 @@
     "criterion_id": "11.11",
     "test_key": "2",
     "mechanisms": [
-      "probe-11-11-form-validation-guidance"
+      "gapfix-11-11"
     ],
     "coverage": "partial",
     "fallback": "holo_estimate"

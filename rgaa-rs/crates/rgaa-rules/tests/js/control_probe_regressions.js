@@ -22,7 +22,7 @@ for (const criterion of ['7.3', '10.4', '10.11', '13.1', '13.7', '13.8', '13.9']
   check(`one static probe for ${criterion}`, () => assert.equal(mechanisms.filter(m => field(m, 'criterion') === criterion && field(m, 'kind') === 'js-static').length, 1));
 }
 check('quotation registry matches review-only implementation', () => {
-  assert.deepEqual(outcomes(mechanisms.find(m => field(m, 'id') === 'probe-9-4')), ['review']);
+  assert.deepEqual(outcomes(mechanisms.find(m => field(m, 'id') === 'gapfix-9-4')), ['review']);
   const result = run('9.4', { querySelectorAll: () => [] });
   assert.equal(result.outcome, 'review');
 });

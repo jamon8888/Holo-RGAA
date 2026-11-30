@@ -1625,6 +1625,12 @@ mod routing_tests {
         assert!(criterion_has_routed_mechanism("1.1", "axe-1-1"));
         assert!(!criterion_has_routed_mechanism("1.2", "axe-1-2"));
         assert!(criterion_has_routed_mechanism("1.2", "gapfix-1-2"));
+        for criterion in ["5.1", "5.5", "8.1", "8.9", "9.4", "11.6", "11.11"] {
+            let id = mechanism_id("gapfix", criterion);
+            assert!(criterion_has_routed_mechanism(criterion, &id), "{id}");
+        }
+        assert!(criterion_has_routed_mechanism("5.4", "axe-5-4"));
+        assert!(criterion_has_routed_mechanism("5.4", "gapfix-5-4"));
 
         let admitted = admit_routed_results(
             [

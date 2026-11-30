@@ -47,7 +47,7 @@ function renderFinding(f) { // userMarkedProposals et currentTierFilter sont cap
   const dl = h('a', { textContent: 'Télécharger la capture', download: `${f.id}.png`, hidden: true });
   const tier = f.tier && h('p', { className: 'tier', textContent: TIERS[f.tier] });
   const userMarkedBadge = f.tier === 'irreductible' ? h('span', { className: 'badge irreductible', title: 'Contrôle humain requis, pas de prévisualisation automatique', textContent: 'contrôle humain' }) : null;
-  const showExisting = h('button', { textContent: 'Voir l\'existant' });
+  const showExisting = h('button', { textContent: 'Voir l’existant' });
   showExisting.onclick = async () => say((await run(preview, [f.target, null])).error ?? 'Existant surligné en rouge.');
   const snap = h('button', { textContent: 'Capturer' });
   snap.onclick = () => capture(img, dl);
@@ -96,7 +96,7 @@ async function show() {
 
 // Écouteur de filtre de tier au chargement de la page
 document.addEventListener('DOMContentLoaded', () => {
-  const filterRadios = document.querySelectorAll('#filter-auto, #filter-assiste, #filter-irreductible');
+  const filterRadios = document.querySelectorAll('#filter-all, #filter-auto, #filter-assiste, #filter-irreductible');
   filterRadios.forEach(radio => {
     radio.addEventListener('change', (e) => {
       currentTierFilter = e.target.value;
@@ -120,51 +120,11 @@ async function load(spec, tabId) {
     show();
 }
 
-// Sauvegarder les propositions marquées en storage.session et exporter JSON
-function saveMarkedProposals() {
-  chrome.storage.session.set({ markedProposals: Array.from(userMarkedProposals) }, () => {
-    if (chrome.runtime.lastError) console.error('Erreur storage:', chrome.runtime.lastError);
-  });
-  // Retourner un JSON exportable au format contrat pour la skill remediate
-  const exportData = {
-    contract_version: 1,
-    url: window.location.href,
-    findings: criteria.map(([criterionId, findings]) => {
-      const markedIndices = userMarkedProposals.filter(id => id.startsWith(criterionId + '-'))
-        .map(id => parseInt(id.split('-')[1]));
-      return {
-        id: criterionId,
-        findings: findings.map((f, idx) => {
-          const isMarked = markedIndices.includes(idx);
-          return {
-            id: f.id,
-            criterion_id: f.criterion_id,
-            target: f.target,
-            description: f.description,
-            tier: f.tier,
-            guidance: f.guidance,
-            proposals: f.proposals.map((p, n) => ({
-              label: p.label,
-              rationale: p.rationale,
-              attributes: p.attributes,
-              css: p.css,
-              html: p.html,
-              needs_human_review: p.needs_human_review,
-              marked: isMarked && f.tier === 'irreductible' ? true : undefined
-            })),
-            marked: isMarked && f.tier === 'irreductible' ? true : undefined
-          };
-        })
-      };
-    })
-  };
-  return exportData;
-}
-
 // Navigation clavier (flèches directionnelles)
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'ArrowLeft') { i--; show(); }
-  if (e.key === 'ArrowRight') { i++; show(); }
+  if (e.target.closest('input, select, textarea') || !criteria.length) return; // les flèches restent aux champs
+  if (e.key === 'ArrowLeft' && i > 0) { i--; show(); }
+  if (e.key === 'ArrowRight' && i < criteria.length - 1) { i++; show(); }
 });
 
 $('file').onchange = async (e) => {

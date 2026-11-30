@@ -54,7 +54,14 @@ pub fn tool_license(tool: &str) -> Option<ToolLicense> {
         // ToolServer methods, but keeping them classified documents the
         // transport policy and prevents future dispatch code from metering
         // the handshake or tool catalogue.
-        "list_criteria" | "initialize" | "tools/list" => Exempt,
+        "list_criteria"
+        | "get_test_methodology"
+        | "list_analysis_plugins"
+        | "initialize"
+        | "tools/list" => Exempt,
+        // shortcut: unmetered today (its handler never calls `admit`); decide whether it
+        // should be Metered(FullAudit) before analysis plugins ship as a paid feature.
+        "run_analysis_plugin" => Exempt,
         _ => return None,
     })
 }

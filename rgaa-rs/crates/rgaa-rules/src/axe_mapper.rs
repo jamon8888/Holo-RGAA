@@ -1,7 +1,8 @@
 use indexmap::IndexMap;
 use rgaa_core::catalog::AxeCoverage;
+use rgaa_core::registry::Outcome;
 use rgaa_core::{
-    Classification, CriterionResult, CriterionStatus, MechanismKind, MechanismRegistry, Outcome,
+    Classification, CriterionResult, CriterionStatus, MechanismKind, MechanismRegistry,
     RgaaCatalog, RgaaError, Violation,
 };
 use std::sync::OnceLock;
@@ -119,7 +120,6 @@ impl AxeMapper {
                         review_events: Vec::new(),
                     });
                 if mechanism.review_only {
-                    Self::apply_capped_review(result, &violation.id);
                     result.status = CriterionStatus::NeedsReview;
                     result.review_required = true;
                     if !result
@@ -164,6 +164,7 @@ impl AxeMapper {
     /// Applique le plafond `review` à un résultat, qu'il vienne d'être créé pour une
     /// couverture partielle ou qu'il ait déjà été initialisé à `Pass` pour une
     /// couverture complète. Un `Fail` prouvé ne se dégrade jamais.
+    #[cfg(test)]
     fn apply_capped_review(result: &mut CriterionResult, violation_id: &str) {
         if result.status == CriterionStatus::Fail {
             return;
@@ -794,7 +795,7 @@ mod tests {
         assert!(
             r.review_reason
                 .as_deref()
-                .is_some_and(|reason| reason.contains("plafonné")),
+                .is_some_and(|reason| reason.contains("plafond")),
             "la raison de revue doit mentionner le plafond, obtenu {:?}",
             r.review_reason
         );
@@ -931,8 +932,9 @@ mod tests {
         );
         let rule_refs: usize = mapping.values().map(|m| m.rules.len()).sum();
         assert_eq!(
-            rule_refs, 88,
-            "expected 88 criterion/rule pairs (aria-tab-name left 7.1 in #261: absent from \
+            rule_refs, 86,
+            "expected 86 criterion/rule pairs (button-name and input-button-name now live only \
+             under 11.9, no longer also under 11.1; aria-tab-name left 7.1 in #261: absent from \
              the injected axe-core 4.9.1; #263 added tabindex and focus-order-semantics to 12.8, \
              while focus-order-semantics was removed from its former 7.3 attribution)"
         );

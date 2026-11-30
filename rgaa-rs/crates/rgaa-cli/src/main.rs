@@ -144,10 +144,12 @@ async fn main() {
     };
     eprintln!("Monitoring log: {}", log_path.display());
 
-    let gate = rgaa_cli::license::gate_from_env();
     let result = match action {
-        Action::Audit(command) => rgaa_cli::commands::dispatch_licensed(command, &gate).await,
-        Action::Export(command) => rgaa_cli::commands::dispatch_export(command).await,
+        Action::Audit(command) => {
+            rgaa_cli::commands::dispatch_licensed(command, &rgaa_cli::license::gate_from_env())
+                .await
+        }
+        Action::Export(command) => rgaa_cli::commands::export::dispatch(command).await,
     };
     let code = match &result {
         Ok(code) => *code,

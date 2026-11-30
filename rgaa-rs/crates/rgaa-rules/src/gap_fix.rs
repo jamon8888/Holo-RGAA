@@ -914,7 +914,7 @@ mod tests {
     /// fallback instead.
     #[test]
     fn a_partial_mechanism_never_passes_its_criterion() {
-        for criterion_id in ["10.1", "11.5", "1.9"] {
+        for criterion_id in ["10.1", "11.5", "1.9", "6.1"] {
             assert!(
                 !GapFixRules::covers_whole_criterion(criterion_id),
                 "{criterion_id} covers only part of its criterion"
@@ -1105,9 +1105,11 @@ mod tests {
     /// page, et 12.7.2 porte sur la cohérence à travers tout un ensemble de pages. 3.2 en
     /// est sortie aussi : le snippet renvoie `pass: true` sans condition, et 3.2.5 comme
     /// `color-contrast` (#371) échappent de toute façon à ce qu'une sonde JS peut trancher.
+    /// 6.1 en est sortie aussi (#546) : la sonde ignore les intitulés présents mais non
+    /// explicites, son silence ne prouve rien.
     #[test]
     fn migrated_probe_coverage_matches_the_former_constant() {
-        const FORMER: &[&str] = &["2.1", "6.1", "8.3", "8.5", "10.2", "10.14", "11.1", "11.4"];
+        const FORMER: &[&str] = &["2.1", "8.3", "8.5", "10.2", "10.14", "11.1", "11.4"];
         for id in GapFixRules::snippets().keys() {
             assert_eq!(
                 GapFixRules::covers_whole_criterion(id),

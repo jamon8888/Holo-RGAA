@@ -27,7 +27,7 @@ URL ──► rgaa-orchestrator (pipeline.rs)
 | Brique | Rôle | Fichiers qui font foi |
 |---|---|---|
 | **rgaa-core** | Types, catalogue des 106 critères, classification, registre des mécanismes | `src/criteria.rs`, `src/registry.rs`, `data/rgaa-4.1.2/{criteres,mechanisms,axe_rules,automatable_criteres}.json|toml` |
-| **rgaa-obscura** | Pont vers le navigateur **Obscura 0.2.2** (binaire épinglé, CDP) : navigation, évaluation JS, axe, captures, AX tree, clavier (`press_key`, `get_tab_order`) | `src/lib.rs` (`ObscuraBridge`), `src/cdp_pool.rs`, [docs/obscura-substrate.md](obscura-substrate.md) |
+| **rgaa-obscura** | Pont vers le navigateur **Obscura 0.2.4** (binaire épinglé, CDP) : navigation, évaluation JS, axe, captures, AX tree, clavier (`press_key`, `get_tab_order`) | `src/lib.rs` (`ObscuraBridge`), `src/cdp_pool.rs`, [docs/obscura-substrate.md](obscura-substrate.md) |
 | **axe-core** | Moteur de règles d'accessibilité, 4.9.1, exécuté **dans la page** via Obscura. Ses règles étiquetées `RGAAv4` sont mappées aux critères | `rgaa-obscura/src/lib.rs` (`run_axe_batch`), `rgaa-rules/src/axe_mapper.rs` |
 | **rgaa-rules** | Traduit les violations axe et les résultats des sondes JS en `CriterionResult` | `axe_mapper.rs`, `gap_fix.rs` |
 | **rgaa-agent / rgaa-holo** | Évaluation par LLM (Holo) des critères qui demandent du jugement, avec RAG | `rgaa-agent/src/{agent,criteria_defs,rag}`, `rgaa-holo/src` |
@@ -160,7 +160,7 @@ Un statut « Couvert » ne veut pas dire « testé critère par critère » : vo
 | 5.8 | 1 | Chaque tableau de mise en forme ne doit pas utiliser d’éléments propre | Déterministe | sonde JS:partiel | oui | **Couvert** |  |
 | 6.1 | 5 | Chaque lien est-il explicite (hors cas particuliers) ? | Holo | axe:partiel, sonde JS:complet | oui | **Couvert** |  |
 | 6.2 | 1 | Dans chaque page web, chaque lien a-t-il un intitulé ? | axe-core | axe:complet | — | **Couvert** |  |
-| 7.1 | 3 | Chaque script est-il, si nécessaire, compatible avec les technologies  | Holo | axe:partiel | oui | **Couvert** |  |
+| 7.1 | 3 | Chaque script est-il, si nécessaire, compatible avec les technologies  | Holo | axe:partiel | oui | **Couvert** | `aria-tab-name` a été retirée du registre : elle n'existe pas dans axe-core 4.9.1 injecté et ne pouvait donc jamais décider un verdict. À réévaluer lors d'une montée de version d'axe (#261). |
 | 7.2 | 2 | Pour chaque script ayant une alternative, cette alternative est-elle p | Holo | — | oui | **Couvert** |  |
 | 7.3 | 2 | Chaque script est-il contrôlable par le clavier et par tout dispositif | Déterministe | axe:partiel | — | **Couvert** |  |
 | 7.4 | 1 | Pour chaque script qui initie un changement de contexte, l’utilisateur | Déterministe | sonde JS:partiel | oui | **Couvert** |  |
@@ -213,7 +213,7 @@ Un statut « Couvert » ne veut pas dire « testé critère par critère » : vo
 | 12.5 | 3 | Dans chaque ensemble de pages, le moteur de recherche est-il atteignab | Déterministe | — | — | **Sonde partielle** | #270 |
 | 12.6 | 1 | Les zones de regroupement de contenus présentes dans plusieurs pages w | Déterministe | axe:partiel | oui | **Couvert** |  |
 | 12.7 | 2 | Dans chaque page web, un lien d’évitement ou d’accès rapide à la zone  | axe-core | axe:complet, sonde JS:complet | oui | **Couvert** |  |
-| 12.8 | 2 | Dans chaque page web, l’ordre de tabulation est-il cohérent ? | Déterministe | — | oui | **Sonde partielle** | #263 #279 |
+| 12.8 | 2 | Dans chaque page web, l’ordre de tabulation est-il cohérent ? | Déterministe | axe:partiel | oui | **Sonde partielle** | #263 #279 |
 | 12.9 | 1 | Dans chaque page web, la navigation ne doit pas contenir de piège au c | Déterministe | sonde JS:partiel | — | **Sonde partielle** | #264 |
 | 12.10 | 1 | Dans chaque page web, les raccourcis clavier n’utilisant qu’une seule  | Déterministe | — | — | **Sonde partielle** | #272 |
 | 12.11 | 1 | Dans chaque page web, les contenus additionnels apparaissant au survol | Déterministe | — | — | **Sonde partielle** |  |

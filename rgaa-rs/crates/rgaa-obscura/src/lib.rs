@@ -14,11 +14,28 @@ use tracing::{info, warn};
 
 pub mod cdp_pool;
 pub mod config;
+mod contrast;
 pub mod evidence;
+pub mod flash_probe;
 pub mod guided;
+pub mod listener_probe;
+pub mod motion_probe;
+pub mod orientation_probe;
+pub mod popup_probe;
+pub mod redirect_probe;
 pub mod results;
 
 use crate::cdp_pool::CdpSessionPool;
+
+/// Browser data passed to one native analysis plugin.
+#[derive(Debug, Clone)]
+pub struct AnalysisPageCapture {
+    pub dom_snapshot: rgaa_analysis::DomSnapshot,
+    pub ax_tree: rgaa_analysis::AxTree,
+    pub screenshot: rgaa_analysis::RgbaImage,
+    pub dpr: f32,
+    pub lang_declared: Option<String>,
+}
 
 pub use config::{
     AdvancedRulePolicy, AnalyzeConfig, AnalyzeRequest, CookieReference, CookieSameSite,
@@ -43,7 +60,7 @@ static AXE_CORE_CACHE: OnceLock<String> = OnceLock::new();
 
 /// Pinned substrate version. Keep in sync with `OBSCURA_VERSION` in
 /// `install.sh` / `install.ps1` and the e2e gate in `ci.yml`.
-const OBSCURA_PINNED_VERSION: &str = "obscura 0.2.2";
+const OBSCURA_PINNED_VERSION: &str = "obscura 0.2.4";
 
 fn escape_js_string(s: &str) -> String {
     s.replace('\\', "\\\\")
@@ -78,8 +95,46 @@ struct AxeNodePayload {
     failure_summary: Option<String>,
 }
 
+/// Accepte les deux formes transmises par la chaîne : le tableau de violations nu
+/// (fixtures, chemin natif) et l'objet `{violations, incomplete}` émis depuis le
+/// prérequis bloquant n° 1. Ne valide que `violations` : `incomplete` est contrôlé à
+/// l'extraction.
 fn validate_axe_payload(
     value: &serde_json::Value,
+) -> Result<Vec<AxeViolationPayload>, ObscuraError> {
+    match value.get("violations") {
+        Some(violations) => validate_axe_violation_array(violations),
+        None => validate_axe_violation_array(value),
+    }
+}
+
+pub(crate) fn validate_axe_violation_array(
+    value: &serde_json::Value,
+) -> Result<Vec<AxeViolationPayload>, ObscuraError> {
+    validate_axe_entries(value, true)
+}
+
+/// Like [`validate_axe_violation_array`], for the `incomplete` array — with one difference.
+///
+/// A violation is a proven failure: it must name the nodes it was proven on. An
+/// `incomplete` entry is axe saying « I could not decide », and axe-core also files there
+/// a rule that **threw an exception**, with `nodes: []` and a description saying so. That
+/// entry carries no node, yet it is exactly the kind of « I don't know » this pipeline must
+/// not lose: dropping it would let a criterion pass on the silence of a rule that never ran
+/// — the defect #364 exists to close. Rejecting it instead failed the whole page, so one
+/// rule that cannot run in this DOM took every other axe result with it.
+///
+/// So `nodes` may be empty here, but the entry must still name the rule and say what
+/// happened: an entry with no `id` or no `description` is malformed, not undecided.
+pub(crate) fn validate_axe_incomplete_array(
+    value: &serde_json::Value,
+) -> Result<Vec<AxeViolationPayload>, ObscuraError> {
+    validate_axe_entries(value, false)
+}
+
+fn validate_axe_entries(
+    value: &serde_json::Value,
+    require_nodes: bool,
 ) -> Result<Vec<AxeViolationPayload>, ObscuraError> {
     let array = value
         .as_array()
@@ -90,21 +145,37 @@ fn validate_axe_payload(
             serde_json::from_value::<AxeViolationPayload>(item.clone()).map_err(|error| {
                 ObscuraError::Json(format!("invalid axe violation at index {index}: {error}"))
             })?;
-        if violation.id.trim().is_empty()
-            || violation.description.trim().is_empty()
-            || violation.nodes.is_empty()
-        {
+        // Name the rule and the empty field: « required fields are empty » alone sent a
+        // CI run chasing which of the three it was, on an entry it could not identify.
+        let mut empty = Vec::new();
+        if violation.id.trim().is_empty() {
+            empty.push("id");
+        }
+        if violation.description.trim().is_empty() {
+            empty.push("description");
+        }
+        if require_nodes && violation.nodes.is_empty() {
+            empty.push("nodes");
+        }
+        if !empty.is_empty() {
             return Err(ObscuraError::Json(format!(
-                "invalid axe violation at index {index}: required fields are empty"
+                "invalid axe violation at index {index} (rule '{}'): required fields are empty: {}",
+                violation.id,
+                empty.join(", ")
             )));
         }
-        if violation
+        if let Some((node_index, node)) = violation
             .nodes
             .iter()
-            .any(|node| node.target.is_empty() || node.html.trim().is_empty())
+            .enumerate()
+            .find(|(_, node)| node.target.is_empty() || node.html.trim().is_empty())
         {
             return Err(ObscuraError::Json(format!(
-                "invalid axe violation at index {index}: malformed node"
+                "invalid axe violation at index {index} (rule '{}'): malformed node at index \
+                 {node_index} (target empty: {}, html blank: {})",
+                violation.id,
+                node.target.is_empty(),
+                node.html.trim().is_empty()
             )));
         }
         payload.push(violation);
@@ -171,10 +242,95 @@ fn findings_from_axe(
     Ok(findings)
 }
 
+/// Per-request bound on the readiness probe, so one stalled connection cannot
+/// outlast the 50-try startup deadline.
+const READINESS_PROBE_TIMEOUT_MS: u64 = 500;
+
+/// How long a freshly answered probe waits before confirming the child we spawned
+/// is still alive. A child that lost the port bind exits well inside this.
+const OWNERSHIP_SETTLE_MS: u64 = 150;
+
+/// How many ephemeral ports `start_server` tries before giving up. Each retry
+/// follows a port lost to another process between allocation and `obscura
+/// serve`'s own bind (the allocation cannot reserve it); losing that race three
+/// times in a row means something else is wrong, and the last error says what.
+const MAX_PORT_ATTEMPTS: usize = 3;
+
+/// Obscura workers currently granted to running servers in this process.
+///
+/// Every bridge on its own ephemeral port starts its own `obscura serve`, and
+/// each one used to ask for one worker per CPU: N overlapping batches meant
+/// N × CPU workers. The budget below caps the total instead (see
+/// [`WorkerLease`]).
+static WORKERS_IN_USE: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+
+/// A share of the process-wide worker budget, held for as long as the server it
+/// was granted to runs, and given back on drop.
+#[derive(Debug)]
+struct WorkerLease<'a> {
+    in_use: &'a std::sync::Mutex<usize>,
+    workers: usize,
+}
+
+impl<'a> WorkerLease<'a> {
+    fn acquire(in_use: &'a std::sync::Mutex<usize>, budget: usize) -> Option<Self> {
+        let mut count = in_use
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let workers = budget.saturating_sub(*count);
+        if workers == 0 {
+            return None;
+        }
+        *count += workers;
+        Some(Self { in_use, workers })
+    }
+}
+
+impl Drop for WorkerLease<'_> {
+    fn drop(&mut self) {
+        let mut count = self
+            .in_use
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *count -= self.workers;
+    }
+}
+
+/// Why one attempt at starting the server failed: only a lost port is worth a
+/// retry on a fresh one.
+enum StartFailure {
+    /// The port went to someone else before (or while) our child bound it.
+    PortConflict(String),
+    /// Anything else: a retry on another port would fail the same way.
+    Fatal(String),
+}
+
+impl StartFailure {
+    fn into_message(self) -> String {
+        match self {
+            Self::PortConflict(message) | Self::Fatal(message) => message,
+        }
+    }
+}
+
+impl From<String> for StartFailure {
+    fn from(message: String) -> Self {
+        Self::Fatal(message)
+    }
+}
+
 pub struct ObscuraBridge {
     binary_path: String,
     server_port: u16,
+    /// True when `server_port` was allocated by [`with_ephemeral_port`](Self::with_ephemeral_port):
+    /// the port is then this bridge's alone, so any listener already on it is foreign.
+    /// False for the default port and for [`with_port`](Self::with_port), whose
+    /// behaviour is unchanged — see `start_server`.
+    owns_port: bool,
     server_process: std::sync::Mutex<Option<Child>>,
+    /// This server's share of the process-wide worker budget; `None` while no
+    /// server runs, and always `None` on clones and handles.
+    worker_lease: Option<WorkerLease<'static>>,
     cdp_pool: Option<Arc<CdpSessionPool>>,
 }
 
@@ -191,7 +347,9 @@ impl Clone for ObscuraBridge {
         Self {
             binary_path: self.binary_path.clone(),
             server_port: self.server_port,
+            owns_port: self.owns_port,
             server_process: std::sync::Mutex::new(None), // Don't clone the child process
+            worker_lease: None,
             cdp_pool: self.cdp_pool.clone(),
         }
     }
@@ -223,7 +381,9 @@ impl ObscuraBridge {
         Self {
             binary_path: "obscura".to_string(),
             server_port: 9222,
+            owns_port: false,
             server_process: std::sync::Mutex::new(None),
+            worker_lease: None,
             cdp_pool: None,
         }
     }
@@ -232,7 +392,9 @@ impl ObscuraBridge {
         Self {
             binary_path: path,
             server_port: 9222,
+            owns_port: false,
             server_process: std::sync::Mutex::new(None),
+            worker_lease: None,
             cdp_pool: None,
         }
     }
@@ -258,7 +420,9 @@ impl ObscuraBridge {
         Self {
             binary_path: self.binary_path.clone(),
             server_port: self.server_port,
+            owns_port: self.owns_port,
             server_process: std::sync::Mutex::new(None),
+            worker_lease: None,
             cdp_pool: self.cdp_pool.clone(),
         }
     }
@@ -286,9 +450,91 @@ impl ObscuraBridge {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     }
 
+    /// Pin the CDP server to a fixed port.
+    ///
+    /// Prefer [`with_ephemeral_port`](Self::with_ephemeral_port) for anything
+    /// that may run more than once at a time (tests above all): a fixed port is
+    /// shared state between processes. A bridge on a fixed port keeps the
+    /// historical behaviour of [`start_server`](Self::start_server) — it does
+    /// **not** refuse a port that is already served, so that overlapping
+    /// production audits on the default port still work. That sharing is fragile
+    /// (the bridge that owns the server stops it when it drops), which is why
+    /// tests must not use it.
+    #[must_use]
     pub fn with_port(mut self, port: u16) -> Self {
         self.server_port = port;
+        self.owns_port = false;
         self
+    }
+
+    /// Pin the CDP server to a port the OS reports free at call time, instead
+    /// of a fixed one.
+    ///
+    /// Two concurrent runs on a fixed port used to steal each other's server:
+    /// `start_server`'s readiness probe accepted *any* successful
+    /// `/json/version` on that port, so the second run attached to the first
+    /// run's server and lost its CDP connection the moment that run exited. A
+    /// per-invocation port removes the shared state entirely.
+    ///
+    /// The port is allocated by binding `127.0.0.1:0` and reading back the
+    /// assigned port, so there is a small window between the allocation and
+    /// `obscura serve`'s own bind in which another process could take it. The
+    /// bridge then treats the port as exclusively its own: `start_server`
+    /// never attaches to a port that is already taken, and accepts readiness
+    /// only while the child it spawned is still alive — a child that lost the
+    /// bind exits within milliseconds, so a foreign server's `/json/version`
+    /// answer is no longer mistaken for ours. A port lost that way is abandoned
+    /// for a fresh one, a bounded number of times ([`MAX_PORT_ATTEMPTS`]), so
+    /// the race costs a retry rather than the audit.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no loopback port can be allocated. Deliberately
+    /// fallible rather than falling back to the default port: a silent fallback
+    /// to shared state is the failure this method exists to prevent.
+    #[must_use = "the builder returns the configured bridge; discarding the Result drops it"]
+    pub fn with_ephemeral_port(mut self) -> Result<Self, String> {
+        self.server_port = Self::allocate_ephemeral_port()?;
+        self.owns_port = true;
+        Ok(self)
+    }
+
+    /// Like [`with_ephemeral_port`](Self::with_ephemeral_port), but the port is
+    /// allocated only when [`start_server`](Self::start_server) runs — and an
+    /// allocation failure is returned from there.
+    ///
+    /// For long-lived processes that may never need a browser (the MCP
+    /// servers): allocating at construction made a failed allocation kill the
+    /// whole server at startup, browser-free tools included. Until the server
+    /// starts, [`server_port`](Self::server_port) reports `0`.
+    #[must_use]
+    pub fn with_deferred_ephemeral_port(mut self) -> Self {
+        self.server_port = 0;
+        self.owns_port = true;
+        self
+    }
+
+    /// Ask the OS for a free loopback port by binding port 0 and reading back
+    /// what it assigned.
+    fn allocate_ephemeral_port() -> Result<u16, String> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")
+            .map_err(|error| format!("failed to allocate an ephemeral CDP port: {error}"))?;
+        listener
+            .local_addr()
+            .map(|addr| addr.port())
+            .map_err(|error| format!("failed to read back the allocated CDP port: {error}"))
+    }
+
+    /// True when `127.0.0.1:port` cannot be bound, i.e. something already
+    /// holds it.
+    fn port_is_taken(port: u16) -> bool {
+        std::net::TcpListener::bind(("127.0.0.1", port)).is_err()
+    }
+
+    /// The port this bridge's CDP server listens on.
+    #[must_use]
+    pub fn server_port(&self) -> u16 {
+        self.server_port
     }
 
     /// Analyze one page using the structured audit contract.
@@ -798,11 +1044,69 @@ impl ObscuraBridge {
     /// Verifies the substrate binary is the pinned version before spawning:
     /// a drifted or missing `RGAA_OBSCURA_BIN` should fail fast here with a
     /// clear error, not silently run against the wrong (or no) backend.
+    ///
+    /// On a port this bridge owns (`with_ephemeral_port`,
+    /// `with_deferred_ephemeral_port`), a port lost to another process between
+    /// allocation and `obscura serve`'s bind is retried on a fresh port, up to
+    /// [`MAX_PORT_ATTEMPTS`] attempts in all. A fixed port is never retried.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the worker budget is exhausted, port allocation
+    /// fails, or the pinned Obscura server cannot start and become ready.
     pub async fn start_server(&mut self) -> Result<(), String> {
-        // One worker per CPU by default (docs.obscura.sh run-in-production-at-scale),
-        // overridable for deploys that want to under/over-subscribe.
-        let cpu_count = std::thread::available_parallelism().map_or(1, |n| n.get());
-        let workers = resolve_workers(std::env::var("OBSCURA_WORKERS").ok().as_deref(), cpu_count);
+        self.start_server_with(Self::allocate_ephemeral_port).await
+    }
+
+    /// [`start_server`](Self::start_server) with the port allocator injected, so
+    /// tests can hand out ports they already hold.
+    async fn start_server_with(
+        &mut self,
+        allocate: impl Fn() -> Result<u16, String>,
+    ) -> Result<(), String> {
+        if self.owns_port && self.server_port == 0 {
+            self.server_port = allocate()?;
+        }
+        let mut attempt = 1;
+        loop {
+            match self.start_server_once().await {
+                Ok(()) => return Ok(()),
+                Err(StartFailure::PortConflict(error))
+                    if self.owns_port && attempt < MAX_PORT_ATTEMPTS =>
+                {
+                    warn!(
+                        attempt,
+                        max_attempts = MAX_PORT_ATTEMPTS,
+                        port = self.server_port,
+                        %error,
+                        "CDP port lost before obscura serve bound it; retrying on a fresh port"
+                    );
+                    self.server_port = allocate()?;
+                    attempt += 1;
+                }
+                Err(failure) => return Err(failure.into_message()),
+            }
+        }
+    }
+
+    /// One attempt at [`start_server`](Self::start_server) on the current port.
+    async fn start_server_once(&mut self) -> Result<(), StartFailure> {
+        // A port this bridge allocated for itself (`with_ephemeral_port`) is its
+        // alone, so anything already listening on it is foreign: refuse, before
+        // spawning, rather than attach to a server we do not own.
+        //
+        // Deliberately NOT applied to the default or a `with_port` port: a fixed
+        // port is shared by whoever names it, and refusing there would make a
+        // second bridge on it fail outright. Production no longer uses one
+        // (#383: every audit, the MCP servers and the CLI each own an ephemeral
+        // port), so the shared semantics only remain for explicit callers.
+        if self.owns_port && Self::port_is_taken(self.server_port) {
+            return Err(StartFailure::PortConflict(format!(
+                "port {} is already in use: refusing to attach to a CDP server this bridge \
+                 does not own",
+                self.server_port
+            )));
+        }
 
         let version = self.binary_version().await.map_err(|error| {
             format!(
@@ -811,17 +1115,33 @@ impl ObscuraBridge {
             )
         })?;
         // Compare the `name`/`version` tokens exactly (not a substring match):
-        // a binary reporting e.g. "obscura 0.2.20" must not pass as a match
-        // for the pinned "obscura 0.2.2" just because it shares the prefix.
+        // a binary reporting e.g. "obscura 0.2.40" must not pass as a match
+        // for the pinned "obscura 0.2.4" just because it shares the prefix.
         let mut reported = version.split_whitespace();
         let mut pinned = OBSCURA_PINNED_VERSION.split_whitespace();
         if (reported.next(), reported.next()) != (pinned.next(), pinned.next()) {
-            return Err(format!(
+            return Err(StartFailure::Fatal(format!(
                 "obscura version mismatch: got '{version}', want '{OBSCURA_PINNED_VERSION}' (binary: {})",
                 self.binary_path
-            ));
+            )));
         }
         info!(%version, "obscura substrate verified");
+
+        // One worker per CPU by default (docs.obscura.sh run-in-production-at-scale),
+        // overridable for deploys that want to under/over-subscribe. That figure
+        // is the budget for the whole process, not for each server: every
+        // bridge on its own port starts its own server, and overlapping batches
+        // must not multiply it. A server started while others run gets what is
+        // left of it. Report saturation immediately because a long-lived MCP
+        // server may hold its workers for the lifetime of the process.
+        let cpu_count = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let budget = resolve_workers(std::env::var("OBSCURA_WORKERS").ok().as_deref(), cpu_count);
+        let lease = WorkerLease::acquire(&WORKERS_IN_USE, budget).ok_or_else(|| {
+            StartFailure::Fatal(format!(
+                "obscura worker budget exhausted ({budget} workers); retry after a running server stops"
+            ))
+        })?;
+        let workers = lease.workers;
 
         // Silenced by default (`--quiet` + null stdio) defeated RUST_LOG/verbose
         // entirely — OBSCURA_VERBOSE=1 opts into both actually being visible.
@@ -874,43 +1194,123 @@ impl ObscuraBridge {
             .spawn()
             .map_err(|e| format!("Failed to start obscura serve: {e}"))?;
 
-        *self.server_process.lock().unwrap() = Some(child);
+        *self
+            .server_process
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(child);
+        self.worker_lease = Some(lease);
+
+        // Every failure from here on leaves a spawned child behind. Stop it, so a
+        // caller that retries on this bridge is not refused by its own leftover
+        // server (the port is still held) and no orphan outlives the error.
+        let ready = self.await_server_ready(&version, workers).await;
+        if ready.is_err() {
+            self.stop_server().await;
+        }
+        ready
+    }
+
+    /// Poll the spawned server until it answers, then open the CDP session pool
+    /// sized to the `workers` the server was started with.
+    async fn await_server_ready(
+        &mut self,
+        version: &str,
+        workers: usize,
+    ) -> Result<(), StartFailure> {
+        // Bound every probe: a listener that accepts the connection but never
+        // sends headers would otherwise stall `send()` forever, and the 50-try
+        // deadline below would never be reached.
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_millis(READINESS_PROBE_TIMEOUT_MS))
+            .build()
+            .map_err(|e| format!("failed to build the readiness client: {e}"))?;
+        let url = format!("http://127.0.0.1:{}/json/version", self.server_port);
 
         // Wait for server to be ready
         for i in 0..50 {
-            if let Ok(resp) = reqwest::get(&format!(
-                "http://127.0.0.1:{}/json/version",
-                self.server_port
-            ))
-            .await
-            {
+            if self.owns_port {
+                // The port is ours alone: a child that has already exited lost
+                // the bind, so whatever answers there is not our server.
+                if let Some(status) = self.child_exit_status()? {
+                    return Err(StartFailure::PortConflict(
+                        self.exited_during_startup(status),
+                    ));
+                }
+            }
+            if let Ok(resp) = client.get(&url).send().await {
                 if resp.status().is_success() {
+                    if self.owns_port {
+                        // A child that lost the bind exits within milliseconds, but
+                        // not before the first probe can land on the foreign server.
+                        // Let it settle, then confirm it is still the one running.
+                        tokio::time::sleep(Duration::from_millis(OWNERSHIP_SETTLE_MS)).await;
+                        if let Some(status) = self.child_exit_status()? {
+                            return Err(StartFailure::PortConflict(format!(
+                                "a CDP server answered on port {} but {}: the answer came from a \
+                                 server this bridge does not own",
+                                self.server_port,
+                                self.exited_during_startup(status)
+                            )));
+                        }
+                    }
                     info!(attempt = i, %version, "Obscura CDP server ready");
 
                     // Initialize CDP session pool
                     let ws_url = self.get_browser_ws_url().await?;
-                    let cpu_count = std::thread::available_parallelism().map_or(1, |n| n.get());
-                    let workers = resolve_workers(
-                        std::env::var("OBSCURA_WORKERS").ok().as_deref(),
-                        cpu_count,
-                    );
                     let pool = Arc::new(CdpSessionPool::new(ws_url, workers).await?);
                     self.cdp_pool = Some(pool);
 
                     return Ok(());
                 }
             }
+            // A server that died on startup will never answer: report its exit
+            // status now instead of spending the whole budget on a dead child
+            // and then blaming a timeout.
+            if let Some(status) = self.child_exit_status()? {
+                return Err(StartFailure::Fatal(self.exited_during_startup(status)));
+            }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
 
-        Err("Obscura CDP server failed to start within 5s".to_string())
+        Err(StartFailure::Fatal(format!(
+            "Obscura CDP server failed to start within 5s (port {})",
+            self.server_port
+        )))
+    }
+
+    /// Exit status of the spawned child, when it has already exited. A failing
+    /// `try_wait` is reported as such rather than read as « still running »,
+    /// which would turn an OS-level error into a generic startup timeout.
+    /// Scoped so the (!Send) mutex guard never crosses an await.
+    fn child_exit_status(&self) -> Result<Option<std::process::ExitStatus>, String> {
+        let mut guard = self.server_process.lock().unwrap();
+        match guard.as_mut() {
+            Some(child) => child.try_wait().map_err(|error| {
+                format!(
+                    "failed to poll obscura serve during startup (port {}): {error}",
+                    self.server_port
+                )
+            }),
+            None => Ok(None),
+        }
+    }
+
+    fn exited_during_startup(&self, status: std::process::ExitStatus) -> String {
+        format!(
+            "obscura serve exited during startup with {status} (port {})",
+            self.server_port
+        )
     }
 
     /// Stop the background CDP server
     pub async fn stop_server(&mut self) {
         // Take the child out first so the mutex guard is dropped before the
         // await point — a `std::sync::MutexGuard` is !Send and cannot cross it.
-        let child = self.server_process.lock().unwrap().take();
+        let child = self
+            .server_process
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         if let Some(mut child) = child {
             // Workers share the parent's process group: stop them too.
             #[cfg(unix)]
@@ -918,16 +1318,24 @@ impl ObscuraBridge {
             let _ = child.kill().await;
             info!("Obscura CDP server stopped");
         }
+        // Its workers are gone: give their share of the budget back.
+        self.worker_lease = None;
     }
 
     /// Get the browser-level WebSocket URL from /json/version
     async fn get_browser_ws_url(&self) -> Result<String, String> {
-        let resp = reqwest::get(&format!(
-            "http://127.0.0.1:{}/json/version",
-            self.server_port
-        ))
-        .await
-        .map_err(|e| format!("Failed to get CDP version: {e}"))?;
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .map_err(|e| format!("Failed to build the CDP version client: {e}"))?;
+        let resp = client
+            .get(format!(
+                "http://127.0.0.1:{}/json/version",
+                self.server_port
+            ))
+            .send()
+            .await
+            .map_err(|e| format!("Failed to get CDP version: {e}"))?;
 
         let version: serde_json::Value = resp
             .json()
@@ -1075,6 +1483,89 @@ impl ObscuraBridge {
         let _ = Self::cleanup_target(&mut ws, &session_id, &target_id).await;
 
         Ok(result)
+    }
+
+    /// Load `url` with `init_script` installed *before* any page script, let the page
+    /// run undisturbed for `observe`, then return the value of `read_expression`
+    /// (evaluated by value) — the primitive behind probes that must watch what a page
+    /// does on its own, such as scripted redirects (RGAA 13.1, spec
+    /// `criteria-coverage-expansion` §7.1).
+    ///
+    /// Uses `Page.addScriptToEvaluateOnNewDocument`, verified on Obscura 0.2.4: the
+    /// script runs before the page's own scripts. No interaction is sent, so whatever
+    /// the page does within the window happened without user action.
+    ///
+    /// # Errors
+    /// Returns an error when the CDP session cannot be set up, the page does not load
+    /// within 15 s, or `read_expression` cannot be evaluated.
+    pub async fn observe_with_init_script(
+        &self,
+        url: &str,
+        init_script: &str,
+        observe: Duration,
+        read_expression: &str,
+    ) -> Result<serde_json::Value, String> {
+        let ws_url = self.get_browser_ws_url().await?;
+        let (mut ws, _) = connect_async(&ws_url)
+            .await
+            .map_err(|e| format!("WebSocket connect failed: {e}"))?;
+
+        let target_resp = Self::cdp_send(
+            &mut ws,
+            "Target.createTarget",
+            serde_json::json!({"url": "about:blank"}),
+        )
+        .await?;
+        let target_id = target_resp
+            .get("targetId")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "No targetId in createTarget response".to_string())?
+            .to_string();
+        let session_resp = Self::cdp_send(
+            &mut ws,
+            "Target.attachToTarget",
+            serde_json::json!({"targetId": target_id, "flatten": true}),
+        )
+        .await?;
+        let session_id = session_resp
+            .get("sessionId")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "No sessionId in attachToTarget response".to_string())?
+            .to_string();
+
+        let outcome = async {
+            Self::cdp_send_session(&mut ws, &session_id, "Page.enable", serde_json::json!({}))
+                .await?;
+            Self::cdp_send_session(
+                &mut ws,
+                &session_id,
+                "Page.addScriptToEvaluateOnNewDocument",
+                serde_json::json!({"source": init_script}),
+            )
+            .await?;
+            Self::cdp_send_session(
+                &mut ws,
+                &session_id,
+                "Page.navigate",
+                serde_json::json!({"url": url}),
+            )
+            .await?;
+            Self::wait_for_load(&mut ws, &session_id, Duration::from_secs(15)).await?;
+            tokio::time::sleep(observe).await;
+            Self::cdp_send_session(
+                &mut ws,
+                &session_id,
+                "Runtime.evaluate",
+                serde_json::json!({"expression": read_expression, "returnByValue": true}),
+            )
+            .await
+        }
+        .await;
+
+        if let Err(error) = Self::cleanup_target(&mut ws, &session_id, &target_id).await {
+            warn!(%error, target_id, "CDP target cleanup failed");
+        }
+        outcome
     }
 
     /// Navigate to a URL using CDP Page.navigate
@@ -1417,7 +1908,11 @@ impl ObscuraBridge {
         )
         .await?;
 
-        Self::validate_axe_result(&result)
+        let axe_json = Self::validate_axe_result(&result)?;
+
+        // #439 : même complément déterministe que dans le chemin groupé (cdp_pool) —
+        // les deux chemins doivent produire exactement le même verdict.
+        crate::contrast::augment_result(ws, session_id, axe_json).await
     }
 
     /// Validate the resolved axe.run() result and return its violations array. Any
@@ -1696,6 +2191,208 @@ impl ObscuraBridge {
         Self::parse_scrape_results(&stdout)
     }
 
+    /// Captures one live page for a P-00 analysis plugin in one browser target.
+    pub async fn capture_analysis_page(
+        &self,
+        url: &str,
+    ) -> Result<AnalysisPageCapture, ObscuraError> {
+        AnalyzeRequest {
+            url: url.to_owned(),
+            config: AnalyzeConfig::default(),
+        }
+        .validate_supported()?;
+
+        let ws_url = self
+            .get_browser_ws_url()
+            .await
+            .map_err(ObscuraError::CdpTransport)?;
+        let (mut ws, _) = connect_async(&ws_url)
+            .await
+            .map_err(|error| ObscuraError::CdpTransport(error.to_string()))?;
+        let target = Self::cdp_send(
+            &mut ws,
+            "Target.createTarget",
+            serde_json::json!({"url": url}),
+        )
+        .await
+        .map_err(ObscuraError::CdpTransport)?;
+        let target_id = target
+            .get("targetId")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| ObscuraError::CdpTransport("missing targetId".into()))?
+            .to_owned();
+        let session = Self::cdp_send(
+            &mut ws,
+            "Target.attachToTarget",
+            serde_json::json!({"targetId": target_id, "flatten": true}),
+        )
+        .await
+        .map_err(ObscuraError::CdpTransport)?;
+        let session_id = session
+            .get("sessionId")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| ObscuraError::CdpTransport("missing sessionId".into()))?
+            .to_owned();
+
+        let captured = async {
+            Self::wait_for_load(&mut ws, &session_id, Duration::from_secs(15))
+                .await
+                .map_err(ObscuraError::Navigation)?;
+            let cdp_snapshot = Self::cdp_send_session(
+                &mut ws,
+                &session_id,
+                "DOMSnapshot.captureSnapshot",
+                serde_json::json!({
+                    "computedStyles": ["color", "backgroundColor", "fontSize", "fontWeight", "display", "visibility", "opacity", "position", "zIndex", "textDecoration", "cursor", "borderColor"],
+                    "includeDOMRects": true,
+                    "includePaintOrder": true
+                }),
+            )
+            .await
+            .map_err(ObscuraError::CdpTransport)?;
+            let snapshot = Self::cdp_send_session(
+                &mut ws,
+                &session_id,
+                "Runtime.evaluate",
+                serde_json::json!({
+                    "expression": Self::build_page_context_script(),
+                    "returnByValue": true
+                }),
+            )
+            .await
+            .map_err(ObscuraError::CdpTransport)?;
+            if let Some(error) = snapshot.get("exceptionDetails") {
+                return Err(ObscuraError::Evaluation(error.to_string()));
+            }
+            let snapshot = snapshot
+                .get("result")
+                .and_then(|result| result.get("value"))
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| ObscuraError::Evaluation("DOM capture returned no value".into()))?;
+            let snapshot: serde_json::Value = serde_json::from_str(snapshot)
+                .map_err(|error| ObscuraError::Json(error.to_string()))?;
+            let mut snapshot = snapshot;
+            snapshot["cdp_snapshot"] = cdp_snapshot;
+
+            Self::cdp_send_session(
+                &mut ws,
+                &session_id,
+                "Accessibility.enable",
+                serde_json::json!({}),
+            )
+            .await
+            .map_err(ObscuraError::CdpTransport)?;
+            let ax = Self::cdp_send_session(
+                &mut ws,
+                &session_id,
+                "Accessibility.getFullAXTree",
+                serde_json::json!({}),
+            )
+            .await
+            .map_err(ObscuraError::CdpTransport)?;
+            let nodes = ax
+                .get("nodes")
+                .and_then(serde_json::Value::as_array)
+                .ok_or_else(|| ObscuraError::Json("AX tree has no nodes".into()))?;
+            let ax_tree = rgaa_analysis::AxTree {
+                nodes: nodes
+                    .iter()
+                    .map(|node| rgaa_analysis::AxNode {
+                        role: node
+                            .pointer("/role/value")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                        name: node
+                            .pointer("/name/value")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                    })
+                    .collect(),
+            };
+
+            let metrics = Self::cdp_send_session(
+                &mut ws,
+                &session_id,
+                "Page.getLayoutMetrics",
+                serde_json::json!({}),
+            )
+            .await
+            .map_err(ObscuraError::CdpTransport)?;
+            let content = metrics
+                .get("cssContentSize")
+                .ok_or_else(|| ObscuraError::Evidence("page content bounds unavailable".into()))?;
+            let width = content
+                .get("width")
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(0.0);
+            let height = content
+                .get("height")
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(0.0);
+            if width <= 0.0 || height <= 0.0 {
+                return Err(ObscuraError::Evidence("page content has no area".into()));
+            }
+            let screenshot = Self::cdp_send_session(
+                &mut ws,
+                &session_id,
+                "Page.captureScreenshot",
+                serde_json::json!({
+                    "format": "png",
+                    "captureBeyondViewport": true,
+                    "clip": {"x": 0, "y": 0, "width": width, "height": height, "scale": 1}
+                }),
+            )
+            .await
+            .map_err(ObscuraError::CdpTransport)?;
+            let encoded = screenshot
+                .get("data")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| ObscuraError::Evidence("screenshot data unavailable".into()))?;
+            let png = base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .map_err(|error| {
+                    ObscuraError::Evidence(format!("invalid screenshot data: {error}"))
+                })?;
+            let rgba = image::load_from_memory(&png)
+                .map_err(|error| {
+                    ObscuraError::Evidence(format!("invalid screenshot image: {error}"))
+                })?
+                .to_rgba8();
+            let (width, height) = rgba.dimensions();
+            let dpr = snapshot
+                .get("dpr")
+                .and_then(serde_json::Value::as_f64)
+                .filter(|value| *value > 0.0)
+                .unwrap_or(1.0) as f32;
+
+            Ok(AnalysisPageCapture {
+                dom_snapshot: rgaa_analysis::DomSnapshot::new(snapshot.to_string()),
+                ax_tree,
+                screenshot: rgaa_analysis::RgbaImage {
+                    width,
+                    height,
+                    pixels: rgba.into_raw(),
+                },
+                dpr,
+                lang_declared: snapshot
+                    .get("lang")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|lang| !lang.is_empty())
+                    .map(str::to_owned),
+            })
+        }
+        .await;
+
+        let cleanup = Self::cleanup_target(&mut ws, &session_id, &target_id).await;
+        match (captured, cleanup) {
+            (Ok(capture), Ok(())) => Ok(capture),
+            (Ok(_), Err(error)) => Err(ObscuraError::CdpTransport(error)),
+            (Err(error), _) => Err(error),
+        }
+    }
+
     /// Parse the real Obscura `scrape` output: a single JSON object containing a
     /// `results` array, where each element has a `url` and an `eval` (string) field.
     /// Returns an error if the payload is not in this shape.
@@ -1788,8 +2485,72 @@ impl ObscuraBridge {
       .map(h => ({ level: parseInt(h.tagName[1]), text: h.textContent.trim() }));
     const landmarks = Array.from(document.querySelectorAll('header, nav, main, aside, footer, [role="banner"], [role="navigation"], [role="main"], [role="complementary"], [role="contentinfo"]'))
       .map(el => ({ tag: el.tagName.toLowerCase(), role: el.getAttribute('role'), label: el.getAttribute('aria-label') }));
-    const images = Array.from(document.querySelectorAll('img'))
-      .map(img => ({ src: img.src, alt: img.alt, has_alt: img.hasAttribute('alt'), is_decorative: !img.hasAttribute('alt') && !img.alt }));
+    // #429 — normalized subtree descriptions for the three transverse
+    // landmarks. Only tag, role, aria-label and direct text survive: volatile
+    // ids, generated classes and interaction state are excluded, so the same
+    // header/menu/footer yields the same signature on every page.
+    const transverseKind = el => {
+      const role = (el.getAttribute('role') || '').toLowerCase();
+      if (role === 'banner' || role === 'navigation' || role === 'contentinfo') return role;
+      const tag = el.tagName.toLowerCase();
+      if (tag === 'header') return 'banner';
+      if (tag === 'nav') return 'navigation';
+      if (tag === 'footer') return 'contentinfo';
+      return null;
+    };
+    const transverse_landmarks = Array.from(document.querySelectorAll('header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"]'))
+      .map(el => {
+        const kind = transverseKind(el);
+        if (!kind) return null;
+        const nodes = Array.from(el.querySelectorAll('*')).map(n => ({
+          tag: n.tagName.toLowerCase(),
+          role: n.getAttribute('role') || '',
+          label: n.getAttribute('aria-label') || '',
+          text: Array.from(n.childNodes)
+            .filter(c => c.nodeType === 3)
+            .map(c => c.textContent)
+            .join(' ')
+        }));
+        return { kind, nodes };
+      })
+      .filter(Boolean);
+    // Les sept porteurs d'alternative du critere RGAA 1.3 (tests 1.3.1 a 1.3.8).
+    // On lit l'ATTRIBUT alt, jamais la propriete IDL `.alt` : elle n'est pas
+    // implementee sous obscura 0.2.4 (`typeof img.alt === 'undefined'`, verifie sur
+    // img, area et input[type=image]), et JSON.stringify supprime les champs
+    // undefined — l'alternative disparaissait donc silencieusement du contexte.
+    const altOf = (el) => {
+      const tag = el.tagName.toLowerCase();
+      if (tag === 'svg') {
+        const parts = ['title', 'desc']
+          .map(sel => { const n = el.querySelector(sel); return n ? n.textContent.trim() : ''; })
+          .filter(Boolean);
+        const v = parts.join(' — ');
+        return { alt: v || null, has_alt: parts.length > 0 };
+      }
+      if (tag === 'object' || tag === 'canvas') {
+        const aria = el.getAttribute('aria-label');
+        const fallback = (el.textContent || '').trim();
+        return { alt: aria || fallback || null, has_alt: aria !== null || fallback.length > 0 };
+      }
+      if (tag === 'embed') {
+        const aria = el.getAttribute('aria-label');
+        return { alt: aria, has_alt: aria !== null };
+      }
+      const a = el.getAttribute('alt');
+      return { alt: a, has_alt: el.hasAttribute('alt') };
+    };
+    const images = Array.from(document.querySelectorAll(
+        'img, area, input[type="image"], object[type^="image/"], embed[type^="image/"], svg, canvas'))
+      .map(el => {
+        const carrier = el.tagName.toLowerCase() === 'input' ? 'input[type=image]' : el.tagName.toLowerCase();
+        const { alt, has_alt } = altOf(el);
+        // `is_decorative` garde exactement sa semantique d'avant la correction
+        // (aucune alternative declaree). Le cas `alt=""`, marqueur decoratif reel
+        // du RGAA, reste classe comme avant : le changer deplacerait des verdicts
+        // en aval et releve d'un autre lot.
+        return { src: el.getAttribute('src') || el.getAttribute('data') || el.src || '', carrier, alt, has_alt, is_decorative: !has_alt };
+      });
     const iframes = Array.from(document.querySelectorAll('iframe'))
       .map(iframe => ({ src: iframe.src || null, title: iframe.title || null, has_title: iframe.hasAttribute('title') }));
     const media = Array.from(document.querySelectorAll('video, audio'))
@@ -1815,6 +2576,9 @@ impl ObscuraBridge {
     const sitemap_access = Array.from(document.querySelectorAll('a[href]'))
       .filter(a => /sitemap|plan[-_ ]?(du[-_ ]?)?site/i.test(`${a.href} ${a.textContent}`))
       .map(a => `${new URL(a.href, location.href).pathname}:${regionOf(a)}:${(a.textContent || '').trim().toLowerCase()}`);
+    const sitemap_urls = Array.from(new Set(Array.from(document.querySelectorAll('a[href]'))
+      .filter(a => /sitemap|plan[-_ ]?(du[-_ ]?)?site/i.test(`${a.href} ${a.textContent}`))
+      .map(a => a.href))).slice(0, 500);
     const search_access = Array.from(document.querySelectorAll('input[type="search"], [role="search"], form[action*="search"], form[action*="recherche"]'))
       .map(el => {
         const form = el.closest('form');
@@ -1833,7 +2597,91 @@ impl ObscuraBridge {
           placeholder: el.placeholder || null
         }))
       }));
-    return JSON.stringify({ title, lang, headings, landmarks, images, iframes, media, links, navigation, forms, navigation_systems, navigation_positions, sitemap_access, search_access });
+    const selectorOf = el => {
+      const parts = [];
+      while (el && el.tagName) {
+        const tag = el.tagName.toLowerCase();
+        if (el.id) { parts.unshift(tag + '#' + el.id); break; }
+        let index = 1, sibling = el.previousElementSibling;
+        while (sibling) { if (sibling.tagName === el.tagName) index++; sibling = sibling.previousElementSibling; }
+        parts.unshift(tag + ':nth-of-type(' + index + ')');
+        el = el.parentElement;
+      }
+      return parts.join(' > ');
+    };
+    const elements = Array.from(document.querySelectorAll('html, html *'));
+    const ids = new Map(elements.map((el, i) => [el, String(i)]));
+    const nodes = elements.map((el, i) => {
+      const s = getComputedStyle(el), r = el.getBoundingClientRect();
+      const parent = el.parentElement, ps = parent ? getComputedStyle(parent) : s;
+      const attrs = Object.fromEntries(Array.from(el.attributes).map(a => [a.name, a.value]));
+      const text = (el.innerText || el.textContent || '').trim().slice(0, 5000);
+      return {
+        id: String(i), tag: el.tagName.toLowerCase(), parent: ids.get(parent) || null,
+        lang: el.getAttribute('lang'), text, alt: el.getAttribute('alt'), title: el.getAttribute('title'),
+        selector: selectorOf(el), target: selectorOf(el), xpath: selectorOf(el), attrs,
+        bbox: { x: r.x, y: r.y, width: r.width, height: r.height },
+        fontSize: s.fontSize, fontWeight: s.fontWeight, backgroundColor: s.backgroundColor,
+        color: s.color, display: s.display, position: s.position, visibility: s.visibility,
+        cursor: s.cursor, order: Number.parseInt(s.order, 10) || 0, gridArea: s.gridArea,
+        role: el.getAttribute('role'), ariaLabel: el.getAttribute('aria-label'),
+        ariaLive: el.getAttribute('aria-live'), ariaExpanded: el.getAttribute('aria-expanded') === 'true',
+        ariaPressed: el.getAttribute('aria-pressed') === 'true', ariaChecked: el.getAttribute('aria-checked') === 'true',
+        ariaLevel: Number.parseInt(el.getAttribute('aria-level') || '', 10) || null,
+        scope: el.getAttribute('scope'), focusable: el.tabIndex >= 0,
+        handlers: ['click', 'keydown', 'keyup', 'change'].filter(name => typeof el['on' + name] === 'function'),
+        styles: { color: s.color, backgroundColor: s.backgroundColor, fontSize: s.fontSize, fontWeight: s.fontWeight, textDecoration: s.textDecorationLine },
+        parent_styles: { color: ps.color, backgroundColor: ps.backgroundColor, fontSize: ps.fontSize, fontWeight: ps.fontWeight },
+        parent_text: parent ? (parent.innerText || '').trim().slice(0, 5000) : ''
+      };
+    });
+    const cssTexts = elements.filter(el => el !== document.documentElement && el.children.length === 0 && (el.textContent || '').trim())
+      .filter(el => getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden')
+      .map(el => {
+        const s = getComputedStyle(el), r = el.getBoundingClientRect(), layers = [], issues = [];
+        let p = el;
+        while (p && p.nodeType === 1) {
+          const ps = getComputedStyle(p), bg = ps.backgroundColor;
+          if (ps.opacity !== '1') issues.push('opacity < 1');
+          if (ps.backgroundImage && ps.backgroundImage !== 'none') issues.push('background-image');
+          if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'rgba(0,0,0,0)') layers.push(bg);
+          p = p.parentElement;
+        }
+        return { target: selectorOf(el), xpath: selectorOf(el), bbox: { x:r.x, y:r.y, width:r.width, height:r.height },
+          color:s.color, layers, issues, fontSize:s.fontSize, fontWeight:s.fontWeight,
+          disabled:!!el.disabled || el.getAttribute('aria-disabled') === 'true' };
+      });
+    const components = elements.filter(el => /^(INPUT|BUTTON|SELECT|TEXTAREA|SVG|IMG|CANVAS)$/.test(el.tagName) || ['button','checkbox','radio','switch'].includes(el.getAttribute('role')))
+      .map(el => {
+        const s = getComputedStyle(el), r = el.getBoundingClientRect();
+        const icon = /^(SVG|IMG|CANVAS)$/.test(el.tagName);
+        return { target:selectorOf(el), xpath:selectorOf(el), bbox:{x:r.x,y:r.y,width:r.width,height:r.height},
+          color:s.borderColor || s.color, kind:icon ? 'icon' : 'border', present:true, issues:[] };
+      });
+    const imageNodes = elements.filter(el => /^(IMG|SVG|CANVAS|AREA|OBJECT|EMBED)$/.test(el.tagName) || (el.tagName === 'INPUT' && el.type === 'image'))
+      .map(el => {
+        const r = el.getBoundingClientRect(), tag = el.tagName.toLowerCase();
+        return { type_noeud:tag === 'input' ? 'input-image' : tag, selecteur:selectorOf(el), xpath:selectorOf(el),
+          bbox:{x:r.x,y:r.y,width:r.width,height:r.height}, src:el.getAttribute('src') || el.getAttribute('data'),
+          alt:el.getAttribute('alt'), nom_accessible:el.getAttribute('aria-label') || el.getAttribute('alt'),
+          dans_lien:!!el.closest('a'), dans_bouton:!!el.closest('button'), dans_figure:!!el.closest('figure'),
+          texte_adjacent:(el.parentElement?.innerText || '').trim().slice(0,300),
+          legende:el.closest('figure')?.querySelector('figcaption')?.innerText || null,
+          texte_lien:el.closest('a')?.innerText || null, captcha:/captcha/i.test((el.className || '') + ' ' + (el.src || '')),
+          classes:typeof el.className === 'string' ? el.className : '' };
+      });
+    const colorElements = nodes.map(n => ({ ...n, tag:n.tag, selecteur:n.selector }));
+    const main = document.querySelector('main, [role="main"]') || document.body;
+    const page = { url:location.href, titre:title, h1:document.querySelector('h1')?.innerText || '',
+      contenu_principal:(main?.innerText || '').slice(0,50000),
+      liens:links.map((a,i) => ({ id:String(i), intitule:a.text, nom_accessible:'', description_accessible:'',
+        titre_liste:'', titre_section:'', extrait:a.text, cible:a.href, titre_cible:null })),
+      cadres:[], champs:[], boutons:[], tableaux:[], formulaires:[], alternatives:[], versions:[] };
+    return JSON.stringify({ title, lang, dir:document.documentElement.dir || 'ltr', dpr:window.devicePixelRatio || 1,
+      headings, landmarks, transverse_landmarks, images, iframes, media, links, navigation, forms,
+      navigation_systems, navigation_positions, sitemap_access, search_access, nodes,
+      texts:cssTexts, components, images_for_plugins:imageNodes, elements:colorElements,
+      documents:[{nodes:colorElements}], page });
   })()
   "#
     }
@@ -2197,6 +3045,212 @@ impl ObscuraBridge {
         outcome
     }
 
+    /// Load `url` with `hook_js` installed **before any page script runs**
+    /// (`Page.addScriptToEvaluateOnNewDocument`), evaluate `read_js` (which must return a
+    /// JSON string) once the page has loaded, wait `observe` without any user interaction,
+    /// and evaluate it again. Returns `{"at_load": ..., "after": ...}`.
+    ///
+    /// Two snapshots because a script navigation discards the hooked document: the state
+    /// read at load time is the only trace of the call that later navigates away, and the
+    /// comparison of the two tells whether the page moved on its own.
+    ///
+    /// Spec `criteria-coverage-expansion` §7.2: hook-based probes (13.1 redirects, 13.2
+    /// popups, 13.8 motion, 12.10-13.12 listeners) need to see calls made during load, which
+    /// a post-load `scrape --eval` cannot. Capability verified on Obscura 0.2.4: the hook
+    /// runs before the page's own scripts and may replace `window.open`.
+    pub async fn observe_with_hook(
+        &self,
+        url: &str,
+        hook_js: &str,
+        read_js: &str,
+        observe: Duration,
+    ) -> Result<serde_json::Value, String> {
+        let ws_url = self.get_browser_ws_url().await?;
+        let (mut ws, _) = connect_async(&ws_url)
+            .await
+            .map_err(|e| format!("WebSocket connect failed: {e}"))?;
+        let target = Self::cdp_send(
+            &mut ws,
+            "Target.createTarget",
+            serde_json::json!({"url": "about:blank"}),
+        )
+        .await?;
+        let target_id = target
+            .get("targetId")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| "No targetId in hook-probe response".to_string())?
+            .to_string();
+        let attached = Self::cdp_send(
+            &mut ws,
+            "Target.attachToTarget",
+            serde_json::json!({"targetId": target_id, "flatten": true}),
+        )
+        .await;
+        let session_id = match attached
+            .as_ref()
+            .ok()
+            .and_then(|a| a.get("sessionId"))
+            .and_then(serde_json::Value::as_str)
+        {
+            Some(id) => id.to_string(),
+            None => {
+                let _ = Self::cdp_send(
+                    &mut ws,
+                    "Target.closeTarget",
+                    serde_json::json!({"targetId": target_id}),
+                )
+                .await;
+                return Err(attached
+                    .err()
+                    .unwrap_or_else(|| "No sessionId in hook-probe response".to_string()));
+            }
+        };
+        let outcome = async {
+            for method in ["Page.enable", "Runtime.enable"] {
+                Self::cdp_send_session(&mut ws, &session_id, method, serde_json::json!({})).await?;
+            }
+            Self::cdp_send_session(
+                &mut ws,
+                &session_id,
+                "Page.addScriptToEvaluateOnNewDocument",
+                serde_json::json!({"source": hook_js}),
+            )
+            .await?;
+            Self::cdp_send_session(
+                &mut ws,
+                &session_id,
+                "Page.navigate",
+                serde_json::json!({"url": url}),
+            )
+            .await?;
+            Self::wait_for_load(&mut ws, &session_id, Duration::from_secs(15)).await?;
+            let at_load = Self::read_hook_snapshot(&mut ws, &session_id, read_js).await?;
+            tokio::time::sleep(observe).await;
+            let after = Self::read_hook_snapshot(&mut ws, &session_id, read_js).await?;
+            Ok(serde_json::json!({"at_load": at_load, "after": after}))
+        }
+        .await;
+        let cleanup = Self::cleanup_target(&mut ws, &session_id, &target_id).await;
+        match (outcome, cleanup) {
+            (Ok(value), _) => Ok(value),
+            (Err(error), _) => Err(error),
+        }
+    }
+
+    /// Load `url` with `hook_js` installed before any page script, then for each
+    /// `(width, height)` apply `Emulation.setDeviceMetricsOverride` (mobile), let the layout
+    /// settle and evaluate `read_js` (a JSON string). Returns one snapshot per viewport, in
+    /// order. Spec §7.2 (13.9): `matchMedia` and layout follow the override on Obscura 0.2.4.
+    pub async fn observe_viewports(
+        &self,
+        url: &str,
+        hook_js: &str,
+        read_js: &str,
+        viewports: &[(u32, u32)],
+    ) -> Result<Vec<serde_json::Value>, String> {
+        let ws_url = self.get_browser_ws_url().await?;
+        let (mut ws, _) = connect_async(&ws_url)
+            .await
+            .map_err(|e| format!("WebSocket connect failed: {e}"))?;
+        let target = Self::cdp_send(
+            &mut ws,
+            "Target.createTarget",
+            serde_json::json!({"url": "about:blank"}),
+        )
+        .await?;
+        let target_id = target
+            .get("targetId")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| "No targetId in viewport-probe response".to_string())?
+            .to_string();
+        let attached = Self::cdp_send(
+            &mut ws,
+            "Target.attachToTarget",
+            serde_json::json!({"targetId": target_id, "flatten": true}),
+        )
+        .await;
+        let session_id = match attached
+            .as_ref()
+            .ok()
+            .and_then(|a| a.get("sessionId"))
+            .and_then(serde_json::Value::as_str)
+        {
+            Some(id) => id.to_string(),
+            None => {
+                let _ = Self::cdp_send(
+                    &mut ws,
+                    "Target.closeTarget",
+                    serde_json::json!({"targetId": target_id}),
+                )
+                .await;
+                return Err(attached
+                    .err()
+                    .unwrap_or_else(|| "No sessionId in viewport-probe response".to_string()));
+            }
+        };
+        let outcome = async {
+            for method in ["Page.enable", "Runtime.enable"] {
+                Self::cdp_send_session(&mut ws, &session_id, method, serde_json::json!({})).await?;
+            }
+            Self::cdp_send_session(
+                &mut ws,
+                &session_id,
+                "Page.addScriptToEvaluateOnNewDocument",
+                serde_json::json!({"source": hook_js}),
+            )
+            .await?;
+            Self::cdp_send_session(
+                &mut ws,
+                &session_id,
+                "Page.navigate",
+                serde_json::json!({"url": url}),
+            )
+            .await?;
+            Self::wait_for_load(&mut ws, &session_id, Duration::from_secs(15)).await?;
+            let mut snapshots = Vec::with_capacity(viewports.len());
+            for (width, height) in viewports {
+                Self::cdp_send_session(
+                    &mut ws,
+                    &session_id,
+                    "Emulation.setDeviceMetricsOverride",
+                    serde_json::json!({
+                        "width": width,
+                        "height": height,
+                        "deviceScaleFactor": 1,
+                        "mobile": true,
+                    }),
+                )
+                .await?;
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                snapshots.push(Self::read_hook_snapshot(&mut ws, &session_id, read_js).await?);
+            }
+            Ok(snapshots)
+        }
+        .await;
+        let _ = Self::cleanup_target(&mut ws, &session_id, &target_id).await;
+        outcome
+    }
+
+    async fn read_hook_snapshot(
+        ws: &mut WebSocketStream<MaybeTlsStream<TcpStream>>,
+        session_id: &str,
+        read_js: &str,
+    ) -> Result<serde_json::Value, String> {
+        let evaluated = Self::cdp_send_session(
+            ws,
+            session_id,
+            "Runtime.evaluate",
+            serde_json::json!({"expression": read_js, "returnByValue": true}),
+        )
+        .await?;
+        let text = evaluated
+            .pointer("/result/value")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| "hook probe read script returned no string".to_string())?;
+        serde_json::from_str::<serde_json::Value>(text)
+            .map_err(|e| format!("hook probe returned invalid JSON: {e}"))
+    }
+
     async fn run_igt_keyboard(
         &self,
         ws: &mut WebSocketStream<MaybeTlsStream<TcpStream>>,
@@ -2468,6 +3522,101 @@ impl Drop for ObscuraBridge {
 mod tests {
     use super::*;
 
+    /// A substrate path that cannot exist, so a start attempt stops at the
+    /// version check instead of spawning a real server.
+    const MISSING_BINARY: &str = "/nonexistent/rgaa-test/obscura";
+
+    #[test]
+    fn plugin_capture_script_collects_the_page_inputs() {
+        let script = ObscuraBridge::build_page_context_script();
+        for field in [
+            "dpr:window.devicePixelRatio",
+            "texts:cssTexts",
+            "components",
+            "images_for_plugins:imageNodes",
+            "documents:[{nodes:colorElements}]",
+            "page });",
+            "parent_styles",
+            "bbox:{x:r.x,y:r.y,width:r.width,height:r.height}",
+        ] {
+            assert!(script.contains(field), "capture script misses {field}");
+        }
+    }
+
+    /// Les sept porteurs d'alternative du critère RGAA 1.3 doivent être interrogés.
+    /// Mesuré : le script n'interrogeait que `img`, donc six tests sur sept (1.3.2 à
+    /// 1.3.8) n'avaient aucune preuve à juger.
+    #[test]
+    fn page_context_script_queries_every_alt_carrier() {
+        let script = ObscuraBridge::build_page_context_script();
+        for carrier in [
+            "img",
+            "area",
+            "input[type=\"image\"]",
+            "object[type^=\"image/\"]",
+            "embed[type^=\"image/\"]",
+            "svg",
+            "canvas",
+        ] {
+            assert!(
+                script.contains(carrier),
+                "le script d'extraction n'interroge pas le porteur {carrier}"
+            );
+        }
+    }
+
+    /// #429 : la sonde doit décrire les trois points de repère transverses et
+    /// les inclure dans le contexte sérialisé, sinon l'orchestrateur n'a aucun
+    /// sous-arbre à normaliser et ne peut détecter aucun bloc répété.
+    #[test]
+    fn page_context_script_emits_transverse_landmark_subtrees() {
+        let script = ObscuraBridge::build_page_context_script();
+        for landmark in ["banner", "navigation", "contentinfo"] {
+            assert!(
+                script.contains(&format!("'{landmark}'")),
+                "le point de repère {landmark} doit être reconnu"
+            );
+        }
+        assert!(
+            script.contains("transverse_landmarks"),
+            "champ de sortie absent"
+        );
+        assert!(
+            script.contains("querySelectorAll('*')"),
+            "sous-arbre non décrit"
+        );
+    }
+
+    /// Garde, et non test de comportement : `.alt` **n'est pas implémentée** comme
+    /// propriété IDL sous obscura 0.2.4 (`typeof img.alt === "undefined"`, vérifié sur
+    /// `img`, `area` et `input[type=image]`), et `JSON.stringify` supprime les champs
+    /// `undefined`. Le script lisait `img.alt` : l'alternative disparaissait du contexte
+    /// sans aucune erreur, et le modèle chargé de juger sa pertinence recevait
+    /// `alt: ""` pour toutes les images. Ce garde tourne sans navigateur, là où seul un
+    /// test d'intégration aurait vu le défaut.
+    #[test]
+    fn page_context_script_reads_the_alt_attribute_not_the_idl_property() {
+        let script = ObscuraBridge::build_page_context_script();
+        assert!(
+            script.contains("getAttribute('alt')"),
+            "l'alternative doit être lue par getAttribute('alt')"
+        );
+        // Les commentaires du script citent la propriété fautive pour expliquer le
+        // défaut : on ne contrôle que le code.
+        let code: String = script
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for idl in ["img.alt", "el.alt", "area.alt", "input.alt"] {
+            assert!(
+                !code.contains(idl),
+                "`{idl}` est une propriété IDL absente sous obscura 0.2.4 : \
+                 lire l'attribut avec getAttribute('alt')"
+            );
+        }
+    }
+
     #[test]
     fn resolve_workers_defaults_to_cpu_count() {
         assert_eq!(resolve_workers(None, 8), 8);
@@ -2493,6 +3642,184 @@ mod tests {
         assert!(!is_verbose_requested(Some("0")));
     }
 
+    /// Each allocation must succeed and hand back a port that is *usable*: nonzero,
+    /// not the shared default, and free at that moment. Sequential allocations are
+    /// NOT required to differ — each listener is released before the next one binds,
+    /// so the kernel is entitled to hand the same recently released port back. What
+    /// matters is that the port is free when allocated, not that it is unique.
+    #[test]
+    fn ephemeral_ports_are_usable() {
+        for _ in 0..8 {
+            let bridge = ObscuraBridge::new()
+                .with_ephemeral_port()
+                .expect("free CDP port");
+            let port = bridge.server_port();
+            assert_ne!(port, 0, "the OS-assigned port was never read back");
+            // Not the shared default: that is the whole point of the method.
+            assert_ne!(port, 9222);
+            assert!(
+                !ObscuraBridge::port_is_taken(port),
+                "port {port} was reported free at allocation but cannot be bound"
+            );
+        }
+    }
+
+    /// Only an ephemeral port is the bridge's alone. The default port and a
+    /// `with_port` port keep the historical shared semantics: a fixed port is
+    /// shared by whoever names it, and refusing the second bridge would make its
+    /// audit fail outright. Production callers own an ephemeral port instead (#383).
+    #[test]
+    fn only_ephemeral_ports_are_owned_by_the_bridge() {
+        assert!(!ObscuraBridge::new().owns_port, "default port is shared");
+        assert!(
+            !ObscuraBridge::from_env().owns_port,
+            "from_env alone keeps the default port; callers opt into an ephemeral one"
+        );
+        assert!(
+            !ObscuraBridge::new().with_port(9999).owns_port,
+            "an explicit fixed port is shared state"
+        );
+        let owned = ObscuraBridge::new()
+            .with_ephemeral_port()
+            .expect("free CDP port");
+        assert!(owned.owns_port);
+        assert!(owned.handle().owns_port, "a handle shares the owner's port");
+        assert!(
+            !owned.with_port(9999).owns_port,
+            "re-pinning to a fixed port gives up ownership"
+        );
+    }
+
+    /// A port already held by someone else must never be accepted as readiness.
+    /// Before the ownership check, `start_server` attached to whatever answered
+    /// `/json/version` there — another test run's server, or an unrelated
+    /// listener — and then failed obscurely when that owner left. The port is
+    /// now abandoned for a fresh one instead.
+    #[tokio::test]
+    async fn start_server_moves_off_an_ephemeral_port_already_in_use() {
+        let mut bridge = ObscuraBridge::with_binary_path(MISSING_BINARY.into())
+            .with_ephemeral_port()
+            .expect("free CDP port");
+        let port = bridge.server_port();
+        // Something else claims the port between allocation and `obscura serve`.
+        let squatter = std::net::TcpListener::bind(("127.0.0.1", port)).expect("bind squatter");
+
+        let error = bridge
+            .start_server()
+            .await
+            .expect_err("the substrate binary does not exist");
+
+        assert_ne!(
+            bridge.server_port(),
+            port,
+            "the bridge stayed on a port someone else holds"
+        );
+        // The retry got past the port check and reached the substrate: the
+        // diagnosis is the missing binary, not the lost port.
+        assert!(
+            error.contains("substrate unavailable"),
+            "unexpected error: {error}"
+        );
+        assert!(bridge.server_process.lock().unwrap().is_none());
+        drop(squatter);
+    }
+
+    /// The retry is bounded: a bridge that keeps losing its port gives up after
+    /// `MAX_PORT_ATTEMPTS` and names the port, rather than looping forever.
+    #[tokio::test]
+    async fn start_server_gives_up_after_bounded_port_conflicts() {
+        let squatters: Vec<std::net::TcpListener> = (0..MAX_PORT_ATTEMPTS + 2)
+            .map(|_| std::net::TcpListener::bind("127.0.0.1:0").expect("bind squatter"))
+            .collect();
+        let ports: Vec<u16> = squatters
+            .iter()
+            .map(|l| l.local_addr().expect("squatter address").port())
+            .collect();
+        let handed_out = std::sync::atomic::AtomicUsize::new(0);
+        let allocate = || {
+            let i = handed_out.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(ports[i])
+        };
+
+        let mut bridge =
+            ObscuraBridge::with_binary_path(MISSING_BINARY.into()).with_deferred_ephemeral_port();
+        let error = bridge
+            .start_server_with(allocate)
+            .await
+            .expect_err("every port handed out is taken");
+
+        assert_eq!(
+            handed_out.load(std::sync::atomic::Ordering::SeqCst),
+            MAX_PORT_ATTEMPTS,
+            "one allocation per attempt, and no more"
+        );
+        let last = ports[MAX_PORT_ATTEMPTS - 1];
+        assert!(
+            error.contains(&format!("port {last} is already in use")),
+            "unexpected error: {error}"
+        );
+        drop(squatters);
+    }
+
+    /// A fixed port is shared by design and never abandoned for another one.
+    #[tokio::test]
+    async fn start_server_never_moves_a_fixed_port() {
+        let squatter = std::net::TcpListener::bind("127.0.0.1:0").expect("bind squatter");
+        let port = squatter.local_addr().expect("squatter address").port();
+        let mut bridge = ObscuraBridge::with_binary_path(MISSING_BINARY.into()).with_port(port);
+
+        let error = bridge
+            .start_server_with(|| Err("a fixed port must not be reallocated".into()))
+            .await
+            .expect_err("the substrate binary does not exist");
+
+        assert_eq!(bridge.server_port(), port);
+        assert!(
+            error.contains("substrate unavailable"),
+            "unexpected error: {error}"
+        );
+    }
+
+    /// A deferred bridge allocates nothing until it starts, so constructing one
+    /// cannot fail; an allocation failure surfaces from `start_server` instead.
+    #[tokio::test]
+    async fn deferred_ephemeral_port_is_allocated_on_start_and_errors_are_returned() {
+        let mut bridge =
+            ObscuraBridge::with_binary_path(MISSING_BINARY.into()).with_deferred_ephemeral_port();
+        assert!(bridge.owns_port);
+        assert_eq!(bridge.server_port(), 0, "no port before the server starts");
+
+        let mut failing = bridge.handle();
+        let error = failing
+            .start_server_with(|| Err("no loopback port left".into()))
+            .await
+            .expect_err("allocation failure is an error, not a panic");
+        assert_eq!(error, "no loopback port left");
+
+        let error = bridge
+            .start_server()
+            .await
+            .expect_err("the substrate binary does not exist");
+        assert_ne!(bridge.server_port(), 0, "the port is allocated on start");
+        assert!(
+            error.contains("substrate unavailable"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn worker_budget_rejects_startup_until_capacity_is_released() {
+        let in_use = std::sync::Mutex::new(0);
+        let first = WorkerLease::acquire(&in_use, 8).unwrap();
+        assert_eq!(first.workers, 8);
+        assert!(WorkerLease::acquire(&in_use, 8).is_none());
+        assert!(WorkerLease::acquire(&in_use, 6).is_none());
+
+        drop(first);
+        let next = WorkerLease::acquire(&in_use, 8).unwrap();
+        assert_eq!(next.workers, 8);
+    }
+
     #[test]
     fn bridge_handle_shares_config_but_not_the_server_process() {
         let bridge = ObscuraBridge::new().with_port(9999);
@@ -2510,7 +3837,9 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires the obscura substrate binary + network access"]
     async fn test_run_axe_with_broken_script_surfaces_error() {
-        let mut bridge = ObscuraBridge::new().with_port(9244);
+        let mut bridge = ObscuraBridge::new()
+            .with_ephemeral_port()
+            .expect("free CDP port");
         bridge.start_server().await.expect("failed to start server");
 
         // A broken axe source throws during injection, which must surface as Err
@@ -2591,6 +3920,51 @@ mod tests {
         assert_eq!(finding.evidence, evidence);
     }
 
+    /// A re-scan after a fix is the only reason to re-scan at all, so the page
+    /// DOM — and therefore the scan-level `dom_snapshot` hash — always differs
+    /// between the two bundles `compare` is handed. An element that was not
+    /// touched must still fingerprint identically across that pair, or every
+    /// reference finding reads as resolved and every current one as new.
+    #[test]
+    fn untouched_element_keeps_fingerprint_across_rescan() {
+        let before = serde_json::json!([{
+            "id": "image-alt",
+            "impact": "critical",
+            "description": "Images must have alternate text",
+            "help": "Ensure alt text",
+            "nodes": [
+                {"target": ["#kept"], "html": "<img id=\"kept\">"},
+                {"target": ["#fixed"], "html": "<img id=\"fixed\">"}
+            ]
+        }]);
+        let after = serde_json::json!([{
+            "id": "image-alt",
+            "impact": "critical",
+            "description": "Images must have alternate text",
+            "help": "Ensure alt text",
+            "nodes": [{"target": ["#kept"], "html": "<img id=\"kept\">"}]
+        }]);
+
+        let fingerprint_of_kept = |payload: &serde_json::Value, dom_hash: &str| {
+            let evidence = vec![rgaa_core::EvidenceRef::new("dom_snapshot", dom_hash)];
+            let findings = findings_from_axe("https://example.test", payload, &evidence)
+                .expect("valid axe payload");
+            let kept = findings
+                .iter()
+                .find(|finding| {
+                    finding.target == "#kept" && finding.criterion_id.as_deref() == Some("1.1")
+                })
+                .expect("untouched finding is still reported");
+            FindingFingerprint::from_finding(kept)
+        };
+
+        assert_eq!(
+            fingerprint_of_kept(&before, "sha256:before-page"),
+            fingerprint_of_kept(&after, "sha256:after-page"),
+            "untouched element must fingerprint identically after the page changed"
+        );
+    }
+
     // Single test (not two) because env vars are process-global and Rust
     // runs tests in parallel threads: split set/remove steps could interleave.
     #[test]
@@ -2623,7 +3997,7 @@ mod tests {
     /// Regression: dropping the bridge must stop the server *and* its forked
     /// workers. Killing only the parent used to leave the workers orphaned.
     #[cfg(target_os = "linux")]
-    #[ignore = "needs the pinned obscura binary and port 9340"]
+    #[ignore = "needs the pinned obscura binary"]
     #[tokio::test]
     async fn drop_stops_server_and_worker_processes() {
         fn children_of(pid: u32) -> Vec<u32> {
@@ -2634,7 +4008,9 @@ mod tests {
                 .collect()
         }
 
-        let mut bridge = ObscuraBridge::new().with_port(9340);
+        let mut bridge = ObscuraBridge::new()
+            .with_ephemeral_port()
+            .expect("free CDP port");
         bridge.start_server().await.expect("server starts");
         let parent = bridge
             .server_process
@@ -2662,10 +4038,12 @@ mod tests {
 
     /// Same guarantee through the public async API.
     #[cfg(target_os = "linux")]
-    #[ignore = "needs the pinned obscura binary and port 9341"]
+    #[ignore = "needs the pinned obscura binary"]
     #[tokio::test]
     async fn stop_server_stops_server_and_worker_processes() {
-        let mut bridge = ObscuraBridge::new().with_port(9341);
+        let mut bridge = ObscuraBridge::new()
+            .with_ephemeral_port()
+            .expect("free CDP port");
         bridge.start_server().await.expect("server starts");
         let parent = bridge
             .server_process
@@ -2721,9 +4099,9 @@ mod tests {
     async fn start_server_rejects_version_that_shares_pinned_prefix() {
         // Regression test: the version gate must compare the reported
         // "obscura X.Y.Z" tokens exactly, not with a substring check, so a
-        // binary reporting "obscura 0.2.20" doesn't pass as "obscura 0.2.2".
+        // binary reporting "obscura 0.2.40" doesn't pass as "obscura 0.2.4".
         let script_path = std::env::temp_dir().join("rgaa-obscura-fake-drifted-version.sh");
-        std::fs::write(&script_path, "#!/bin/sh\necho 'obscura 0.2.20'\n")
+        std::fs::write(&script_path, "#!/bin/sh\necho 'obscura 0.2.40'\n")
             .expect("write fake obscura binary");
         #[cfg(unix)]
         {

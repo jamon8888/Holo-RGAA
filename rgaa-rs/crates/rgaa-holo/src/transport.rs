@@ -64,7 +64,29 @@ struct ChatChoice {
 
 #[derive(Debug, Deserialize)]
 struct ChatChoiceMessage {
-    content: Option<String>,
+    /// A plain string for most models; a list of typed chunks (`thinking`,
+    /// `text`) for a model that always reasons, such as Mistral Large 4.
+    content: Option<serde_json::Value>,
+}
+
+/// The answer text of a message `content`, whatever its shape.
+///
+/// A string is the answer. For a chunk list only the `text` chunks count,
+/// joined in order: a `thinking` chunk is the model's scratch work and may
+/// hold a draft verdict that must never be read as the answer.
+fn answer_text(content: &serde_json::Value) -> Option<String> {
+    match content {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Array(chunks) => {
+            let text: String = chunks
+                .iter()
+                .filter(|c| c.get("type").and_then(|t| t.as_str()) == Some("text"))
+                .filter_map(|c| c.get("text").and_then(|t| t.as_str()))
+                .collect();
+            (!text.is_empty()).then_some(text)
+        }
+        _ => None,
+    }
 }
 
 #[derive(Clone)]
@@ -151,13 +173,30 @@ impl ChatTransport {
         };
         // Validate base64 without retaining the full decoded buffer; the image
         // is forwarded as base64 and decoded by the model server.
-        let mut buf = vec![0u8; 64];
-        base64::engine::general_purpose::STANDARD
-            .decode_slice(img, &mut buf)
-            .map_err(|e| RgaaError::Llm {
-                message: format!("invalid base64 image data: {e}"),
-                code: Some("INVALID_IMAGE".to_string()),
-            })?;
+        //
+        // CHUNK_CHARS is a multiple of 4, so every chunk but the last is a
+        // whole number of base64 groups and decodes on its own. That alone is
+        // not enough: a non-final chunk ending in padding decodes happily while
+        // the string is malformed as a whole, so padding is rejected anywhere
+        // but in the last chunk.
+        const CHUNK_CHARS: usize = 1024;
+        const BUF_BYTES: usize = CHUNK_CHARS / 4 * 3;
+        let invalid = |detail: &str| RgaaError::Llm {
+            message: format!("invalid base64 image data: {detail}"),
+            code: Some("INVALID_IMAGE".to_string()),
+        };
+
+        let bytes = img.as_bytes();
+        let mut buf = [0u8; BUF_BYTES];
+        let last = bytes.len().div_ceil(CHUNK_CHARS).saturating_sub(1);
+        for (i, chunk) in bytes.chunks(CHUNK_CHARS).enumerate() {
+            if i < last && chunk.contains(&b'=') {
+                return Err(invalid("padding before the end of the data"));
+            }
+            base64::engine::general_purpose::STANDARD
+                .decode_slice(chunk, &mut buf)
+                .map_err(|e| invalid(&e.to_string()))?;
+        }
 
         Ok(vec![
             ChatMessage {
@@ -321,9 +360,10 @@ pub fn extract_json(text: &str) -> Option<HoloResponse> {
             .next()
             .and_then(|c| c.message.content)
         {
-            if let Some(parsed) = extract_from_content(&content) {
-                return Some(parsed);
-            }
+            // A recognised envelope is authoritative: its content is the
+            // answer or there is none. Falling through to the raw body would
+            // let a `thinking` draft inside it be mistaken for the verdict.
+            return answer_text(&content).and_then(|t| extract_from_content(&t));
         }
     }
     extract_from_content(text)
@@ -407,6 +447,28 @@ mod tests {
         assert_eq!(r.justification, "alt manquant");
     }
 
+    /// Mistral Large 4 always reasons, so `message.content` is a list of
+    /// chunks (`thinking` then `text`), not a string. The `thinking` chunk
+    /// holds a *draft* verdict that must never be taken for the answer.
+    #[test]
+    fn extract_json_from_chunked_content_uses_text_not_thinking() {
+        let body = r#"{"id":"x","choices":[{"index":0,"message":{"role":"assistant","content":[
+            {"type":"thinking","thinking":[{"type":"text","text":"Brouillon: {\"verdict\":\"pass\",\"confidence\":0.2,\"justification\":\"draft\"}"}]},
+            {"type":"text","text":"{\"verdict\":\"fail\",\"confidence\":0.9,\"justification\":\"alt manquant\"}"}
+        ]}}]}"#;
+        let r = extract_json(body).expect("chunked content must parse");
+        assert_eq!(r.verdict, "fail");
+        assert_eq!(r.justification, "alt manquant");
+    }
+
+    #[test]
+    fn extract_json_chunked_content_without_text_chunk_is_none() {
+        let body = r#"{"choices":[{"message":{"content":[
+            {"type":"thinking","thinking":[{"type":"text","text":"{\"verdict\":\"pass\",\"confidence\":1.0,\"justification\":\"draft\"}"}]}
+        ]}}]}"#;
+        assert!(extract_json(body).is_none());
+    }
+
     #[test]
     fn extract_json_invalid() {
         assert!(extract_json("No JSON here").is_none());
@@ -417,6 +479,54 @@ mod tests {
     fn multimodal_messages_reject_bad_base64() {
         let err = ChatTransport::multimodal_messages("p", Some("not-valid-base64!!!")).unwrap_err();
         assert!(err.to_string().contains("base64"));
+        assert!(matches!(err, RgaaError::Llm { code: Some(ref c), .. } if c == "INVALID_IMAGE"));
+    }
+
+    /// A real 32x32 PNG (~3 KB decoded, ~4 KB base64), far larger than any
+    /// fixed validation buffer.
+    const REAL_PNG_B64: &str = include_str!("../tests/fixtures/noise_32x32.png.b64");
+
+    #[test]
+    fn multimodal_messages_accept_realistic_png() {
+        let m = ChatTransport::multimodal_messages("p", Some(REAL_PNG_B64.trim())).unwrap();
+        assert_eq!(m.len(), 2);
+        let url = m[1].content[1]["image_url"]["url"].as_str().unwrap();
+        // Full equality, not a prefix: forwarding only the PNG signature would
+        // satisfy a prefix check while handing the caller an unusable image.
+        assert_eq!(
+            url,
+            format!("data:image/png;base64,{}", REAL_PNG_B64.trim())
+        );
+    }
+
+    #[test]
+    fn multimodal_messages_reject_corruption_after_first_kilobytes() {
+        let mut img = REAL_PNG_B64.trim().to_string();
+        img.replace_range(3000..3001, "!");
+        let err = ChatTransport::multimodal_messages("p", Some(&img)).unwrap_err();
+        assert!(matches!(err, RgaaError::Llm { code: Some(ref c), .. } if c == "INVALID_IMAGE"));
+    }
+
+    #[test]
+    fn multimodal_messages_reject_truncated_base64() {
+        let img = REAL_PNG_B64.trim();
+        let err = ChatTransport::multimodal_messages("p", Some(&img[..img.len() - 1])).unwrap_err();
+        assert!(matches!(err, RgaaError::Llm { code: Some(ref c), .. } if c == "INVALID_IMAGE"));
+    }
+
+    /// Padding inside a non-final chunk: each chunk decodes on its own, so a
+    /// naive per-chunk loop accepts base64 that is malformed as a whole.
+    #[test]
+    fn multimodal_messages_reject_padding_inside_non_final_chunk() {
+        let img = format!("{}=={}", "A".repeat(1022), "AAAA");
+        assert!(
+            base64::engine::general_purpose::STANDARD
+                .decode(&img)
+                .is_err(),
+            "fixture must be malformed base64 as a whole"
+        );
+        let err = ChatTransport::multimodal_messages("p", Some(&img)).unwrap_err();
+        assert!(matches!(err, RgaaError::Llm { code: Some(ref c), .. } if c == "INVALID_IMAGE"));
     }
 
     #[test]

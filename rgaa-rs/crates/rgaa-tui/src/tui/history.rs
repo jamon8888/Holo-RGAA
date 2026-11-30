@@ -367,6 +367,7 @@ mod tests {
                 compliance_rate: 0.0,
                 crawl_depth: 0,
             }],
+            site_criteria: Vec::new(),
             total_criteria: statuses.len(),
             passed: 0,
             failed: 0,
@@ -380,6 +381,7 @@ mod tests {
             etat_conformite: "non".to_string(),
             duration_ms: 0,
             audit_complete: false,
+            audit_type: rgaa_core::AuditType::Complet,
         }
     }
 

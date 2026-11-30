@@ -48,14 +48,19 @@ check_file "README.md" "Documentation"
 check_file "scripts/check-runtime.sh" "Runtime check script"
 check_file "hooks/hooks.json" "Hooks config"
 
-# Skills
-for skill in audit triage remediate verify report guided-test criteria; do
+# Skills — the seven general skills plus the eight analysis-proof skills (P-09)
+# and visual-remediation from #497.
+# Each analysis skill must exist: a missing SKILL.md is a slash command that
+# silently does not exist, exactly as for the canonical commands below.
+for skill in audit triage remediate verify report guided-test criteria \
+             contraste daltonisme images medias mouvement langue structure pertinence \
+             visual-remediation; do
   check_file "skills/$skill/SKILL.md" "Skill: $skill"
 done
 
 # Commands — only the canonical tree has them, and a missing command file is a
 # slash command that silently does not exist.
-for command in audit-site audit-project generate-report; do
+for command in audit-site audit-project generate-report remediate-visual; do
   check_file "commands/$command.md" "Command: $command"
 done
 
@@ -89,7 +94,9 @@ else
 fi
 
 # Skill files have required front matter
-for skill in audit triage remediate verify report guided-test criteria; do
+for skill in audit triage remediate verify report guided-test criteria \
+             contraste daltonisme images medias mouvement langue structure pertinence \
+             visual-remediation; do
   if ! grep -q "^name:" "$PLUGIN_ROOT/skills/$skill/SKILL.md" 2>/dev/null; then
     echo "❌ MISSING FRONT MATTER 'name' in skills/$skill/SKILL.md"
     FAILURES=$((FAILURES + 1))
@@ -103,7 +110,7 @@ done
 # Command and agent files have front matter too: a command with no
 # `description` shows up unlabelled in `/plugin`, and an agent with no `name`
 # cannot be addressed.
-for command in audit-site audit-project generate-report; do
+for command in audit-site audit-project generate-report remediate-visual; do
   if ! grep -q "^description:" "$PLUGIN_ROOT/commands/$command.md" 2>/dev/null; then
     echo "❌ MISSING FRONT MATTER 'description' in commands/$command.md"
     FAILURES=$((FAILURES + 1))
@@ -366,6 +373,34 @@ if [[ -f $MARKETPLACE ]] && command -v jq >/dev/null 2>&1; then
   fi
 else
   echo "⚠️  SKIP MARKETPLACE CHECK: marketplace.json or jq missing"
+fi
+
+# RGAA references. The criteria skill once shipped a catalog written from memory
+# (wrong topics, wrong titles) and guided-test mapped keyboard tests to 12.1 —
+# the navigation-systems criterion. The skill is now generated from the official
+# data and every cited criterion is checked against it.
+# Évaluation des huit skills d'analyse (P-09 §4.1) : appels run_analysis_plugin,
+# aucune écriture de statut (R7), commande models pull, et fixture Preuve.
+if bash "$PLUGIN_ROOT/tests/skills-eval.sh" >/dev/null 2>&1; then
+  echo "✅ P-09: les huit skills d'analyse passent l'évaluation contractuelle"
+else
+  echo "❌ P-09: évaluation des skills d'analyse échouée (bash tests/skills-eval.sh)"
+  FAILURES=$((FAILURES + 1))
+fi
+
+if command -v python3 >/dev/null 2>&1; then
+  if python3 -I "$PLUGIN_ROOT/scripts/gen-criteria-skill.py" --check; then
+    echo "✅ RGAA: skills/criteria/SKILL.md matches the official RGAA 4.1.2 data"
+  else
+    FAILURES=$((FAILURES + 1))
+  fi
+  if python3 -I "$PLUGIN_ROOT/scripts/check-criteria-refs.py"; then
+    echo "✅ RGAA: every criterion cited by skills, commands and agents exists and guided tests cite the right ones"
+  else
+    FAILURES=$((FAILURES + 1))
+  fi
+else
+  echo "⚠️  SKIP RGAA REFERENCE CHECKS: python3 missing"
 fi
 
 echo

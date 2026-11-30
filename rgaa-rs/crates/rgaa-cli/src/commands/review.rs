@@ -5,7 +5,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use clap::ValueEnum;
-use rgaa_core::{AuditResult, CriterionResult, CriterionStatus, ReviewEvent, RgaaCriteria};
+use rgaa_core::{
+    AuditResult, CriterionResult, CriterionStatus, ReviewEvent, RgaaCriteria, TRANSVERSE_PAGE_URL,
+    TRANSVERSE_REFERENCE_SOURCE,
+};
 
 use crate::commands::CommonArgs;
 use crate::CliError;
@@ -120,15 +123,35 @@ pub fn run(args: ReviewArgs) -> Result<i32, CliError> {
     let mut audit: AuditResult = serde_json::from_str(&raw)
         .map_err(|error| CliError::invalid_input(format!("invalid audit JSON: {error}")))?;
 
-    let (page_index, criterion_index) =
-        locate_criterion(&audit, &args.criterion, args.url.as_deref())?;
-    apply_review(
-        &mut audit.pages[page_index].criteria[criterion_index],
-        args.status.into(),
-        &args.author,
-        Utc::now(),
-        &args.reason,
-    )
+    match locate_criterion(&audit, &args.criterion, args.url.as_deref())? {
+        ReviewTarget::Page(page_index, criterion_index) => {
+            // #429 / R5 : un élément transverse porte une seule décision nominative,
+            // sur la page `transverses`. Une page de l'échantillon ne fait que renvoyer
+            // à cette page ; elle ne peut pas recevoir une seconde décision.
+            if audit.pages[page_index].criteria[criterion_index].source
+                == TRANSVERSE_REFERENCE_SOURCE
+            {
+                return Err(CliError::invalid_input(format!(
+                    "ce critère est évalué une seule fois sur la page '{TRANSVERSE_PAGE_URL}'; \
+                     utilisez --url {TRANSVERSE_PAGE_URL} pour la décision nominative unique"
+                )));
+            }
+            apply_review(
+                &mut audit.pages[page_index].criteria[criterion_index],
+                args.status.into(),
+                &args.author,
+                Utc::now(),
+                &args.reason,
+            )
+        }
+        ReviewTarget::Site(criterion_index) => apply_review(
+            &mut audit.site_criteria[criterion_index],
+            args.status.into(),
+            &args.author,
+            Utc::now(),
+            &args.reason,
+        ),
+    }
     .map_err(|error| CliError::invalid_input(error.to_string()))?;
     refresh_status_aggregates(&mut audit);
 
@@ -151,6 +174,13 @@ fn refresh_status_aggregates(audit: &mut AuditResult) {
         page.compliance_rate = rgaa_report::compliance_rate(&page.criteria);
         all_criteria.extend(page.criteria.iter().cloned());
     }
+    all_criteria.retain(|criterion| {
+        !audit
+            .site_criteria
+            .iter()
+            .any(|site| site.criterion_id == criterion.criterion_id)
+    });
+    all_criteria.extend(audit.site_criteria.iter().cloned());
 
     audit.passed = all_criteria
         .iter()
@@ -170,15 +200,22 @@ fn refresh_status_aggregates(audit: &mut AuditResult) {
     audit.taux_global = metrics.taux_global;
     audit.coverage_percent = metrics.coverage_percent;
     audit.etat_conformite = metrics.etat_conformite;
-    audit.verified_compliance_percent =
-        rgaa_report::compute_audit_metrics(&audit.pages).verified_compliance_percent;
+    audit.verified_compliance_percent = rgaa_report::compute_audit_metrics(
+        &rgaa_core::pages_with_site_criteria(&audit.pages, &audit.site_criteria),
+    )
+    .verified_compliance_percent;
+}
+
+enum ReviewTarget {
+    Page(usize, usize),
+    Site(usize),
 }
 
 fn locate_criterion(
     audit: &AuditResult,
     criterion_id: &str,
     url: Option<&str>,
-) -> Result<(usize, usize), CliError> {
+) -> Result<ReviewTarget, CliError> {
     let mut matches = Vec::new();
     for (page_index, page) in audit.pages.iter().enumerate() {
         if url.is_some_and(|expected_url| page.url != expected_url) {
@@ -192,6 +229,13 @@ fn locate_criterion(
     }
 
     match matches.as_slice() {
+        [] if let Some(index) = audit
+            .site_criteria
+            .iter()
+            .position(|c| c.criterion_id == criterion_id) =>
+        {
+            Ok(ReviewTarget::Site(index))
+        }
         [] if url.is_some() => Err(CliError::invalid_input(format!(
             "criterion '{}' was not found on page '{}'",
             criterion_id,
@@ -201,7 +245,7 @@ fn locate_criterion(
             "criterion '{}' was not found in the audit",
             criterion_id
         ))),
-        [target] => Ok(*target),
+        [target] => Ok(ReviewTarget::Page(target.0, target.1)),
         _ if url.is_none() => Err(CliError::invalid_input(format!(
             "criterion '{}' appears on multiple pages; provide --url",
             criterion_id

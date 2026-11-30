@@ -118,6 +118,7 @@ fn sample_audit_result(audit_id: &str) -> AuditResult {
                     impact: "critical".into(),
                     description: "Missing alt".into(),
                     nodes_affected: 2,
+                    nodes: vec![],
                 }],
                 confidence: None,
                 raw_confidence: None,
@@ -138,6 +139,7 @@ fn sample_audit_result(audit_id: &str) -> AuditResult {
             compliance_rate: 0.0,
             crawl_depth: 0,
         }],
+        site_criteria: Vec::new(),
         total_criteria: 106,
         passed: 50,
         failed: 10,
@@ -151,5 +153,6 @@ fn sample_audit_result(audit_id: &str) -> AuditResult {
         etat_conformite: "partielle".into(),
         duration_ms: 1000,
         audit_complete: false,
+        audit_type: rgaa_core::AuditType::Complet,
     }
 }

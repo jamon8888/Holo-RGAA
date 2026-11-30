@@ -9,8 +9,7 @@ async fn test_run_batch_obscura() {
     // Full-pipeline E2E via the Obscura CDP backend: requires the `obscura`
     // binary on PATH, network access, and an LLM API key. Skipped unless
     // RUN_E2E=1 is set (e.g. in the CI `e2e` job).
-    if std::env::var("RUN_E2E").ok().as_deref() != Some("1") {
-        eprintln!("skipping obscura_audit E2E (set RUN_E2E=1 to enable)");
+    if !rgaa_test_corpus::e2e::enabled("obscura_audit") {
         return;
     }
 
@@ -19,6 +18,7 @@ async fn test_run_batch_obscura() {
         max_depth: 0,
         respect_robots: false,
         sample_mode: false,
+        audit_type: rgaa_core::AuditType::Complet,
     };
 
     let urls = vec!["https://example.com".to_string()];

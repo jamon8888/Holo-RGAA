@@ -6,7 +6,7 @@
 **Source** : ticket [#354](https://github.com/jamon8888/Holo-RGAA/issues/354), méthode
 établie par le prototype [#339](https://github.com/jamon8888/Holo-RGAA/issues/339).
 
-**Vocabulaire** : `CONTEXT.md` — *Famille de preuve*, *Calibration*, *Assisté*.
+**Vocabulaire** : `GLOSSARY.md` — *Famille de preuve*, *Calibration*, *Assisté*.
 
 ## 1. Ce que la calibration mesure, et ce qu'elle ne mesure pas
 
@@ -197,6 +197,17 @@ qu'elles ont révélées — l'accord des juges sur les mêmes cartes, et l'effe
 d'effectif — tiennent indépendamment du lot. Mais **elles ne décident pas de l'admission d'un modèle
 sur cette famille** tant que le lot qui les porte n'est pas identifié. À refaire sur le lot T une
 fois ses 36 cartes étiquetées.
+
+**Mise à jour du 2026-10-29 — le lot T est maintenant entièrement étiqueté, ce qui lève l'incertitude
+ci-dessus.** Les 36 cartes l'ont été (28 le 2026-10-28, 8 le 2026-10-29), ancres **6/6**, et une
+re-vérification en aveugle de **14 cartes** (≥ 12, §3) donne un test-retest de **13/14 = 93 %**
+(IC95 [69 % ; 99 %]). Le repère trivial *mesuré* est de **81 %** (29/36 non pertinentes, IC95
+[65 % ; 90 %]) : l'étiqueteur n'a retenu que 7 résumés pertinents, bien au-dessus du plafond de
+60 % du §3. Le lot est donc fiable (stable, ancres justes) mais **ne discrimine rien** : il ne
+peut pas servir à admettre un modèle. La raison est un critère plus strict que le glossaire —
+l'étiqueteur exige que le résumé nomme les en-têtes —, retenu par l'ADR 0003. Le lot W
+(`lots/resume_tableau_noms.py`) est le test hors échantillon de ce critère ; tant qu'il n'est pas
+étiqueté, les mesures du tableau ci-dessous restent sans effet sur l'admission.
 
 | Modèle | Consigne | Accord | Faux « pert. » | Faux « non pert. » | Verdict |
 |---|---|---|---|---|---|

@@ -1,11 +1,18 @@
 pub mod analyze;
+pub mod export;
 pub mod igt;
+pub mod metrics;
+pub mod models;
+pub mod plugins;
 pub mod policy;
 pub mod report;
 pub mod review;
+pub mod status;
 pub mod verify;
 
 use clap::Subcommand;
+
+pub use export::ExportCommand;
 
 /// Common CLI arguments shared across all audit commands.
 #[derive(Debug, Clone, clap::Args)]
@@ -62,6 +69,11 @@ impl AuditCommand {
     }
 }
 
+/// Dispatches an export command to the appropriate handler.
+pub async fn dispatch_export(command: export::ExportCommand) -> Result<i32, crate::CliError> {
+    export::dispatch(command).await
+}
+
 /// Dispatches a command to the appropriate handler.
 ///
 /// # Arguments
@@ -84,6 +96,20 @@ pub async fn dispatch(command: AuditCommand) -> Result<i32, crate::CliError> {
         AuditCommand::Review(args) => review::run(args),
         AuditCommand::Policy(args) => policy::run(args),
     }
+}
+
+/// [`dispatch`] behind the licence gate: refuses with
+/// [`crate::CliError::License`] (exit code 4) before any work starts, and
+/// prints the offline-grace warning to stderr when there is one.
+pub async fn dispatch_licensed(
+    command: AuditCommand,
+    gate: &rgaa_license::LicenseGate,
+) -> Result<i32, crate::CliError> {
+    let feature = crate::license::feature_for(&command);
+    if let Some(warning) = crate::license::admit(gate, feature, chrono::Utc::now())? {
+        eprintln!("{warning}");
+    }
+    dispatch(command).await
 }
 
 pub(crate) fn parse_format(value: Option<String>) -> Result<crate::ReportFormat, crate::CliError> {

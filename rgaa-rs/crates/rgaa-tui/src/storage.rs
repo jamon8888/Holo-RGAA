@@ -223,6 +223,7 @@ mod tests {
             audit_id: "pipeline-id".to_string(),
             url: url.to_string(),
             pages: Vec::new(),
+            site_criteria: Vec::new(),
             total_criteria: 0,
             passed: 0,
             failed: 0,
@@ -236,6 +237,7 @@ mod tests {
             etat_conformite: "partielle".to_string(),
             duration_ms: 12,
             audit_complete: false,
+            audit_type: rgaa_core::AuditType::Complet,
         }
     }
 

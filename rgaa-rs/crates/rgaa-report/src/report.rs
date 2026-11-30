@@ -69,7 +69,9 @@ fn render_markdown(bundle: &AuditBundle) -> String {
             finding.id, finding.rule, finding.target, severity, status
         );
         if let Some(description) = &finding.description {
-            let _ = writeln!(out, "  - {}", description);
+            // La preuve d'une sonde cite le balisage du site audité : échappé, il ne
+            // s'exécute pas (ni image distante chargée) dans un lecteur Markdown.
+            let _ = writeln!(out, "  - {}", escape_xml(description));
         }
         if let Some(remediation) = &finding.remediation {
             let _ = writeln!(out, "  - Remediation: {}", remediation);
@@ -283,6 +285,18 @@ mod tests {
         let minor = markdown.find("nc-minor").expect("minor listed");
         assert!(blocking < minor);
         assert!(markdown.contains("impact utilisateur : bloquant, quick win : oui"));
+    }
+
+    /// A probe's proof quotes the audited site's markup; the Markdown report must not
+    /// let a viewer render it (a remote `<img src>` would ping the site on display).
+    #[test]
+    fn markdown_escapes_markup_in_finding_descriptions() {
+        let mut bundle = sample_bundle();
+        bundle.findings[0].description =
+            Some(r#"preuves : 1.1.1 img <img src="https://evil.test/p.png">"#.into());
+        let markdown = render_markdown(&bundle);
+        assert!(markdown.contains("&lt;img src=&quot;https://evil.test/p.png&quot;&gt;"));
+        assert!(!markdown.contains("<img src="));
     }
 
     fn sample_bundle() -> AuditBundle {

@@ -449,7 +449,7 @@ fn declared_tests_of_mechanisms_route_them() {
         }
     }
     assert!(
-        checked >= 4,
+        checked >= 30,
         "expected at least 30 routed (mechanism, test) pairs, saw {checked}"
     );
 }

@@ -110,7 +110,10 @@ impl GapFixRules {
                         + `ne se lit pas dans le DOM) x${serverMaps.length}`);
                 }
 
-                const evidence = proofs.length > 0 ? ` | preuves : ${proofs.join(' ; ')}` : '';
+                // Dix preuves suffisent à localiser le motif ; au-delà, `details` enfle sans rien apprendre.
+                const shown = proofs.slice(0, 10).join(' ; ')
+                    + (proofs.length > 10 ? ` ; (+${proofs.length - 10} autres)` : '');
+                const evidence = proofs.length > 0 ? ` | preuves : ${shown}` : '';
                 const count = (entries) => entries.reduce(
                     (sum, entry) => sum + parseInt(entry.slice(entry.lastIndexOf('x') + 1), 10), 0
                 );
@@ -417,9 +420,14 @@ impl GapFixRules {
         // must be enclosed in a fieldset or an ARIA group. 2 of 4 tests automatable.
         m.insert("11.5".into(), r#"
             (() => {
+                // Un groupe vit dans son formulaire : deux formulaires distincts peuvent
+                // réutiliser le même name sans former un groupe commun.
                 const groups = new Map();
+                const owners = [];
                 document.querySelectorAll('input[type=radio][name], input[type=checkbox][name]').forEach(i => {
-                    const key = i.type + '|' + i.name;
+                    const owner = i.form || null;
+                    if (!owners.includes(owner)) owners.push(owner);
+                    const key = owners.indexOf(owner) + '|' + i.type + '|' + i.name;
                     if (!groups.has(key)) groups.set(key, []);
                     groups.get(key).push(i);
                 });
@@ -432,7 +440,7 @@ impl GapFixRules {
                         i.closest('fieldset') ||
                         i.closest('[role=group]') ||
                         i.closest('[role=radiogroup]'));
-                    if (!enclosed) { bad++; names.push(key); }
+                    if (!enclosed) { bad++; names.push(key.slice(key.indexOf('|') + 1)); }
                 });
                 const details = bad === 0
                     ? 'every multi-control field group is enclosed'

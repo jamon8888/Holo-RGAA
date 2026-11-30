@@ -105,9 +105,13 @@ impl std::fmt::Display for CoverageError {
 
 impl std::error::Error for CoverageError {}
 
-/// Ensure every catalog criterion has a prediction and every routed test has
-/// an outcome from an allowed source. Complete routes require actual
-/// deterministic evidence; model estimates may cover partial routes only.
+/// Ensure every catalog criterion owned by an automatic mechanism has a
+/// prediction and every *machined* test has an outcome from an allowed source.
+///
+/// Manual criteria and tests with no mechanism are explicitly routed to human
+/// review: the absence of a machine verdict there is a decision, not a gap.
+/// A model estimate may close an automatic verdict slot on a partial route,
+/// but it remains an estimate — never proof of conformance.
 pub fn validate_automatic_verdict_coverage(
     results: &[CriterionResult],
     audit_type: AuditType,
@@ -126,23 +130,39 @@ pub fn validate_automatic_verdict_coverage(
             continue;
         }
         let id = criterion.id;
+        // A human-owned criterion is covered by a human decision; asking for
+        // an automatic verdict on it would turn "needs a human" into a defect.
+        if criterion.classification == Classification::Manuel
+            || EnginePlan::primary(id) == Some(PlanEngine::Human)
+        {
+            continue;
+        }
         let Some(result) = by_id.get(id).copied() else {
             missing.push(id.to_owned());
             continue;
         };
-        let mut complete = !duplicate_ids.contains(id) && result.automated_verdict.is_some();
+        let mut complete = !duplicate_ids.contains(id);
         if let Some(test_map) = RgaaCatalog::tests(id) {
             let mut has_complete_route = false;
+            let mut has_machine_route = false;
             for test_key in test_map.keys() {
                 let Some(route) = EnginePlan::route_test(id, test_key) else {
                     complete = false;
                     continue;
                 };
+                if !route.has_mechanism() {
+                    // Unsupported test: the route itself says "human review".
+                    continue;
+                }
+                has_machine_route = true;
                 has_complete_route |= route.coverage == CoverageLevel::Complete;
                 let outcome_present = result.tests.iter().any(|outcome| {
                     outcome.test_key == *test_key && outcome_is_allowed(outcome, route.coverage)
                 });
                 complete &= outcome_present;
+            }
+            if has_machine_route && result.automated_verdict.is_none() {
+                complete = false;
             }
             // A criterion-wide deterministic failure is valid verified
             // evidence, but it does not identify which complete-route test
@@ -460,6 +480,8 @@ pub fn aggregate_compliance_with_site_criteria(
     aggregate_site_compliance(&all_pages)
 }
 
+/// An `agent-estimate` outcome fills an automatic-verdict slot on a partial
+/// route; it is deliberately not a proof source and never settles conformance.
 fn outcome_is_allowed(outcome: &TestOutcome, coverage: CoverageLevel) -> bool {
     let decided = matches!(
         outcome.status,
@@ -515,6 +537,23 @@ fn admit_routed_results(
             )
         })
         .collect()
+}
+
+/// A successful audit that could not be persisted is a failed unit of work.
+///
+/// Keeping the audit and logging a warning let callers observe a successful
+/// batch whose results were never stored. The conversion is isolated here so
+/// the observer and the batch result see the same failure.
+fn outcome_after_persistence<T, E: std::fmt::Display>(
+    url: &str,
+    outcome: Result<T, String>,
+    save: Option<Result<(), E>>,
+) -> Result<T, String> {
+    match (outcome, save) {
+        (Ok(_), Some(Err(error))) => Err(format!("failed to save audit for {url}: {error}")),
+        (Ok(value), _) => Ok(value),
+        (Err(error), _) => Err(error),
+    }
 }
 
 fn pages_have_complete_automatic_coverage(pages: &[PageResult], audit_type: AuditType) -> bool {
@@ -641,6 +680,23 @@ fn attach_complete_mechanism_passes<'a>(
 }
 
 fn mark_deterministically_not_applicable(result: &mut CriterionResult) {
+    // An applicability detector only adds evidence: it must never erase a
+    // failure, nor a decision a human already recorded on this criterion.
+    let has_failure = result.status == CriterionStatus::Fail
+        || result.verified_status.as_ref() == Some(&CriterionStatus::Fail)
+        || result
+            .review_events
+            .iter()
+            .any(|event| event.status == CriterionStatus::Fail);
+    if has_failure
+        || result
+            .verified_status
+            .as_ref()
+            .is_some_and(|status| *status != CriterionStatus::NeedsReview)
+    {
+        return;
+    }
+
     result.status = CriterionStatus::NotApplicable;
     result.verified_status = Some(CriterionStatus::NotApplicable);
     if !result.verdict_basis.contains(&VerdictBasis::Deterministic) {
@@ -806,23 +862,24 @@ impl Orchestrator {
                         .await
                         .expect("semaphore is never closed");
 
-                    let outcome =
+                    let audit_outcome =
                         audit_one(agent, tool_ctx, url.clone(), config, Arc::new(|_| {})).await;
 
-                    if let Ok(audit) = &outcome {
-                        if let Some(storage) = &storage {
-                            if let Err(e) = storage.save_audit(audit).await {
-                                tracing::warn!(url, error = %e, "failed to save audit to storage");
-                            }
+                    let save = match (&audit_outcome, &storage) {
+                        (Ok(audit), Some(storage)) => {
+                            Some(storage.save_audit(audit).await.map(|_| ()))
                         }
-                    }
+                        _ => None,
+                    };
+                    let persist_failed = matches!(save, Some(Err(_)));
+                    let outcome = outcome_after_persistence(&url, audit_outcome, save);
 
                     // Fired after the persist attempt, so an observer that
                     // marks the URL done can never advertise a result that
                     // is not yet readable from storage.
                     observer(&url, outcome.as_ref().map_err(String::as_str));
 
-                    (url, outcome)
+                    (url, outcome, persist_failed)
                 }
             })
             .buffer_unordered(MAX_CONCURRENT_AUDITS)
@@ -830,17 +887,31 @@ impl Orchestrator {
             .await;
 
         let mut results = HashMap::new();
-        for (url, outcome) in outcomes {
+        let mut persistence_failures = Vec::new();
+        for (url, outcome, persist_failed) in outcomes {
             match outcome {
                 Ok(audit) => {
+                    if persist_failed {
+                        persistence_failures.push(url.clone());
+                    }
                     results.insert(url, audit);
                 }
                 Err(e) => {
                     tracing::warn!(url, error = %e, "audit failed; excluded from batch results");
+                    if persist_failed {
+                        persistence_failures.push(format!("{url}: {e}"));
+                    }
                 }
             }
         }
 
+        if !persistence_failures.is_empty() {
+            return Err(format!(
+                "batch could not persist {} audit(s): {}",
+                persistence_failures.len(),
+                persistence_failures.join(", ")
+            ));
+        }
         Ok(results)
     }
 
@@ -1329,22 +1400,74 @@ async fn discover_rgaa_sample_pages(
     Ok(pages)
 }
 
+/// One criterion row supports a legal conformance state only when a human
+/// decided it, or when non-model evidence covers every catalog test. An
+/// `agent-estimate` is a prediction and never counts as that proof.
+fn criterion_has_decision(criterion: &CriterionResult) -> bool {
+    use rgaa_report::verified_status_for;
+
+    let decided = |status: &CriterionStatus| {
+        matches!(
+            status,
+            CriterionStatus::Pass | CriterionStatus::Fail | CriterionStatus::NotApplicable
+        )
+    };
+    if criterion.verified_status.as_ref().is_some_and(decided)
+        || criterion
+            .review_events
+            .iter()
+            .any(|event| decided(&event.status))
+        || (criterion.source == "manual" && decided(&criterion.status))
+    {
+        return true;
+    }
+    match verified_status_for(criterion).unwrap_or(CriterionStatus::NeedsReview) {
+        // A failure is an outcome: it cannot establish conformity, but it
+        // settles the criterion as non-conforming rather than leaving it open.
+        CriterionStatus::Fail => true,
+        CriterionStatus::Pass | CriterionStatus::NotApplicable => {
+            let Some(test_map) = RgaaCatalog::tests(&criterion.criterion_id) else {
+                return is_deterministic_source(&criterion.source);
+            };
+            test_map.keys().all(|test_key| {
+                criterion.tests.iter().any(|outcome| {
+                    outcome.test_key == *test_key
+                        && matches!(
+                            outcome.status,
+                            CriterionStatus::Pass | CriterionStatus::NotApplicable
+                        )
+                        && is_deterministic_source(&outcome.source)
+                })
+            })
+        }
+        CriterionStatus::NeedsReview | CriterionStatus::NotTested | CriterionStatus::Error => false,
+    }
+}
+
 /// Aggregate site-wide compliance per RGAA official rule:
 /// A criterion is NonConforme for the entire site if it fails on ANY page of the sample.
 /// Returns (taux_global, coverage_percent, etat_conformite).
+///
+/// `etat_conformite` is `incomplet` whenever any applicable criterion still
+/// lacks a decision backed by proof or human review — even when every decided
+/// criterion passes. The rate remains a measurement, never a conformance claim.
 pub fn aggregate_site_compliance(page_results: &[PageResult]) -> (f64, f64, String) {
     use rgaa_report::verified_status_for;
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
 
     // Group criterion results by criterion_id across all pages
     let mut criterion_statuses: HashMap<String, Vec<CriterionStatus>> = HashMap::new();
     let mut criterion_raw_statuses: HashMap<String, Vec<CriterionStatus>> = HashMap::new();
     let mut criterion_classifications: HashMap<String, Classification> = HashMap::new();
+    let mut unresolved: HashSet<String> = HashSet::new();
     let mut validated_total = 0;
     let mut validated_executed = 0;
 
     for page in page_results {
         for criterion in &page.criteria {
+            if !criterion_has_decision(criterion) {
+                unresolved.insert(criterion.criterion_id.clone());
+            }
             criterion_statuses
                 .entry(criterion.criterion_id.clone())
                 .or_default()
@@ -1427,7 +1550,9 @@ pub fn aggregate_site_compliance(page_results: &[PageResult]) -> (f64, f64, Stri
         0.0
     };
 
-    let etat_conformite = if taux_global >= 100.0 {
+    let etat_conformite = if !unresolved.is_empty() {
+        "incomplet"
+    } else if taux_global >= 100.0 {
         "totale"
     } else if taux_global >= 50.0 {
         "partielle"
@@ -2014,8 +2139,18 @@ mod routing_tests {
     fn automatic_verdict_coverage_requires_every_routed_test_outcome() {
         let error = validate_automatic_verdict_coverage(&[], rgaa_core::AuditType::Complet)
             .expect_err("an empty page result cannot cover the catalog");
-        assert_eq!(error.missing_criterion_ids.len(), RgaaCriteria::count());
-        assert!(error.missing_criterion_ids.iter().any(|id| id == "4.2"));
+        let human_routes = RgaaCriteria::all()
+            .iter()
+            .filter(|criterion| {
+                criterion.classification == Classification::Manuel
+                    || EnginePlan::primary(criterion.id) == Some(PlanEngine::Human)
+            })
+            .count();
+        assert_eq!(
+            error.missing_criterion_ids.len(),
+            RgaaCriteria::count() - human_routes
+        );
+        assert!(error.missing_criterion_ids.iter().any(|id| id == "1.1"));
     }
 
     #[test]
@@ -2055,17 +2190,17 @@ mod routing_tests {
     }
 
     #[test]
-    fn every_criterion_needs_an_automatic_prediction() {
+    fn machine_routed_criteria_need_an_automatic_prediction() {
         let mut results = complete_prediction_set();
         results
             .iter_mut()
-            .find(|result| result.criterion_id == "4.2")
-            .expect("criterion 4.2 exists")
+            .find(|result| result.criterion_id == "1.1")
+            .expect("criterion 1.1 exists")
             .automated_verdict = None;
 
         let error = validate_automatic_verdict_coverage(&results, rgaa_core::AuditType::Complet)
             .expect_err("missing model output must stay incomplete");
-        assert_eq!(error.missing_criterion_ids, vec!["4.2"]);
+        assert_eq!(error.missing_criterion_ids, vec!["1.1"]);
     }
 
     #[test]
@@ -2314,5 +2449,171 @@ mod routing_tests {
         );
         assert!(result.verdict_basis.contains(&VerdictBasis::Deterministic));
         assert_eq!(result.tests.len(), RgaaCatalog::tests("4.2").unwrap().len());
+    }
+
+    #[test]
+    fn deterministic_na_never_erases_a_failure_or_a_human_decision() {
+        let mut failed = deterministic_result("1.2", CriterionStatus::Fail, "axe-core");
+        mark_deterministically_not_applicable(&mut failed);
+        assert_eq!(failed.status, CriterionStatus::Fail);
+        assert_eq!(failed.verified_status, None);
+        assert!(failed.tests.is_empty());
+
+        let mut reviewed = deterministic_result("1.2", CriterionStatus::Pass, "manual");
+        reviewed.verified_status = Some(CriterionStatus::Pass);
+        reviewed.review_events.push(rgaa_core::ReviewEvent {
+            status: CriterionStatus::Pass,
+            author: "auditor".into(),
+            reviewed_at: "2026-11-30T09:00:00Z".into(),
+            reason: "field is labelled".into(),
+        });
+        mark_deterministically_not_applicable(&mut reviewed);
+        assert_eq!(reviewed.status, CriterionStatus::Pass);
+        assert_eq!(reviewed.verified_status, Some(CriterionStatus::Pass));
+    }
+
+    #[test]
+    fn model_estimates_never_close_a_complete_route() {
+        let estimate = TestOutcome {
+            test_key: "1".into(),
+            status: CriterionStatus::Pass,
+            source: "agent-estimate".into(),
+            evidence: None,
+        };
+        assert!(!outcome_is_allowed(&estimate, CoverageLevel::Complete));
+        // A partial route may record the estimate as an automatic verdict,
+        // but aggregation still requires proof or a human decision.
+        assert!(outcome_is_allowed(&estimate, CoverageLevel::Partial));
+    }
+
+    #[test]
+    fn manual_and_unsupported_tests_do_not_require_automatic_evidence() {
+        let manual = RgaaCriteria::all()
+            .iter()
+            .find(|criterion| criterion.classification == Classification::Manuel)
+            .expect("a manual criterion exists");
+        let human = EnginePlan::owned_by(PlanEngine::Human)
+            .first()
+            .copied()
+            .expect("a human-owned criterion exists");
+        // 1.3 is Holo-owned (not human-owned) yet every one of its test routes
+        // has no mechanism: the route itself is the human-review decision.
+        let unsupported = EnginePlan::route_test("1.3", "1")
+            .filter(|route| route.requires_human_review())
+            .map(|_| "1.3")
+            .expect("1.3 has only human-review routes");
+
+        let mut results = complete_prediction_set();
+        for id in [manual.id, human, unsupported] {
+            let result = results
+                .iter_mut()
+                .find(|result| result.criterion_id == id)
+                .expect("criterion exists");
+            result.automated_verdict = None;
+            result.tests.clear();
+        }
+
+        let error = validate_automatic_verdict_coverage(&results, AuditType::Complet)
+            .expect_err("complete prediction set still has one missing prediction elsewhere");
+        for id in [manual.id, human, unsupported] {
+            assert!(
+                !error
+                    .missing_criterion_ids
+                    .iter()
+                    .any(|missing| missing == id),
+                "{id} is routed to human review and needs no automatic evidence"
+            );
+        }
+    }
+
+    #[test]
+    fn failed_persistence_turns_a_successful_audit_into_a_failure() {
+        let failed =
+            outcome_after_persistence("https://example.test", Ok(42), Some(Err("disk full")));
+        assert_eq!(
+            failed,
+            Err("failed to save audit for https://example.test: disk full".into())
+        );
+        assert_eq!(
+            outcome_after_persistence("u", Ok(42), None::<Result<(), &str>>),
+            Ok(42)
+        );
+        assert_eq!(
+            outcome_after_persistence("u", Ok(42), Some(Ok::<(), &str>(()))),
+            Ok(42)
+        );
+        assert_eq!(
+            outcome_after_persistence::<i32, &str>(
+                "u",
+                Err("boom".to_owned()),
+                None::<Result<(), &str>>,
+            ),
+            Err("boom".to_owned())
+        );
+    }
+
+    #[test]
+    fn site_state_is_incomplete_until_every_applicable_test_is_decided() {
+        let mut reviewed =
+            deterministic_result("1.2", CriterionStatus::NeedsReview, "agent-estimate");
+        reviewed.verified_status = Some(CriterionStatus::Pass);
+        reviewed.automated_verdict = Some(rgaa_core::AutomatedVerdict::Fail);
+        let mut pages = vec![PageResult {
+            url: "https://example.test".into(),
+            title: None,
+            criteria: vec![
+                deterministic_result("1.1", CriterionStatus::Pass, "axe-core"),
+                reviewed,
+            ],
+            compliance_rate: 100.0,
+            crawl_depth: 0,
+        }];
+        let (rate, _, state) = aggregate_site_compliance(&pages);
+        assert_eq!(rate, 100.0, "the human-reviewed 1.2 is counted as C");
+        assert_eq!(state, "incomplet", "1.1 has no proof for its tests");
+
+        pages[0].criteria[0].tests = RgaaCatalog::tests("1.1")
+            .map(|tests| {
+                tests
+                    .keys()
+                    .map(|key| TestOutcome {
+                        test_key: key.clone(),
+                        status: CriterionStatus::Pass,
+                        source: "axe-core".into(),
+                        evidence: None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let (_, _, state) = aggregate_site_compliance(&pages);
+        assert_eq!(
+            state, "totale",
+            "human decision plus deterministic proof closes the site"
+        );
+        assert_eq!(
+            pages[0].criteria[1].automated_verdict,
+            Some(rgaa_core::AutomatedVerdict::Fail),
+            "reviewing a criterion must not rewrite the automatic prediction"
+        );
+    }
+
+    #[test]
+    fn unresolved_review_keeps_a_site_incomplete_at_one_hundred_percent() {
+        let pages = vec![PageResult {
+            url: "https://example.test".into(),
+            title: None,
+            criteria: vec![
+                deterministic_result("1.1", CriterionStatus::Pass, "axe-core"),
+                deterministic_result("1.2", CriterionStatus::NeedsReview, "agent-estimate"),
+            ],
+            compliance_rate: 100.0,
+            crawl_depth: 0,
+        }];
+        let (rate, _, state) = aggregate_site_compliance(&pages);
+        assert_eq!(rate, 100.0);
+        assert_eq!(
+            state, "incomplet",
+            "an unresolved 1.2 blocks the legal state"
+        );
     }
 }

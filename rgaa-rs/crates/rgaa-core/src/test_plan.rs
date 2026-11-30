@@ -39,6 +39,21 @@ pub struct TestRoute {
     pub fallback: String,
 }
 
+impl TestRoute {
+    /// No non-model mechanism can decide this test: it is explicitly routed to
+    /// human review, and a model output on it stays an estimate.
+    #[must_use]
+    pub fn requires_human_review(&self) -> bool {
+        self.mechanisms.is_empty()
+    }
+
+    /// Whether a deterministic mechanism is declared for this test at all.
+    #[must_use]
+    pub fn has_mechanism(&self) -> bool {
+        !self.mechanisms.is_empty()
+    }
+}
+
 /// Parsed routes with a borrowed-key lookup; raw rows are kept to detect duplicates.
 #[derive(Debug, Clone)]
 pub struct TestRoutePlan {
@@ -173,5 +188,39 @@ impl TestRoutePlan {
             }
         }
         problems
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The plan covers all 258 catalog tests, but most tests have no mechanism.
+    /// Pin both counts so "unsupported" cannot silently become "automatable":
+    /// those routes are human-review routes, not proof of conformance.
+    #[test]
+    fn unsupported_tests_are_explicitly_routed_to_human_review() {
+        let plan = TestRoutePlan::builtin();
+        assert_eq!(plan.routes().len(), RgaaCatalog::all_test_keys().len());
+        assert_eq!(plan.routes().len(), 258);
+        let human = plan
+            .routes()
+            .iter()
+            .filter(|route| route.requires_human_review())
+            .count();
+        assert_eq!(human, 174);
+        assert!(plan
+            .routes()
+            .iter()
+            .all(|route| route.fallback == "holo_estimate"));
+        // An estimate is a fallback, not a mechanism: it cannot turn a route
+        // with no deterministic coverage into a decided test.
+        let unsupported = plan
+            .routes()
+            .iter()
+            .find(|route| route.requires_human_review())
+            .expect("unsupported routes exist");
+        assert_eq!(unsupported.coverage, CoverageLevel::Partial);
+        assert!(!unsupported.has_mechanism());
     }
 }

@@ -240,12 +240,19 @@ fn is_model_source(source: &str) -> bool {
         || source.contains("estimate")
 }
 
-/// Resolve an explicit verified status, or a conclusive legacy non-model status.
-/// Model-derived legacy Pass/Fail values are never treated as verified.
+/// Resolve an explicit verified status, the latest human review, or a
+/// conclusive legacy non-model status. Model-derived legacy Pass/Fail values
+/// are never treated as verified.
 #[must_use]
 pub fn verified_status_for(criterion: &CriterionResult) -> Option<CriterionStatus> {
     if let Some(status) = &criterion.verified_status {
         return Some(status.clone());
+    }
+    // Older audits carry the decision only in the review history: the last
+    // human decision is the verified state, while `automated_verdict` stays
+    // untouched on the criterion.
+    if let Some(event) = criterion.review_events.last() {
+        return Some(event.status.clone());
     }
     if is_model_source(&criterion.source) {
         return None;
@@ -493,7 +500,7 @@ pub fn compute_metrics(criteria: &[CriterionResult], referentiel: &Referentiel) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rgaa_core::{AutomatedVerdict, Classification, TestOutcome};
+    use rgaa_core::{AutomatedVerdict, Classification, ReviewEvent, TestOutcome};
 
     fn result(id: &str, status: CriterionStatus) -> CriterionResult {
         CriterionResult {
@@ -655,6 +662,32 @@ mod tests {
         assert_eq!(verified_status_for(&legacy_model), None);
         legacy_model.source = "agent-error".into();
         assert_eq!(verified_status_for(&legacy_model), None);
+    }
+
+    /// Audits saved before `verified_status` existed still carry the human
+    /// decision in `review_events`; the latest event is the verified state,
+    /// and the original automatic verdict is never rewritten by the review.
+    #[test]
+    fn latest_human_review_is_the_verified_status_of_legacy_audits() {
+        let mut criterion = result("1.1", CriterionStatus::NeedsReview);
+        criterion.source = "agent-estimate".into();
+        criterion.automated_verdict = Some(AutomatedVerdict::Fail);
+        criterion.review_events.push(ReviewEvent {
+            status: CriterionStatus::Pass,
+            author: "auditor".into(),
+            reviewed_at: "2026-11-30T09:00:00Z".into(),
+            reason: "alternative checked by hand".into(),
+        });
+        assert_eq!(verified_status_for(&criterion), Some(CriterionStatus::Pass));
+
+        criterion.review_events.push(ReviewEvent {
+            status: CriterionStatus::Fail,
+            author: "auditor".into(),
+            reviewed_at: "2026-11-30T10:00:00Z".into(),
+            reason: "alternative is not relevant".into(),
+        });
+        assert_eq!(verified_status_for(&criterion), Some(CriterionStatus::Fail));
+        assert_eq!(criterion.automated_verdict, Some(AutomatedVerdict::Fail));
     }
 
     #[test]

@@ -869,7 +869,10 @@ mod integration_test {
                 taux_global, 100.0,
                 "Site-wide taux_global should be 100% when all pages pass"
             );
-            assert_eq!(etat, "totale", "etat should be 'totale'");
+            assert_eq!(
+                etat, "incomplet",
+                "no per-test proof was captured, so the legal state stays incomplete"
+            );
         }
 
         #[test]
@@ -892,7 +895,10 @@ mod integration_test {
 
             // 1.2 is NA on both pages (excluded), 1.1 is Pass on both -> 100%
             assert_eq!(taux_global, 100.0);
-            assert_eq!(etat, "totale");
+            assert_eq!(
+                etat, "incomplet",
+                "a criterion without proof or a human decision keeps the state incomplete"
+            );
         }
 
         #[test]
@@ -934,7 +940,10 @@ mod integration_test {
 
             // 1.2 is NeedsReview on both (excluded from taux), 1.1 is Pass on both -> 100%
             assert_eq!(taux_global, 100.0);
-            assert_eq!(etat, "totale");
+            assert_eq!(
+                etat, "incomplet",
+                "a criterion without proof or a human decision keeps the state incomplete"
+            );
         }
 
         #[test]
@@ -957,7 +966,10 @@ mod integration_test {
 
             // 1.2 is NotTested on both (excluded from taux), 1.1 is Pass on both -> 100%
             assert_eq!(taux_global, 100.0);
-            assert_eq!(etat, "totale");
+            assert_eq!(
+                etat, "incomplet",
+                "a criterion without proof or a human decision keeps the state incomplete"
+            );
         }
 
         #[test]
@@ -981,7 +993,10 @@ mod integration_test {
 
             // 7.5 is Manuel (excluded), 1.1 is Pass on both -> 100%
             assert_eq!(taux_global, 100.0);
-            assert_eq!(etat, "totale");
+            assert_eq!(
+                etat, "incomplet",
+                "a criterion without proof or a human decision keeps the state incomplete"
+            );
         }
     }
 }

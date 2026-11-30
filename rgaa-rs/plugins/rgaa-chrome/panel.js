@@ -109,6 +109,7 @@ async function load(spec, tabId) {
     await run(clearPreview, []); // annule l'aperçu de l'audit précédent, dans son onglet
     auditTabId = tabId ?? (await targetTab())?.id ?? null;
     criteria = byCriterion(spec.findings);
+    userMarkedProposals.clear(); // les marques d'un audit ne valent pas pour le suivant
     if (!criteria.length) {
       i = 0;
       $('review').hidden = true; $('findings').replaceChildren();

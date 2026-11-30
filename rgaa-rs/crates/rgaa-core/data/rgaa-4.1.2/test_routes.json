@@ -757,7 +757,9 @@
   {
     "criterion_id": "5.1",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "gapfix-5-1"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
@@ -778,14 +780,19 @@
   {
     "criterion_id": "5.4",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "gapfix-5-4",
+      "axe-5-4"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "5.5",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "gapfix-5-5"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
@@ -995,21 +1002,27 @@
   {
     "criterion_id": "8.1",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "gapfix-8-1"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "8.1",
     "test_key": "2",
-    "mechanisms": [],
+    "mechanisms": [
+      "gapfix-8-1"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "8.1",
     "test_key": "3",
-    "mechanisms": [],
+    "mechanisms": [
+      "gapfix-8-1"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
@@ -1071,7 +1084,9 @@
   {
     "criterion_id": "8.9",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "gapfix-8-9"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
@@ -1147,14 +1162,18 @@
   {
     "criterion_id": "9.4",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "gapfix-9-4"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "9.4",
     "test_key": "2",
-    "mechanisms": [],
+    "mechanisms": [
+      "gapfix-9-4"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
@@ -1494,7 +1513,9 @@
   {
     "criterion_id": "11.6",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "gapfix-11-6"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
@@ -1592,14 +1613,18 @@
   {
     "criterion_id": "11.11",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": [
+      "gapfix-11-11"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "11.11",
     "test_key": "2",
-    "mechanisms": [],
+    "mechanisms": [
+      "gapfix-11-11"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },

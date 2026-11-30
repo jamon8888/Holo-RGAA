@@ -118,7 +118,7 @@ criterion = "5.4"
 kind      = "axe-native"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["5.4.1"]
 outcomes  = ["fail"]
 fixtures  = []
 legacy    = true
@@ -713,23 +713,23 @@ fixtures  = ["7.2-script-alternative-pass", "7.2-script-alternative-fail"]
 legacy    = false
 
 [[mechanism]]
-id        = "probe-8-1"
+id        = "gapfix-8-1"
 criterion = "8.1"
 kind      = "js-static"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["8.1.1", "8.1.2", "8.1.3"]
 outcomes  = ["fail", "review"]
 fixtures  = ["8.1-doctype-pass", "8.1-doctype-fail"]
 legacy    = false
 
 [[mechanism]]
-id        = "probe-8-9"
+id        = "gapfix-8-9"
 criterion = "8.9"
 kind      = "js-static"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["8.9.1"]
 outcomes  = ["fail", "review"]
 fixtures  = ["8.9-presentational-tags-pass", "8.9-presentational-tags-fail"]
 legacy    = false
@@ -746,12 +746,12 @@ fixtures  = ["8.10-reading-direction-pass", "8.10-reading-direction-fail"]
 legacy    = false
 
 [[mechanism]]
-id        = "probe-9-4"
+id        = "gapfix-9-4"
 criterion = "9.4"
 kind      = "js-static"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["9.4.1", "9.4.2"]
 outcomes  = ["review"]
 fixtures  = ["9.4-quotation-pass", "9.4-quotation-fail"]
 legacy    = false
@@ -937,14 +937,36 @@ fixtures  = ["13.9-orientation-pass", "13.9-orientation-fail"]
 legacy    = false
 
 [[mechanism]]
-id        = "probe-5-1"
+id        = "gapfix-5-1"
 criterion = "5.1"
 kind      = "js-static"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
-outcomes  = ["fail"]
+tests     = ["5.1.1"]
+outcomes  = ["fail", "review"]
 fixtures  = ["5.1-complex-table-summary-pass", "5.1-complex-table-summary-fail"]
+legacy    = false
+
+[[mechanism]]
+id        = "gapfix-5-4"
+criterion = "5.4"
+kind      = "js-static"
+engine    = "obscura"
+coverage  = "partial"
+tests     = ["5.4.1"]
+outcomes  = ["fail"]
+fixtures  = ["5.4-table-title-association-pass", "5.4-table-title-association-fail"]
+legacy    = false
+
+[[mechanism]]
+id        = "gapfix-5-5"
+criterion = "5.5"
+kind      = "js-static"
+engine    = "obscura"
+coverage  = "partial"
+tests     = ["5.5.1"]
+outcomes  = ["review"]
+fixtures  = ["5.5-table-title-clarity-pass", "5.5-table-title-clarity-fail"]
 legacy    = false
 
 [[mechanism]]
@@ -1047,12 +1069,12 @@ fixtures  = ["10.7-focus-outline-pass", "10.7-focus-outline-fail"]
 legacy    = false
 
 [[mechanism]]
-id        = "probe-11-6"
+id        = "gapfix-11-6"
 criterion = "11.6"
 kind      = "js-static"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["11.6.1"]
 outcomes  = ["fail"]
 fixtures  = ["11.6-fieldset-legend-pass", "11.6-fieldset-legend-fail"]
 legacy    = false
@@ -1227,12 +1249,12 @@ fixtures  = ["10.13-disclosure-pass", "10.13-disclosure-fail"]
 legacy    = false
 
 [[mechanism]]
-id        = "probe-11-11-form-validation-guidance"
+id        = "gapfix-11-11"
 criterion = "11.11"
 kind      = "js-behavioural"
 engine    = "obscura"
 coverage  = "partial"
-tests     = []
+tests     = ["11.11.1", "11.11.2"]
 outcomes  = ["review"]
 fixtures  = ["11.11-validation-guidance-pass", "11.11-validation-guidance-fail"]
 legacy    = false

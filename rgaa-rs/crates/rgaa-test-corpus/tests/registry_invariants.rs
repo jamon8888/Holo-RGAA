@@ -377,3 +377,43 @@ fn all_formerly_untested_criteria_have_partial_controls() {
         );
     }
 }
+
+/// Le runtime (`admit_routed_results`) écarte tout résultat dont l'id
+/// `gapfix-{critère avec tirets}` n'est dans aucune route du critère : chaque
+/// test visé par une sonde des thèmes 5/8/9/11 doit la porter dans sa route.
+#[test]
+fn themes_5_8_9_11_probes_are_routed_under_the_runtime_id() {
+    let routes = rgaa_core::TestRoutePlan::builtin();
+    let registry = MechanismRegistry::builtin();
+    let targeted: [(&str, &[&str]); 8] = [
+        ("5.1", &["1"]),
+        ("5.4", &["1"]),
+        ("5.5", &["1"]),
+        ("8.1", &["1", "2", "3"]),
+        ("8.9", &["1"]),
+        ("9.4", &["1", "2"]),
+        ("11.6", &["1"]),
+        ("11.11", &["1", "2"]),
+    ];
+    for (criterion, keys) in targeted {
+        let id = format!("gapfix-{}", criterion.replace('.', "-"));
+        assert_eq!(
+            registry.probe_for(criterion).map(|m| m.id.as_str()),
+            Some(id.as_str()),
+            "{criterion}: l'id du registre doit suivre la convention du runtime"
+        );
+        for key in keys {
+            let route = routes
+                .for_test(criterion, key)
+                .unwrap_or_else(|| panic!("{criterion}/{key}: route absente"));
+            assert!(
+                route.mechanisms.contains(&id),
+                "{criterion}/{key}: {id} absent de la route {:?}",
+                route.mechanisms
+            );
+            assert_eq!(route.coverage, rgaa_core::CoverageLevel::Partial);
+        }
+    }
+    let axe = routes.for_test("5.4", "1").expect("5.4/1");
+    assert!(axe.mechanisms.contains(&"axe-5-4".to_string()));
+}

@@ -1,5 +1,6 @@
 use indexmap::IndexMap;
 use rgaa_core::catalog::AxeCoverage;
+use rgaa_core::registry::Outcome;
 use rgaa_core::{
     Classification, CriterionResult, CriterionStatus, MechanismKind, MechanismRegistry,
     RgaaCatalog, RgaaError, Violation,

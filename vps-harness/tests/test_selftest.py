@@ -47,6 +47,12 @@ class SelfTestTests(TempEnvTestCase):
         self.assertEqual(report["status"], "unsupported")
         self.assertIn("no tool call", report["message"])
 
+    def test_proof_without_evidence_is_not_a_proof(self):
+        for proof in ({"proven": True}, {"proven": True, "evidence": ""}):
+            with self.subTest(proof=proof):
+                report = run_self_test("opencode", self.runner, prover=lambda _id, p=proof: p)
+                self.assertEqual(report["status"], "unsupported")
+
     def test_env_prover_missing_reports_unsupported(self):
         with mock.patch.dict(os.environ, {"AGENT_HARNESS_SELFTEST_PROVER": "/no/such/prover"}):
             report = run_self_test("pi", self.runner)

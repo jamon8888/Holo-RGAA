@@ -24,6 +24,10 @@ class ConfigError(ValueError):
     """Raised when a config file cannot be parsed or has an unexpected shape."""
 
 
+class ConfigConflict(ConfigError):
+    """Raised when a config changed between planning and writing."""
+
+
 _IGNORED_MATCH_KEYS = frozenset({"env"})
 
 
@@ -76,6 +80,8 @@ def strip_jsonc_comments(text: str) -> str:
             i += 2
             while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
                 i += 1
+            if i + 1 >= n:
+                raise ConfigError("unterminated /* comment in JSONC config")
             i += 2
         else:
             out.append(char)
@@ -148,9 +154,11 @@ def merge_json_config(
     """Return merged config text, or ``None`` when no change is required."""
     data = loads_json_config(text, jsonc=jsonc)
     container = data.get(key)
-    if not isinstance(container, dict):
+    if container is None:
         container = {}
         data[key] = container
+    elif not isinstance(container, dict):
+        raise ConfigError(f"{key!r} is a {type(container).__name__}, expected an object; not touching it")
     existing = container.get(name)
     if entry_satisfied(existing, desired):
         return None
@@ -189,8 +197,8 @@ def toml_lookup(data: dict, dotted_key: str) -> object:
 def _toml_value(value: object) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, int):
-        return str(value)
+    if isinstance(value, (int, float)):
+        return repr(value)
     if isinstance(value, str):
         return json.dumps(value)
     if isinstance(value, (list, tuple)):
@@ -206,22 +214,20 @@ def render_toml_table(section: str, entry: dict) -> str:
 
 
 def remove_toml_table(text: str, section: str) -> str:
-    """Delete ``section`` and its sub-tables without disturbing other tables."""
-    prefix = section + "."
-    leaf = section.rsplit(".", 1)[-1]
-    inline_pattern = re.compile(rf"^{re.escape(leaf)}\s*=")
-    # A TOML table header may be followed by whitespace and a trailing comment.
-    header_pattern = re.compile(r"^\[([^\]]+)\]\s*(?:#.*)?$")
+    """Delete the ``[section]`` table body (sub-tables are kept) or its inline entry."""
+    leaf = re.escape(section.rsplit(".", 1)[-1])
+    inline_pattern = re.compile(rf"""^(?:{leaf}|"{leaf}"|'{leaf}')\s*=""")
+    # Table and array-of-tables headers, optionally followed by a trailing comment.
+    header_pattern = re.compile(r"^\[\[?([^\]]+)\]\]?\s*(?:#.*)?$")
     kept: list[str] = []
     current_table = ""
     skipping = False
     for line in text.splitlines():
         stripped = line.strip()
         header_match = header_pattern.match(stripped)
-        is_header = header_match is not None and not stripped.startswith("[[")
-        if is_header:
-            current_table = header_match.group(1).strip()  # type: ignore[union-attr]
-            if current_table == section or current_table.startswith(prefix):
+        if header_match is not None:
+            current_table = header_match.group(1).strip()
+            if current_table == section and not stripped.startswith("[["):
                 skipping = True
                 continue
             skipping = False
@@ -235,23 +241,71 @@ def remove_toml_table(text: str, section: str) -> str:
 
 def merge_toml_config(text: str, section: str, desired: dict) -> str | None:
     """Return merged TOML text, or ``None`` when the desired table is present."""
-    current = toml_lookup(parse_toml(text), section)
+    original = parse_toml(text)
+    current = toml_lookup(original, section)
     if entry_satisfied(current, desired):
         return None
+    if current is not None and not isinstance(current, dict):
+        raise ConfigError(f"{section} is a {type(current).__name__}, expected a table; not touching it")
+    existing = current or {}
+    # Keep user fields (env, cwd...); sub-tables stay in the text untouched.
+    entry = {**{k: v for k, v in existing.items() if not isinstance(v, dict)}, **desired}
     cleaned = remove_toml_table(text, section)
     if cleaned and not cleaned.endswith("\n"):
         cleaned += "\n"
     if cleaned and not cleaned.endswith("\n\n"):
         cleaned += "\n"
-    return cleaned + render_toml_table(section, desired) + "\n"
+    merged = cleaned + render_toml_table(section, entry) + "\n"
+    _check_toml_merge(original, merged, section, existing, desired)
+    return merged
+
+
+def _without(data: dict, section: str) -> dict:
+    """Deep copy of ``data`` with the dotted ``section`` key removed."""
+    copy = json.loads(json.dumps(data, default=str))
+    parts = section.split(".")
+    chain = [copy]
+    for part in parts[:-1]:
+        node = chain[-1].get(part)
+        if not isinstance(node, dict):
+            return copy
+        chain.append(node)
+    chain[-1].pop(parts[-1], None)
+    # An emptied parent table is a rendering detail, not a lost setting.
+    for parent, part in zip(reversed(chain[:-1]), reversed(parts[:-1])):
+        if parent.get(part) == {}:
+            del parent[part]
+    return copy
+
+
+def _check_toml_merge(original: dict, merged_text: str, section: str, existing: dict, desired: dict) -> None:
+    """Fail closed unless the merge changed only the managed entry's own fields."""
+    try:
+        merged = parse_toml(merged_text)
+    except ConfigError as exc:
+        raise ConfigError(f"merge of {section} would produce invalid TOML ({exc}); config left untouched") from exc
+    entry = toml_lookup(merged, section)
+    if not entry_satisfied(entry, desired) or not isinstance(entry, dict):
+        raise ConfigError(f"merge of {section} did not take effect; config left untouched")
+    lost = sorted(k for k, v in existing.items() if k not in desired and entry.get(k) != v)
+    if lost:
+        raise ConfigError(f"merge of {section} would drop fields {lost}; config left untouched")
+    if _without(original, section) != _without(merged, section):
+        raise ConfigError(f"merge of {section} would change unrelated settings; config left untouched")
 
 
 # ---------------------------------------------------------------------------
 # Safe writes
 # ---------------------------------------------------------------------------
 
-def atomic_write(path: Path, text: str) -> None:
-    """Atomically replace ``path`` with ``text`` via a temp file in its dir."""
+def atomic_write(path: Path, text: str, *, exclusive: bool = False) -> None:
+    """Atomically replace ``path`` with ``text`` via a temp file in its dir.
+
+    A symlinked config (dotfiles) is written through to its target so the link
+    survives.  With ``exclusive``, the write fails if ``path`` appeared meanwhile.
+    """
+    if path.is_symlink():
+        path = path.resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=".agent-harness-", dir=str(path.parent))
     tmp = Path(tmp_name)
@@ -260,18 +314,38 @@ def atomic_write(path: Path, text: str) -> None:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp, path)
+        if exclusive:
+            os.link(tmp, path)  # atomic create-if-absent: FileExistsError on a race
+        else:
+            os.replace(tmp, path)
     finally:
         if tmp.exists():
             tmp.unlink()
 
 
-def backup_and_write(path: Path, text: str) -> str | None:
+_UNCHECKED = object()
+
+
+def backup_and_write(path: Path, text: str, *, expected_sha256: object = _UNCHECKED) -> str | None:
     """Back up ``path`` (if present) then atomically write ``text``.
 
+    ``expected_sha256``, when given, is the planned source content (``None``:
+    the file must still be absent); a concurrent edit raises :class:`ConfigConflict`.
     Returns the backup path, or ``None`` when there was nothing to back up.
     """
     backup: str | None = None
+    if expected_sha256 is None:
+        if path.exists():
+            raise ConfigConflict(f"{path} was created after planning")
+        try:
+            atomic_write(path, text, exclusive=True)
+        except FileExistsError as exc:
+            raise ConfigConflict(f"{path} was created after planning") from exc
+        return None
+    if expected_sha256 is not _UNCHECKED and (
+        not path.exists() or sha256_file(path) != expected_sha256
+    ):
+        raise ConfigConflict(f"{path} changed after planning")
     if path.exists():
         stamp = _dt.datetime.now().strftime("%Y%m%d%H%M%S")
         stem = f"{path.name}.agent-harness.bak.{stamp}"
@@ -280,10 +354,12 @@ def backup_and_write(path: Path, text: str) -> str | None:
             try:
                 # Reserve the name exclusively before copying into it.
                 fd = os.open(candidate, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-                os.close(fd)
             except FileExistsError:
                 continue
-            shutil.copy2(path, candidate)
+            # Copy through the reserved descriptor: the name cannot be swapped under us.
+            with os.fdopen(fd, "wb") as handle, path.open("rb") as source:
+                shutil.copyfileobj(source, handle)
+            shutil.copystat(path, candidate)
             backup = str(candidate)
             break
         else:  # pragma: no cover - exhausted only under pathological collisions

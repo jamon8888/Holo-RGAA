@@ -2089,6 +2089,33 @@ mod routing_tests {
         assert!(results["1.2"].tests.is_empty());
     }
 
+    /// #252 theme 10: a mechanism only counts at runtime if its `{prefix}-{criterion}` id is
+    /// in the route of each test it decides; otherwise `admit_routed_results` drops it.
+    #[test]
+    fn theme_10_mechanisms_are_routed_to_the_tests_they_decide() {
+        for (criterion, test, ids) in [
+            ("10.4", "1", &["gapfix-10-4"][..]),
+            ("10.4", "2", &["axe-10-4", "gapfix-10-4"][..]),
+            ("10.12", "1", &["axe-10-12", "gapfix-10-12"][..]),
+        ] {
+            let route = EnginePlan::route_test(criterion, test).expect("route exists");
+            for id in ids {
+                assert!(
+                    route.mechanisms.iter().any(|m| m == id),
+                    "{criterion}/{test}: {id}"
+                );
+            }
+            assert_eq!(route.coverage, CoverageLevel::Partial, "{criterion}/{test}");
+        }
+        for criterion in ["10.4", "10.12"] {
+            assert!(criterion_has_routed_mechanism(
+                criterion,
+                &mechanism_id("gapfix", criterion)
+            ));
+            assert!(routed_gap_fix_snippets().contains_key(criterion));
+        }
+    }
+
     #[test]
     fn route_plan_controls_mechanism_dispatch_and_result_admission() {
         assert!(criterion_has_routed_mechanism("1.1", "axe-1-1"));
@@ -2120,7 +2147,10 @@ mod routing_tests {
         let snippets = routed_gap_fix_snippets();
         assert!(snippets.contains_key("1.1"));
         assert!(snippets.contains_key("1.2"));
-        assert!(!snippets.contains_key("10.1"));
+        assert!(
+            snippets.contains_key("10.1"),
+            "10.1 est routé depuis gapfix-10-1"
+        );
         assert!(!snippets.contains_key("1.9"));
         assert!(!criterion_has_routed_mechanism("12.8", "keyboard-12-8"));
     }

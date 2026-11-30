@@ -173,3 +173,24 @@ check('extraction non vide', () => {
 });
 
 console.log(`gap_fix probes: ${checked} checks ok`);
+
+// 11.5 : un groupe vit dans son formulaire (retour de revue #541).
+{
+  const { JSDOM } = require('jsdom');
+  const run115 = (html) => JSON.parse(vm.runInNewContext(snippets['11.5'],
+    { document: new JSDOM(html).window.document }));
+  check('11.5 même name dans deux formulaires : pas de groupe', () => {
+    const r = run115('<form><input type=radio name=c></form><form><input type=radio name=c></form>');
+    assert.equal(r.pass, true, r.details);
+  });
+  check('11.5 groupe non encadré dans un formulaire : échec', () => {
+    const r = run115('<form><input type=radio name=c><input type=radio name=c></form>');
+    assert.equal(r.pass, false);
+    assert.match(r.details, /radio\|c/);
+  });
+  check('11.5 groupe dans un fieldset : conforme', () => {
+    const r = run115('<form><fieldset><legend>L</legend><input type=radio name=c><input type=radio name=c></fieldset></form>');
+    assert.equal(r.pass, true, r.details);
+  });
+  console.log(`gap_fix probes (11.5): ${checked} checks ok`);
+}

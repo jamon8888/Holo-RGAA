@@ -182,6 +182,8 @@ fn reviewed_mapping() -> Vec<Entry> {
     for (id, coverage, rules) in [
         ("8.5", "complete", &["document-title"][..]),
         ("11.9", "partial", &["button-name", "input-button-name"][..]),
+        // #252 : espacement imposé en ligne (partielle : le silence d'axe ne conclut pas).
+        ("10.12", "partial", &["avoid-inline-spacing"][..]),
     ] {
         assert!(mapping.iter().all(|entry| entry.criterion_id != id), "{id}");
         mapping.push(Entry {

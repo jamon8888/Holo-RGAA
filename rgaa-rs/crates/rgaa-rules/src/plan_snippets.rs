@@ -203,43 +203,52 @@ pub(crate) const SNIPPETS: &[(&str, &str)] = &[
         })()
     "#,
     ),
-    // 5.1: complex data table (spans / several header rows) without caption, summary or description.
+    // 5.1: complex data table without a summary. Several header rows make a table clearly
+    // complex (fail); spans or `headers` alone may sit on a simple table (review). Coverage is
+    // partial, so a table that has a summary still goes to review: its relevance is 5.2, human.
+    // Only the table's own cells count, never those of a nested table.
     (
         "5.1",
         r#"
         (() => {
-            let bad = 0, ambiguous = 0;
+            let bad = 0, ambiguous = 0, summarized = 0;
             document.querySelectorAll('table').forEach(t => {
                 const role = t.getAttribute('role');
                 if (role === 'presentation' || role === 'none') return;
-                const clear = t.querySelector('[headers]') || t.querySelectorAll('thead tr').length > 1;
-                if (!clear && !t.querySelector('[rowspan], [colspan]')) return;
-                const described = t.querySelector('caption') || t.hasAttribute('summary') || t.hasAttribute('aria-describedby') || t.hasAttribute('aria-label') || t.hasAttribute('aria-labelledby');
+                const own = sel => [...t.querySelectorAll(sel)].filter(e => e.closest('table') === t);
+                const clear = own('thead tr').length > 1;
+                if (!clear && !own('[rowspan], [colspan], [headers]').length) return;
+                const cap = own('caption')[0];
+                const described = (cap && (cap.textContent || '').trim()) || (t.getAttribute('summary') || '').trim() || t.hasAttribute('aria-describedby');
                 const prev = t.previousElementSibling;
-                if (described || (prev && /^(h[1-6]|p)$/i.test(prev.tagName) && /r[ée]sum[ée]|summary/i.test(prev.textContent))) return;
-                if (clear) bad++; else ambiguous++;
+                const prevText = prev && /^(h[1-6]|p)$/i.test(prev.tagName) ? (prev.textContent || '').trim() : '';
+                if (described || /r[ée]sum[ée]|summary/i.test(prevText)) { summarized++; return; }
+                // A paragraph right before the table may be a summary in other words.
+                if (clear && !/^p$/i.test(prev ? prev.tagName : '')) bad++; else ambiguous++;
             });
             if (bad) return JSON.stringify({ outcome: 'fail', details: `${bad} complex table(s) without summary/description`, nodes: bad });
-            if (ambiguous) return JSON.stringify({ outcome: 'review', reason: 'spans alone do not make a table complex: confirm whether a summary is needed', details: `${ambiguous} table(s) with colspan/rowspan and no summary/description`, nodes: ambiguous });
-            return JSON.stringify({ pass: true, details: 'no complex table without summary/description', nodes: 0 });
+            if (ambiguous) return JSON.stringify({ outcome: 'review', reason: 'spans, headers or a preceding paragraph do not settle whether a summary is needed or present', details: `${ambiguous} table(s) to check for complexity or summary`, nodes: ambiguous });
+            if (summarized) return JSON.stringify({ outcome: 'review', reason: 'a summary is present; whether it is adequate is a human judgment', details: `${summarized} complex table(s) with a summary/description`, nodes: summarized });
+            return JSON.stringify({ pass: true, details: 'no complex table', nodes: 0 });
         })()
     "#,
     ),
-    // 5.4: a table title that is not actually associated: empty <caption> or
-    // aria-labelledby naming no text. (A caption holding only an image counts as empty: shortcut.)
+    // 5.4: a table title that is not actually associated: an empty <caption> or an
+    // aria-labelledby naming no text, with no other title (caption image alt, aria-label).
     (
         "5.4",
         r#"
         (() => {
+            const text = el => el ? ((el.textContent || '') + ' ' + [...el.querySelectorAll('img[alt]')].map(i => i.getAttribute('alt')).join(' ')).trim() : '';
             let bad = 0;
             document.querySelectorAll('table').forEach(t => {
                 const role = t.getAttribute('role');
                 if (role === 'presentation' || role === 'none') return;
-                const cap = t.querySelector('caption');
+                const cap = [...t.children].find(c => c.tagName === 'CAPTION');
                 const ids = (t.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
-                const emptyCaption = cap && !(cap.textContent || '').trim();
-                const brokenRef = ids.length && !ids.some(id => ((document.getElementById(id) || {}).textContent || '').trim());
-                if (emptyCaption || brokenRef) bad++;
+                if (!cap && !ids.length) return;
+                const titled = text(cap) || ids.some(id => text(document.getElementById(id))) || (t.getAttribute('aria-label') || '').trim();
+                if (!titled) bad++;
             });
             return JSON.stringify(bad
                 ? { outcome: 'fail', details: `${bad} table(s) whose title (caption / aria-labelledby) is empty or unresolved`, nodes: bad }
@@ -247,29 +256,32 @@ pub(crate) const SNIPPETS: &[(&str, &str)] = &[
         })()
     "#,
     ),
-    // 5.5: clarity and conciseness of a table title is a human judgment; the probe only
-    // surfaces generic or duplicated titles as evidence for review.
+    // 5.5: clarity and conciseness of a table title is a human judgment; the probe surfaces
+    // generic or duplicated titles as evidence, and any titled table goes to review.
     (
         "5.5",
         r#"
         (() => {
-            const seen = new Map();
-            let generic = 0;
+            const text = el => el ? ((el.textContent || '') + ' ' + [...el.querySelectorAll('img[alt]')].map(i => i.getAttribute('alt')).join(' ')) : '';
+            const titles = [];
             document.querySelectorAll('table').forEach(t => {
                 const role = t.getAttribute('role');
                 if (role === 'presentation' || role === 'none') return;
-                const ref = (t.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map(id => (document.getElementById(id) || {}).textContent || '').join(' ');
-                const cap = t.querySelector('caption');
-                const title = ((cap && cap.textContent) || ref || t.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().toLowerCase();
-                if (!title) return;
-                seen.set(title, (seen.get(title) || 0) + 1);
-                if (title.length < 4 || /^(tableau|table|donn[ée]es|tableau de donn[ée]es|liste|tableau \d+)$/.test(title)) generic++;
+                const cap = [...t.children].find(c => c.tagName === 'CAPTION');
+                const ref = (t.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map(id => text(document.getElementById(id))).join(' ');
+                const title = (text(cap).trim() || ref.trim() || t.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                if (title) titles.push(title);
             });
-            const duplicated = [...seen.values()].filter(n => n > 1).length;
-            const nodes = generic + duplicated;
+            if (!titles.length) return JSON.stringify({ pass: true, details: 'no titled table', nodes: 0 });
+            const count = new Map();
+            titles.forEach(t => count.set(t, (count.get(t) || 0) + 1));
+            const isGeneric = t => t.length < 4 || /^(tableau|table|donn[ée]es|data|tableau de donn[ée]es|data table|liste|list|tableau \d+|table \d+)$/.test(t);
+            const generic = titles.filter(isGeneric).length;
+            const duplicated = titles.filter(t => count.get(t) > 1).length;
+            const nodes = titles.filter(t => isGeneric(t) || count.get(t) > 1).length;
             return JSON.stringify(nodes
-                ? { outcome: 'review', reason: 'whether a title identifies the table clearly and concisely is a human judgment', details: `${generic} generic table title(s), ${duplicated} title(s) shared by several tables`, nodes }
-                : { pass: true, details: 'no generic or duplicated table title', nodes: 0 });
+                ? { outcome: 'review', reason: 'whether a title identifies the table clearly and concisely is a human judgment', details: `${generic} generic table title(s), ${duplicated} table(s) sharing a title`, nodes }
+                : { outcome: 'review', reason: 'whether a title identifies the table clearly and concisely is a human judgment', details: `${titles.length} titled table(s), none generic or duplicated`, nodes: 0 });
         })()
     "#,
     ),
@@ -415,12 +427,15 @@ pub(crate) const SNIPPETS: &[(&str, &str)] = &[
         r#"
         (() => {
             let bad = 0;
+            const named = el => (el.getAttribute('aria-label') || '').trim() || (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).some(id => ((document.getElementById(id) || {}).textContent || '').trim());
             document.querySelectorAll('fieldset').forEach(f => {
                 const lg = Array.from(f.children).find(child => child.tagName === 'LEGEND');
-                if (!lg || !(lg.textContent || '').trim()) { if (!f.getAttribute('aria-label') && !f.getAttribute('aria-labelledby')) bad++; }
+                if ((!lg || !(lg.textContent || '').trim()) && !named(f)) bad++;
             });
-            document.querySelectorAll('[role=group], [role=radiogroup]').forEach(g => {
-                if (!g.getAttribute('aria-label') && !g.getAttribute('aria-labelledby')) bad++;
+            // A plain role=group is a form-field group only when it holds fields.
+            document.querySelectorAll('[role=radiogroup], [role=group]').forEach(g => {
+                if (g.getAttribute('role') === 'group' && !g.querySelector('input, select, textarea, [role=radio], [role=checkbox]')) return;
+                if (!named(g)) bad++;
             });
             return JSON.stringify({ pass: bad === 0, details: `${bad} field group(s) without legend`, nodes: bad });
         })()

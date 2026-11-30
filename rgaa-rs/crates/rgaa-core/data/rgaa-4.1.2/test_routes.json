@@ -1020,7 +1020,9 @@
   {
     "criterion_id": "8.1",
     "test_key": "3",
-    "mechanisms": [],
+    "mechanisms": [
+      "gapfix-8-1"
+    ],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },

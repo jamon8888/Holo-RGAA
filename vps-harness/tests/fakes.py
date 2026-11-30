@@ -53,7 +53,8 @@ def healthy_programs(basemind_version: str = "basemind 0.34.0") -> dict[str, obj
             else (0, '{"file_count": 42}', "")
         ),
         "orca": (0, "1.4.263\n", ""),
-        "git": (0, "true\n", ""),
+        # `git -C <dir> rev-parse --show-toplevel`: every fake dir is its own root.
+        "git": lambda argv, **_: (0, str(Path(argv[2]).resolve()) + "\n", ""),
     }
 
 

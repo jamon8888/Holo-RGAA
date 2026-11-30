@@ -31,7 +31,7 @@ class SelfTestTests(TempEnvTestCase):
 
     def test_unsupported_static_signals_do_not_change_status(self):
         # CLI installed and integration ok in static detection, still unsupported.
-        self.runner.programs["basemind"] = (0, "basemind 0.33.0\n", "")
+        self.runner.programs["basemind"] = (0, "basemind 0.34.0\n", "")
         report = run_self_test("pi", self.runner)
         self.assertEqual(report["static_detection"]["cli"]["status"], "installed")
         self.assertEqual(report["status"], "unsupported")
@@ -46,6 +46,12 @@ class SelfTestTests(TempEnvTestCase):
         report = run_self_test("opencode", self.runner, prover=lambda _id: {"proven": False, "error": "no tool call"})
         self.assertEqual(report["status"], "unsupported")
         self.assertIn("no tool call", report["message"])
+
+    def test_proof_without_evidence_is_not_a_proof(self):
+        for proof in ({"proven": True}, {"proven": True, "evidence": ""}):
+            with self.subTest(proof=proof):
+                report = run_self_test("opencode", self.runner, prover=lambda _id, p=proof: p)
+                self.assertEqual(report["status"], "unsupported")
 
     def test_env_prover_missing_reports_unsupported(self):
         with mock.patch.dict(os.environ, {"AGENT_HARNESS_SELFTEST_PROVER": "/no/such/prover"}):

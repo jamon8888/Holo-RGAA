@@ -6,6 +6,7 @@ import json
 import os
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from agent_harness.install import install, source_manifest
 from agent_harness.version import __version__
@@ -48,7 +49,24 @@ class InstallTests(TempEnvTestCase):
         self.assertTrue(launcher.is_symlink())
         self.assertEqual(Path(os.readlink(launcher)).name, "agent-harness")
         self.assertTrue(Path(os.readlink(launcher)).is_absolute())
+        self.assertEqual(Path(os.readlink(launcher)).parent.parent, current)
         self.assertTrue(os.access(launcher, os.X_OK))
+
+    def test_failed_swap_restores_the_previous_version(self):
+        self.run_install()
+        version_dir = self.data_home / "versions" / __version__
+        (self.source / "agent_harness" / "__init__.py").write_text("VALUE = 2\n", encoding="utf-8")
+        real_rename = os.rename
+
+        def failing_rename(src, dst):
+            if Path(src).name.startswith(".staging-"):
+                raise OSError("disk full")
+            return real_rename(src, dst)
+
+        with mock.patch("agent_harness.install.os.rename", side_effect=failing_rename):
+            with self.assertRaises(OSError):
+                self.run_install()
+        self.assertEqual((version_dir / "agent_harness" / "__init__.py").read_text(), "VALUE = 1\n")
 
     def test_default_data_home_is_not_appended_twice(self):
         report = install(self.source)

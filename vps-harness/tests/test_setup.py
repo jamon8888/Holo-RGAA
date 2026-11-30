@@ -46,7 +46,7 @@ class SetupTests(unittest.TestCase):
     def test_missing_tools_fails_closed(self):
         def basemind(argv, **_):
             if argv[1:] == ["--version"]:
-                return 0, "basemind 0.33.0\n", ""
+                return 0, "basemind 0.34.0\n", ""
             if argv[1:] == ["--help"]:
                 return 0, "Commands: code git graph", ""
             return 0, '{"file_count": 7}', ""
@@ -57,6 +57,13 @@ class SetupTests(unittest.TestCase):
         detail = self.by_name(report, "basemind_tools")["detail"]
         self.assertIn("admin", detail)
         self.assertIn("workspace", detail)
+
+    def test_nested_directory_is_not_a_repository_root(self):
+        nested = Path(self.root) / "sub"
+        nested.mkdir()
+        self.runner.programs["git"] = (0, str(Path(self.root).resolve()) + "\n", "")
+        report = setup_repo(str(nested), self.runner)
+        self.assertEqual(self.by_name(report, "git_worktree")["status"], "fail")
 
     def test_non_git_root_fails_closed(self):
         self.runner.programs["git"] = (1, "", "fatal: not a git repository")
@@ -69,7 +76,7 @@ class SetupTests(unittest.TestCase):
             with self.subTest(payload=payload):
                 def basemind(argv, **_):
                     if argv[1:] == ["--version"]:
-                        return 0, "basemind 0.33.0\n", ""
+                        return 0, "basemind 0.34.0\n", ""
                     if argv[1:] == ["--help"]:
                         return 0, "Commands: admin agents code git graph memory shell web workspace", ""
                     return 0, json.dumps(payload), ""

@@ -9,6 +9,7 @@ it points elsewhere, and a non-symlink collision is backed up first.
 from __future__ import annotations
 
 import datetime as _dt
+import fcntl
 import json
 import os
 import shutil
@@ -94,44 +95,55 @@ def install(
     desired = source_manifest(source_root)
     actions: list[str] = []
 
-    if _installed_manifest(version_dir) == desired:
-        actions.append(f"version {__version__} already installed with identical content")
-    else:
-        staging = versions_dir / f".staging-{__version__}-{os.getpid()}"
-        backup_dir: Path | None = None
-        if staging.exists():
-            shutil.rmtree(staging)
-        try:
-            shutil.copytree(
-                source_root / "agent_harness",
-                staging / "agent_harness",
-                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-            )
-            (staging / "bin").mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source_root / "bin" / "agent-harness", staging / "bin" / "agent-harness")
-            os.chmod(staging / "bin" / "agent-harness", 0o755)
-            shutil.copy2(source_root / "bin" / "gatekeeper", staging / "bin" / "gatekeeper")
-            os.chmod(staging / "bin" / "gatekeeper", 0o755)
-            (staging / "MANIFEST.json").write_text(
-                json.dumps(desired, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-            )
-            if _installed_manifest(staging) != desired:
-                raise RuntimeError("staged manifest verification failed")
-            # Only now replace the working version; a failure above leaves it intact.
-            if version_dir.exists():
-                stamp = _dt.datetime.now().strftime("%Y%m%d%H%M%S")
-                backup_dir = versions_dir / f".backup-{__version__}-{stamp}"
-                if backup_dir.exists():
-                    shutil.rmtree(backup_dir)
-                shutil.move(str(version_dir), str(backup_dir))
-            shutil.move(str(staging), str(version_dir))
-            if backup_dir is not None:
-                shutil.rmtree(backup_dir)
-                backup_dir = None
-            actions.append(f"installed version {__version__}")
-        finally:
+    versions_dir.mkdir(parents=True, exist_ok=True)
+    # One installer at a time per data dir: concurrent swaps would race on version_dir.
+    with (versions_dir / ".install.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # released when the file closes
+        if _installed_manifest(version_dir) == desired:
+            actions.append(f"version {__version__} already installed with identical content")
+        else:
+            staging = versions_dir / f".staging-{__version__}-{os.getpid()}"
+            backup_dir: Path | None = None
             if staging.exists():
                 shutil.rmtree(staging)
+            try:
+                shutil.copytree(
+                    source_root / "agent_harness",
+                    staging / "agent_harness",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+                )
+                (staging / "bin").mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source_root / "bin" / "agent-harness", staging / "bin" / "agent-harness")
+                os.chmod(staging / "bin" / "agent-harness", 0o755)
+                shutil.copy2(source_root / "bin" / "gatekeeper", staging / "bin" / "gatekeeper")
+                os.chmod(staging / "bin" / "gatekeeper", 0o755)
+                (staging / "MANIFEST.json").write_text(
+                    json.dumps(desired, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+                )
+                if _installed_manifest(staging) != desired:
+                    raise RuntimeError("staged manifest verification failed")
+                # Only now replace the working version; a failure above leaves it intact.
+                if version_dir.exists():
+                    stamp = _dt.datetime.now().strftime("%Y%m%d%H%M%S")
+                    backup_dir = versions_dir / f".backup-{__version__}-{stamp}"
+                    if backup_dir.exists():
+                        shutil.rmtree(backup_dir)
+                    os.rename(version_dir, backup_dir)
+                try:
+                    # os.rename never nests staging inside an existing directory.
+                    os.rename(staging, version_dir)
+                except OSError:
+                    if backup_dir is not None and not version_dir.exists():
+                        os.rename(backup_dir, version_dir)
+                        backup_dir = None
+                    raise
+                if backup_dir is not None:
+                    shutil.rmtree(backup_dir)
+                    backup_dir = None
+                actions.append(f"installed version {__version__}")
+            finally:
+                if staging.exists():
+                    shutil.rmtree(staging)
 
     current = data / "current"
     if _ensure_symlink(current, f"versions/{__version__}"):
@@ -140,7 +152,8 @@ def install(
         actions.append("current symlink already correct")
 
     launcher = bin_dir / "agent-harness"
-    launcher_target = str(version_dir / "bin" / "agent-harness")
+    # Through `current`, so repointing it (upgrade, rollback) switches the launcher too.
+    launcher_target = str(current / "bin" / "agent-harness")
     if launcher.exists() and not launcher.is_symlink():
         stamp = _dt.datetime.now().strftime("%Y%m%d%H%M%S")
         backup = launcher.with_name(f"{launcher.name}.agent-harness.bak.{stamp}")

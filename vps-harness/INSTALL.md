@@ -28,7 +28,7 @@ est repointé. Aucun fichier système (`/usr/local`, `/etc`) n'est modifié.
 À vérifier avec le compte de l'utilisateur :
 
 ```sh
-basemind --version     # doit afficher 0.34.0 (version épinglée)
+basemind --version     # 0.34.0 minimum ; suivre la dernière release npm
 orca --version         # doit être >= 1.4.263
 python3 --version      # >= 3.11 (nécessaire pour tomllib du stdlib)
 ```
@@ -85,7 +85,7 @@ Points de contrôle :
 
 | Élément | Attendu |
 |---|---|
-| `basemind` | `0.34.0` (toute autre version → `version_mismatch` / `degraded`) |
+| `basemind` | `>= 0.34.0`, release stable (plus ancienne ou préversion → `version_mismatch` / `degraded`) |
 | `orca` | `>= 1.4.263` |
 | `python` | `>= 3.11` |
 | CLI absente | `not_installed`, **sans** faire échouer le doctor |

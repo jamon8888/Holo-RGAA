@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .agents import AGENTS, FALLBACK_MODE, detect_cli, resolve_config_path
-from .merge import ConfigError, backup_and_write, merge_json_config, merge_toml_config, sha256_file
+from .merge import ConfigConflict, ConfigError, backup_and_write, merge_json_config, merge_toml_config, sha256_file
 from .version import __version__
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -140,22 +140,17 @@ def bootstrap(mode: str, runner: "Runner") -> dict:
 
         if mode == "apply" and new_text is not None:
             config_path = Path(plan["config_path"])
-            if (
-                source_hash is not None
-                and config_path.exists()
-                and sha256_file(config_path) != source_hash
-            ):
-                plan["status"] = "conflict"
-                plan["detail"] = "config changed after planning; rerun --apply to replan"
-                counts["errors"] += 1
-                agents.append(plan)
-                continue
             try:
-                backup = backup_and_write(config_path, new_text)
+                # source_hash None means the config was planned as absent.
+                backup = backup_and_write(config_path, new_text, expected_sha256=source_hash)
                 plan["backup"] = backup
                 plan["verified"] = verify_agent(spec)
                 plan["status"] = "applied" if plan["verified"] else "write_failed"
                 counts["applied" if plan["verified"] else "errors"] += 1
+            except ConfigConflict as exc:
+                plan["status"] = "conflict"
+                plan["detail"] = f"{exc}; rerun --apply to replan"
+                counts["errors"] += 1
             except (OSError, ConfigError) as exc:
                 plan["status"] = "write_failed"
                 plan["detail"] = str(exc)

@@ -239,7 +239,7 @@ pub(crate) const SNIPPETS: &[(&str, &str)] = &[
         "5.4",
         r#"
         (() => {
-            const text = el => el ? ((el.textContent || '') + ' ' + [...el.querySelectorAll('img[alt]')].map(i => i.getAttribute('alt')).join(' ')).trim() : '';
+            const text = el => el ? ((el.tagName === 'IMG' ? (el.getAttribute('alt') || '') : (el.textContent || '')) + ' ' + [...el.querySelectorAll('img[alt]')].map(i => i.getAttribute('alt')).join(' ')).trim() : '';
             let bad = 0;
             document.querySelectorAll('table').forEach(t => {
                 const role = t.getAttribute('role');
@@ -247,7 +247,7 @@ pub(crate) const SNIPPETS: &[(&str, &str)] = &[
                 const cap = [...t.children].find(c => c.tagName === 'CAPTION');
                 const ids = (t.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
                 if (!cap && !ids.length) return;
-                const titled = text(cap) || ids.some(id => text(document.getElementById(id))) || (t.getAttribute('aria-label') || '').trim();
+                const titled = text(cap) || ids.some(id => text(document.getElementById(id))) || (t.getAttribute('aria-label') || '').trim() || (t.getAttribute('title') || '').trim();
                 if (!titled) bad++;
             });
             return JSON.stringify(bad
@@ -262,14 +262,14 @@ pub(crate) const SNIPPETS: &[(&str, &str)] = &[
         "5.5",
         r#"
         (() => {
-            const text = el => el ? ((el.textContent || '') + ' ' + [...el.querySelectorAll('img[alt]')].map(i => i.getAttribute('alt')).join(' ')).trim() : '';
+            const text = el => el ? ((el.tagName === 'IMG' ? (el.getAttribute('alt') || '') : (el.textContent || '')) + ' ' + [...el.querySelectorAll('img[alt]')].map(i => i.getAttribute('alt')).join(' ')).trim() : '';
             const titles = [];
             document.querySelectorAll('table').forEach(t => {
                 const role = t.getAttribute('role');
                 if (role === 'presentation' || role === 'none') return;
                 const cap = [...t.children].find(c => c.tagName === 'CAPTION');
                 const ref = (t.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map(id => text(document.getElementById(id))).join(' ');
-                const title = (text(cap).trim() || ref.trim() || t.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                const title = (text(cap).trim() || ref.trim() || t.getAttribute('aria-label') || t.getAttribute('title') || '').replace(/\s+/g, ' ').trim().toLowerCase();
                 if (title) titles.push(title);
             });
             if (!titles.length) return JSON.stringify({ pass: true, details: 'no titled table', nodes: 0 });
@@ -427,16 +427,26 @@ pub(crate) const SNIPPETS: &[(&str, &str)] = &[
         r#"
         (() => {
             let bad = 0;
-            const text = el => el ? ((el.textContent || '') + ' ' + [...el.querySelectorAll('img[alt]')].map(i => i.getAttribute('alt')).join(' ')).trim() : '';
+            const text = el => el ? ((el.tagName === 'IMG' ? (el.getAttribute('alt') || '') : (el.textContent || '')) + ' ' + [...el.querySelectorAll('img[alt]')].map(i => i.getAttribute('alt')).join(' ')).trim() : '';
             const named = el => (el.getAttribute('aria-label') || '').trim() || (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).some(id => text(document.getElementById(id)));
+            // RGAA 11.6 also accepts the group's name repeated in each field's own label
+            // ("Adresse de livraison : rue", "… : ville"): a shared label prefix stands in for it.
+            const label = el => (el.getAttribute('aria-label') || '').trim() || (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map(id => text(document.getElementById(id))).join(' ').trim() || text(el.id && [...document.querySelectorAll('label[for]')].find(l => l.getAttribute('for') === el.id)) || text(el.closest('label')) || (el.getAttribute('title') || '').trim();
+            const sharedLabelPrefix = g => {
+                const labels = [...g.querySelectorAll('input:not([type=hidden]), select, textarea, [role=radio], [role=checkbox], [role=switch], [role=textbox], [role=searchbox], [role=combobox], [role=listbox], [role=slider], [role=spinbutton]')].map(label);
+                if (labels.length < 2 || labels.some(l => !l)) return false;
+                let prefix = labels[0];
+                labels.forEach(l => { while (!l.startsWith(prefix)) prefix = prefix.slice(0, -1); });
+                return prefix.trim().length >= 4;
+            };
             document.querySelectorAll('fieldset').forEach(f => {
                 const lg = Array.from(f.children).find(child => child.tagName === 'LEGEND');
-                if (!text(lg) && !named(f)) bad++;
+                if (!text(lg) && !named(f) && !sharedLabelPrefix(f)) bad++;
             });
             // A plain role=group is a form-field group only when it holds fields.
             document.querySelectorAll('[role=radiogroup], [role=group]').forEach(g => {
                 if (g.getAttribute('role') === 'group' && !g.querySelector('input, select, textarea, [role=radio], [role=checkbox], [role=switch], [role=textbox], [role=searchbox], [role=combobox], [role=listbox], [role=slider], [role=spinbutton]')) return;
-                if (!named(g)) bad++;
+                if (!named(g) && !sharedLabelPrefix(g)) bad++;
             });
             return JSON.stringify({ pass: bad === 0, details: `${bad} field group(s) without legend`, nodes: bad });
         })()

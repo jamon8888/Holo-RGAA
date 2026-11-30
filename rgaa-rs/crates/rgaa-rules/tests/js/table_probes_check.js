@@ -47,6 +47,8 @@ expect('5.4 labelledby cassé seul', '5.4', '<table aria-labelledby="absent"><tr
 expect('5.4 labelledby résolu', '5.4', '<h2 id="t">Ventes</h2><table aria-labelledby="t"><tr><td>1</td></tr></table>', undefined);
 expect('5.4 caption image', '5.4', '<table><caption><img alt="Ventes 2024" src="t.png"></caption><tr><td>1</td></tr></table>', undefined);
 expect('5.4 labelledby cassé + aria-label', '5.4', '<table aria-labelledby="absent" aria-label="Ventes"><tr><td>1</td></tr></table>', undefined);
+expect('5.4 caption vide + title', '5.4', '<table title="Ventes 2024"><caption> </caption><tr><td>1</td></tr></table>', undefined);
+expect('5.4 labelledby vers une image', '5.4', '<img id="n" alt="Ventes 2024" src="v.png"><table aria-labelledby="n"><tr><td>1</td></tr></table>', undefined);
 expect('5.4 sans titre : silence', '5.4', '<table><tr><td>1</td></tr></table>', undefined);
 
 // 5.5 : jamais fail (la pertinence est humaine) ; tout tableau titré -> review.
@@ -67,6 +69,9 @@ for (const [label, html, pass] of [
   ['labelledby résolu', '<p id="g">Adresse</p><fieldset aria-labelledby="g"><input></fieldset>', true],
   ['legend image', '<fieldset><legend><img alt="Adresse" src="a.png"></legend><input></fieldset>', true],
   ['group de combobox', '<div role="group"><div role="combobox"></div></div>', false],
+  ['labelledby vers une image', '<img id="g" alt="Adresse" src="a.png"><fieldset aria-labelledby="g"><input></fieldset>', true],
+  ['préfixe commun des labels', '<div role="group"><label>Adresse de livraison : rue <input></label><label>Adresse de livraison : ville <input></label></div>', true],
+  ['labels sans préfixe commun', '<div role="group"><label>Oui <input type="radio"></label><label>Non <input type="radio"></label></div>', false],
   ['group sans champ', '<div role="group"><button>A</button></div>', true],
 ]) {
   const r = probe('11.6', html);

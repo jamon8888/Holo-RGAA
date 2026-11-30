@@ -100,6 +100,28 @@ export REMOTE_API_URL="https://your-api.example.com"
 export DATABASE_URL="postgres://localhost/rgaa"
 ```
 
+### 5. Activate your licence
+
+Without a licence, rgaa runs on the **Free** tier (static lint only). Full
+audits (`analyze`), guided tests (`igt`) and remediation (`verify`,
+`report`, `review`, `policy`) need **Professional** or **Team**:
+
+```bash
+rgaa licence activate <key>          # or: --file path/to/key.txt
+rgaa licence status                  # tier, status, expiry, quota
+rgaa licence deactivate              # back to Free
+```
+
+The key is stored in `~/.config/rgaa/license.toml` (mode 0600). In CI or a
+container, set `RGAA_LICENSE_KEY` instead (it overrides the file); in the
+plugins, fill the `license_key` setting, which maps to it. Until a built-in
+verification key ships, also set `RGAA_LICENSE_PUBLIC_KEYS` to the
+`k4.public.…` key provided with your licence.
+
+A command refused for licensing exits with code **4** and a French message
+(e.g. « Fonctionnalité réservée à l'offre Professional … »). Local CLI and
+stdio runs check the tier only; daily quotas apply to the HTTP servers.
+
 ## Usage
 
 ### Local Audit (Offline)
@@ -122,15 +144,18 @@ rgaa-cli policy --baseline baseline.json --current current.json
 
 ### MCP Server (Claude Code)
 
-The MCP server provides nine tools for Claude Code. These are the names the
+The MCP server provides twelve tools for Claude Code. These are the names the
 server actually registers — call them exactly as written:
 
 - `analyze` - Per-criterion findings for one page, with evidence and justification
 - `audit_url` - Full site audit through the orchestrator; returns a summary (`taux_global`, `etat_conformite`) plus `sampled_page_urls`
 - `get_audit_result` - Retrieve a previously run audit by `audit_id`
+- `get_test_methodology` - Official RGAA method for one test key, or `null` when it is outside RGAA 4.1.2
 - `lint_static` - Static accessibility lint of HTML/JSX/TSX/Vue source: rule, severity, line/column and a fix hint, against a selectable profile (`rgaa-4.1`, `wcag-2.1-aa`, `section-508`). No browser and no build, so it suits an edit loop — a first pass over source, not a conformance verdict
+- `list_analysis_plugins` - Compiled analysis plugins, their tests, models and sidecar commands
 - `list_criteria` - The 106 RGAA criteria with id, title, and classification
 - `remediate` - Approval-gated remediation proposals
+- `run_analysis_plugin` - Run one analysis plugin and return proofs, never a status or verdict
 - `source_map` - Map a browser finding back to the template that produced it: `source_location` (file, line, column, snippet) per finding. Best-effort literal match over React JSX, Vue SFC, Angular and vanilla HTML; ambiguous findings return in `unmappable` rather than guessed
 - `verify_fix` - Re-verify corrected files against a reference audit (`fixed` / `remaining` / `new` / `unverified`)
 - `igt` - Guided keyboard test (**deprecated**: use `analyze` with `config.igt_tools: ["keyboard"]`)
@@ -140,7 +165,7 @@ on the URLs it reports in `sampled_page_urls`.
 
 #### HTTP transport
 
-`rgaa-mcp-http` — equivalently `rgaa mcp-server` — exposes the same nine
+`rgaa-mcp-http` — equivalently `rgaa mcp-server` — exposes the same twelve
 tools as JSON-RPC over `POST /mcp`, with progress events on `GET /mcp/events`
 (SSE). Both endpoints are authorized before a tool runs: a browser origin is
 refused unless `RGAA_CORS_ORIGINS` (or `--cors-origin`) names it, and when

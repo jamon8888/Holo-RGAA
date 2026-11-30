@@ -6,7 +6,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-use rgaa_core::{AuditBundle, AuditResult, CrawlConfig, RgaaCriteria};
+use rgaa_core::{AuditBundle, AuditResult, AuditType, CrawlConfig, RgaaCriteria};
 use rgaa_remediation::RemediationPolicy;
 use rgaa_storage::Repository;
 
@@ -15,6 +15,9 @@ use crate::AppState;
 #[derive(Deserialize)]
 pub struct AuditRequest {
     pub url: String,
+    /// Scope of the audit; absent means the full 106-criterion audit.
+    #[serde(default)]
+    pub audit_type: AuditType,
 }
 
 #[derive(Serialize)]
@@ -27,6 +30,10 @@ pub struct AuditResponse {
     pub test_evidence_coverage_percent: f64,
     pub verified_compliance_percent: f64,
     pub etat_conformite: String,
+    /// Scope actually evaluated, echoed from the audit result.
+    pub audit_type: AuditType,
+    /// Mandatory disclaimer for a partial audit; `null` for a full audit.
+    pub audit_notice: Option<String>,
     pub passed: usize,
     pub failed: usize,
     pub na: usize,
@@ -43,6 +50,8 @@ impl From<AuditResult> for AuditResponse {
             test_evidence_coverage_percent: result.test_evidence_coverage_percent,
             verified_compliance_percent: result.verified_compliance_percent,
             etat_conformite: result.etat_conformite,
+            audit_type: result.audit_type,
+            audit_notice: result.audit_type.partial_notice().map(str::to_owned),
             passed: result.passed,
             failed: result.failed,
             na: result.na,
@@ -57,11 +66,16 @@ pub struct CriteriaResponse {
     pub classification: String,
 }
 
+/// `POST /audit` — deprecated, unauthenticated and not licence-checked (#87);
+/// see the note on `legacy_routes` in [`crate::build_app_with_api_keys`].
 pub async fn run_audit(
     State(state): State<AppState>,
     Json(payload): Json<AuditRequest>,
 ) -> Result<Json<AuditResponse>, StatusCode> {
-    let config = CrawlConfig::default();
+    let config = CrawlConfig {
+        audit_type: payload.audit_type,
+        ..CrawlConfig::default()
+    };
     let result = state
         .orchestrator
         .run_crawl_and_audit(&payload.url, &config)
@@ -81,6 +95,7 @@ pub async fn run_audit(
     Ok(Json(AuditResponse::from(result)))
 }
 
+/// `GET /audit/:id` — deprecated, unauthenticated and not licence-checked (#87).
 pub async fn get_audit(
     State(state): State<AppState>,
     Path(audit_id): Path<String>,
@@ -120,6 +135,7 @@ mod tests {
             audit_id: "test-id".to_string(),
             url: "https://example.com".to_string(),
             pages: vec![],
+            site_criteria: Vec::new(),
             total_criteria: 106,
             passed: 50,
             failed: 10,
@@ -133,6 +149,7 @@ mod tests {
             etat_conformite: "partielle".to_string(),
             duration_ms: 1000,
             audit_complete: false,
+            audit_type: rgaa_core::AuditType::Complet,
         };
 
         let response = AuditResponse::from(result.clone());
@@ -142,6 +159,57 @@ mod tests {
         assert_eq!(response.passed, result.passed);
         assert_eq!(response.failed, result.failed);
         assert_eq!(response.na, result.na);
+        assert_eq!(response.audit_type, AuditType::Complet);
+        assert_eq!(response.audit_notice, None);
+    }
+
+    #[test]
+    fn partial_audit_exposes_the_mandatory_notice() {
+        let mut result = AuditResult {
+            audit_id: "test-id".to_string(),
+            url: "https://example.com".to_string(),
+            pages: vec![],
+            site_criteria: Vec::new(),
+            total_criteria: 25,
+            passed: 25,
+            failed: 0,
+            na: 0,
+            overall_compliance: 100.0,
+            taux_global: 100.0,
+            coverage_percent: 100.0,
+            automatic_verdict_coverage_percent: 0.0,
+            test_evidence_coverage_percent: 0.0,
+            verified_compliance_percent: 0.0,
+            etat_conformite: "audit partiel".to_string(),
+            duration_ms: 1000,
+            audit_complete: true,
+            audit_type: rgaa_core::AuditType::Rapide,
+        };
+        let response = AuditResponse::from(result.clone());
+        assert_eq!(
+            response.audit_notice.as_deref(),
+            Some("audit partiel, ne vaut pas déclaration de conformité")
+        );
+
+        result.audit_type = rgaa_core::AuditType::Complementaire;
+        assert!(AuditResponse::from(result).audit_notice.is_some());
+    }
+
+    #[test]
+    fn audit_request_accepts_explicit_scope_and_defaults_to_complet() {
+        let rapide: AuditRequest =
+            serde_json::from_str(r#"{"url":"https://example.test","audit_type":"rapide"}"#)
+                .unwrap();
+        assert_eq!(rapide.audit_type, AuditType::Rapide);
+
+        let implicit: AuditRequest =
+            serde_json::from_str(r#"{"url":"https://example.test"}"#).unwrap();
+        assert_eq!(implicit.audit_type, AuditType::Complet);
+
+        assert!(serde_json::from_str::<AuditRequest>(
+            r#"{"url":"https://example.test","audit_type":"inconnu"}"#
+        )
+        .is_err());
     }
 }
 
@@ -207,9 +275,49 @@ pub struct PolicyEvaluateResponse {
     pub counts: rgaa_remediation::PolicyCounts,
 }
 
+/// Validates the Bearer key of a `/v1` request.
+///
+/// A seam rather than a direct `Repository` call so the route wiring
+/// (auth before licence, which routes are exempt) can be tested without a
+/// Postgres database. Production uses [`StorageApiKeys`].
+#[async_trait::async_trait]
+pub trait ApiKeyValidator: Send + Sync {
+    /// `true` when `key` exists, has not expired and carries the
+    /// `audit:write` scope (or `*`).
+    async fn is_valid(&self, key: &str) -> bool;
+}
+
+/// The `api_keys` table, through [`Repository::validate_api_key`].
+pub struct StorageApiKeys {
+    storage: Arc<dyn rgaa_storage::Storage>,
+}
+
+impl StorageApiKeys {
+    #[must_use]
+    pub fn new(storage: Arc<dyn rgaa_storage::Storage>) -> Self {
+        Self { storage }
+    }
+}
+
+#[async_trait::async_trait]
+impl ApiKeyValidator for StorageApiKeys {
+    async fn is_valid(&self, key: &str) -> bool {
+        let repo = Repository::new(self.storage.pool());
+        match repo.validate_api_key(key, "audit:write").await {
+            Ok(row) => row.is_some(),
+            Err(e) => {
+                // Refused (401) either way, but a DB outage must not look
+                // like a wrong key in the logs.
+                tracing::error!(error = %e, "API key validation failed");
+                false
+            }
+        }
+    }
+}
+
 // Authentication middleware
 pub async fn auth_middleware(
-    State(storage): State<Arc<dyn rgaa_storage::Storage>>,
+    State(api_keys): State<Arc<dyn ApiKeyValidator>>,
     headers: HeaderMap,
     request: axum::http::Request<axum::body::Body>,
     next: axum::middleware::Next,
@@ -220,8 +328,7 @@ pub async fn auth_middleware(
         .and_then(|h| h.strip_prefix("Bearer "));
 
     if let Some(key) = api_key {
-        let repo = Repository::new(storage.pool());
-        if let Ok(Some(_key_row)) = repo.validate_api_key(key, "audit:write").await {
+        if api_keys.is_valid(key).await {
             return Ok(next.run(request).await);
         }
     }

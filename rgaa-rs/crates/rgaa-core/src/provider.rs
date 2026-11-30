@@ -230,6 +230,14 @@ pub const PROVIDERS: &[Provider] = &[
         local: false,
     },
     Provider {
+        name: "nvidia",
+        base_url: "https://integrate.api.nvidia.com/v1",
+        key_var: "NVIDIA_API_KEY",
+        default_model: Some("mistralai/mistral-large-4-1t-a52b"),
+        requires_key: true,
+        local: false,
+    },
+    Provider {
         name: "ollama",
         base_url: "http://localhost:11434/v1",
         key_var: "OLLAMA_API_KEY",

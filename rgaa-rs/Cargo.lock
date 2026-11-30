@@ -8178,6 +8178,7 @@ dependencies = [
  "rgaa-agent",
  "rgaa-analysis",
  "rgaa-core",
+ "rgaa-explore",
  "rgaa-holo",
  "rgaa-license",
  "rgaa-mcp-http",
@@ -8222,6 +8223,21 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "rgaa-explore"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "rgaa-obscura",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]
@@ -8282,6 +8298,7 @@ dependencies = [
  "reqwest 0.12.28",
  "rgaa-analysis",
  "rgaa-core",
+ "rgaa-explore",
  "rgaa-license",
  "rgaa-linter",
  "rgaa-obscura",

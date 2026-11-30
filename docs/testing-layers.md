@@ -14,10 +14,22 @@ Les quatre premières sont inconditionnelles : aucune variable de dépôt, aucun
 secret à provisionner.
 
 La cinquième reste conditionnée à `vars.MYIA_E2E_ENABLED == 'true'` et au secret
-`MYIA_API_KEY`, ni l'un ni l'autre défini à ce jour. Ses trois tests
-(`full_audit`, `obscura_audit`, `fixture_classification`) traversent le pipeline
-complet et ont réellement besoin d'une clé LLM : **ils ne sont donc pas
-vérifiés**, et ne le seront pas avant que la variable et le secret existent.
+`MYIA_API_KEY`, ni l'un ni l'autre défini à ce jour. Ses deux tests
+(`full_audit`, `obscura_audit`) traversent le pipeline complet et ont réellement
+besoin d'une clé LLM : **ils ne sont donc pas vérifiés**, et ne le seront pas
+avant que la variable et le secret existent.
+
+`fixture_classification` (`rgaa-orchestrator`) vivait aussi dans ce job, sans
+avoir besoin de clé : il ne lit qu'Obscura et le CDN d'axe-core. Il classe sous
+Obscura les fixtures `-pass`/`-fail` de chaque mécanisme **à portée d'une page**
+non hérité du registre
+(`mechanisms.toml`, spec `criteria-coverage-expansion` §4, #261). Les mécanismes
+`site` (12.1, 12.2, 12.4, 12.5) n'y passent pas : ils comparent plusieurs pages
+d'un crawl, pas une page isolée. Leur logique de comparaison est couverte par les
+tests unitaires de `rgaa-orchestrator/src/site_comparison.rs`, sur des observations
+synthétiques ; **leurs fichiers de fixtures (`12.x-site-*-pass|fail.html`) ne sont
+classés par aucun test aujourd'hui**. Il tourne
+désormais dans `E2E (navigateur)`, sans condition, sur un port CDP éphémère.
 C'est un choix assumé — on ne peut pas provisionner une clé API dans un commit —
 et non un oubli.
 
@@ -44,7 +56,7 @@ couverture automatisée. Deux gardes empilées, et chacune suffisait :
 La garde `MYIA_E2E_ENABLED` / `MYIA_API_KEY` n'avait aucune raison de s'appliquer
 à eux : aucun test de `rgaa-obscura` n'appelle de LLM. Ils payaient un coût
 qu'ils n'avaient pas. Ils vivent désormais dans `E2E (navigateur)`, sans
-condition. Le job gardé par le secret subsiste pour les trois tests qui, eux, en
+condition. Le job gardé par le secret subsiste pour les tests qui, eux, en
 ont besoin — attendre une clé API n'était pas une raison de n'exécuter *rien*.
 
 Un test vert qui n'a rien vérifié est précisément le défaut que cette suite
@@ -81,24 +93,30 @@ la sonde de disponibilité de `start_server` acceptait *n'importe quelle*
 réponse `/json/version` sur le port, donc la seconde exécution s'attachait au
 serveur de la première et perdait sa connexion CDP dès que celle-ci sortait.
 
-Pour un port alloué par `with_ephemeral_port()`, `start_server` refuse en plus, en
-préalable, un port déjà occupé, avec un message qui nomme le port, et n'accepte la
-disponibilité que tant que l'enfant qu'il a lancé tourne encore : un enfant qui perd
-le `bind` sort en quelques millisecondes, donc la réponse d'un serveur étranger n'est
-plus prise pour la nôtre. Ça réduit la fenêtre entre l'allocation du port et le `bind`
-d'`obscura serve` ; ça ne la ferme pas entièrement. Il signale aussi un `obscura
-serve` mort au démarrage avec son code de sortie, et **arrête l'enfant sur toute
-erreur de démarrage**, pour qu'un nouvel essai sur le même pont ne soit pas refusé par
-son propre serveur résiduel.
+Pour un port alloué par `with_ephemeral_port()`, `start_server` ne s'attache jamais
+à un port déjà occupé, et n'accepte la disponibilité que tant que l'enfant qu'il a
+lancé tourne encore : un enfant qui perd le `bind` sort en quelques millisecondes, donc
+la réponse d'un serveur étranger n'est plus prise pour la nôtre. Un port perdu ainsi
+(entre l'allocation et le `bind` d'`obscura serve`, que l'allocation ne peut pas
+réserver) est abandonné pour un nouveau port éphémère, au plus trois tentatives en tout
+(`MAX_PORT_ATTEMPTS`) : la course coûte un nouvel essai, plus l'audit. Il signale aussi
+un `obscura serve` mort au démarrage avec son code de sortie, et **arrête l'enfant sur
+toute erreur de démarrage**, pour qu'un nouvel essai sur le même pont ne soit pas refusé
+par son propre serveur résiduel.
 
-**Ce que ça ne change pas : la production.** Le port par défaut (`from_env()`, utilisé
-par `rgaa-api`, `rgaa-mcp` et la CLI) et `with_port(...)` gardent leur comportement
-d'avant, sans refus de port occupé : plusieurs audits qui se chevauchent démarrent un
-pont sur 9222 et partagent le serveur du premier. Ce partage est fragile — le pont qui
-possède le serveur l'arrête en sortant, y compris sous un audit encore en cours — mais
-passer chaque lot à un port propre multiplie les processus `obscura serve` (un worker
-par CPU chacun) et change le modèle de concurrence de la production. C'est une décision
-séparée, pas un effet de bord d'un changement de harnais de test.
+**La production aussi (#383).** Les lots de l'orchestrateur (`rgaa-api`), `rgaa-mcp`,
+`rgaa-mcp-http` et la CLI `igt` ont chacun leur port éphémère : plus aucun serveur
+partagé sur 9222 que le premier audit sorti arrêtait sous les autres. Les serveurs MCP
+utilisent `with_deferred_ephemeral_port()`, qui n'alloue le port qu'au premier outil qui
+démarre le navigateur — un échec d'allocation est alors l'erreur de cet outil, pas
+l'arrêt du serveur entier. Le revers : un serveur `obscura serve` par lot. Pour ne pas
+multiplier les workers par le nombre de lots qui se chevauchent, `OBSCURA_WORKERS` (une
+par CPU par défaut) est un **budget pour tout le processus** : un serveur démarré
+pendant que d'autres tournent reçoit les workers encore disponibles. Si le budget est
+épuisé, le démarrage renvoie une erreur et peut être retenté après l’arrêt d’un
+serveur. Chaque processus dispose de son propre plafond.
+Seul `with_port(...)` garde la sémantique partagée d'un port fixe, pour qui la demande
+explicitement.
 
 ## Harnais DOM des sondes (complément, pas substitut)
 

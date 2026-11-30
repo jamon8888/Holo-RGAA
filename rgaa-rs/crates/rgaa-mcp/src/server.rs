@@ -1,12 +1,16 @@
 use crate::tools::*;
+use futures_util::StreamExt;
 use rmcp::{tool, tool_handler, tool_router, ErrorData, ServerHandler};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use rgaa_core::CrawlConfig;
+use rgaa_core::{AuditType, CrawlConfig};
+use rgaa_license::LicenseGate;
 use rgaa_orchestrator::Orchestrator;
+
+use crate::license::{denial_error_data, tool_license, LicenseOutcome, ToolLicense};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct AnalyzeRequest {
@@ -121,6 +125,42 @@ impl AnalyzeRequest {
     }
 }
 
+/// Input of `run_analysis_plugin`. There is deliberately no status field.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct RunAnalysisPluginInput {
+    pub url: String,
+    pub plugin: String,
+    /// Absent or explicit `null` becomes `{}` so `PluginOptions` keeps its defaults.
+    #[serde(
+        default = "default_plugin_options",
+        deserialize_with = "deserialize_plugin_options"
+    )]
+    pub options: serde_json::Value,
+}
+
+fn default_plugin_options() -> serde_json::Value {
+    serde_json::json!({})
+}
+
+fn deserialize_plugin_options<'de, D>(deserializer: D) -> Result<serde_json::Value, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.unwrap_or_else(default_plugin_options))
+}
+
+/// Proofs only: a verdict would violate R-P1.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct RunAnalysisPluginResponse {
+    pub preuves: Vec<rgaa_analysis::Preuve>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ListAnalysisPluginsResponse {
+    pub plugins: Vec<rgaa_analysis::PluginInfo>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct RemediationRequest {
     pub issues: Vec<RemediationIssueInput>,
@@ -133,6 +173,22 @@ impl RemediationRequest {
             .then_some(())
             .ok_or_else(|| McpFailure::invalid("issues must contain between 1 and 25 items"))
     }
+}
+
+/// Arguments for `get_test_methodology`: one RGAA test key, e.g. `"1.2.3"`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct GetTestMethodologyRequest {
+    pub test: String,
+}
+
+/// `get_test_methodology` response: the official method for the test, taken
+/// from `RGAA/methodologies.json` (DISIC/accessibilite.numerique.gouv.fr) at
+/// the pinned commit. `methodology` is `None` when the key is not an RGAA test.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct GetTestMethodologyResponse {
+    pub test: String,
+    pub methodology: Option<String>,
+    pub source: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -197,9 +253,12 @@ impl McpFailure {
             | RgaaError::MissingId(_)
             | RgaaError::MissingField(_)
             | RgaaError::DuplicateFindingId(_)
-            | RgaaError::InvalidStatus(_) => Self::invalid(err.to_string()),
+            | RgaaError::InvalidStatus(_)
+            | RgaaError::NonConformityNotFound(_)
+            | RgaaError::Analysis { .. } => Self::invalid(err.to_string()),
             RgaaError::UnsupportedSchemaVersion(_) => Self::unsupported(err.to_string()),
             RgaaError::IncompleteEvidence(_) => Self::incomplete(err.to_string()),
+            RgaaError::License(_) => Self::policy(err.to_string()),
             RgaaError::Llm { .. }
             | RgaaError::RateLimited { .. }
             | RgaaError::Timeout { .. }
@@ -208,7 +267,8 @@ impl McpFailure {
             | RgaaError::AxeCore(_)
             | RgaaError::Holo3(_)
             | RgaaError::Media(_)
-            | RgaaError::Storage(_) => Self::execution(err.to_string()),
+            | RgaaError::Storage(_)
+            | RgaaError::Http(_) => Self::execution(err.to_string()),
         }
     }
     pub fn into_error_data(self) -> ErrorData {
@@ -409,6 +469,7 @@ pub trait AuditOrchestrationService: Send + Sync {
         &self,
         url: &str,
         config: &CrawlConfig,
+        audit_type: AuditType,
     ) -> std::pin::Pin<
         Box<dyn std::future::Future<Output = Result<rgaa_core::AuditResult, String>> + Send + '_>,
     >;
@@ -425,6 +486,227 @@ pub trait AuditStorageService: Send + Sync {
                 + '_,
         >,
     >;
+}
+
+/// Analysis plugins are exposed through this narrow seam so the tool schema
+/// can be tested without a browser (P-00 §7).
+pub trait AnalysisService: Send + Sync {
+    fn list(&self) -> Vec<rgaa_analysis::PluginInfo>;
+    fn run(
+        &self,
+        url: &str,
+        plugin: &str,
+        options: &serde_json::Value,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Vec<rgaa_analysis::Preuve>, McpFailure>>
+                + Send
+                + '_,
+        >,
+    >;
+}
+
+/// Default service: the registry built from the plugins linked into this binary.
+pub struct RegistryAnalysisService {
+    registry: Result<rgaa_analysis::Registry, String>,
+    bridge: Arc<LazyObscuraBridge>,
+}
+
+impl RegistryAnalysisService {
+    /// Builds the registry once, at service construction.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_bridge(Arc::new(LazyObscuraBridge::new(
+            rgaa_obscura::ObscuraBridge::from_env(),
+        )))
+    }
+
+    #[must_use]
+    pub fn with_bridge(bridge: Arc<LazyObscuraBridge>) -> Self {
+        Self {
+            registry: rgaa_plugins::default_registry().map_err(|error| error.to_string()),
+            bridge,
+        }
+    }
+}
+
+impl Default for RegistryAnalysisService {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AnalysisService for RegistryAnalysisService {
+    fn list(&self) -> Vec<rgaa_analysis::PluginInfo> {
+        match &self.registry {
+            Ok(registry) => registry.list(),
+            Err(error) => {
+                tracing::error!(error = %error, "registre des plugins d'analyse indisponible");
+                Vec::new()
+            }
+        }
+    }
+
+    fn run(
+        &self,
+        url: &str,
+        plugin: &str,
+        options: &serde_json::Value,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Vec<rgaa_analysis::Preuve>, McpFailure>>
+                + Send
+                + '_,
+        >,
+    > {
+        let url = url.to_owned();
+        let plugin_id = plugin.to_owned();
+        let options = options.clone();
+        let bridge = Arc::clone(&self.bridge);
+        Box::pin(async move {
+            let registry = self.registry.as_ref().map_err(|error| {
+                McpFailure::execution(format!("registre des plugins indisponible : {error}"))
+            })?;
+            let plugin = registry.get(&plugin_id).ok_or_else(|| {
+                McpFailure::invalid(format!("plugin d'analyse inconnu : {plugin_id}"))
+            })?;
+            let capture = bridge.capture_analysis_page(&url).await?;
+            let mut dom_json: serde_json::Value = serde_json::from_str(&capture.dom_snapshot.json)
+                .map_err(|error| {
+                    McpFailure::execution(format!("capture DOM invalide : {error}"))
+                })?;
+            if plugin_id == "images" {
+                if let Some(images) = dom_json.get("images_for_plugins").cloned() {
+                    dom_json["images"] = images;
+                }
+            }
+            let dom_snapshot = rgaa_analysis::DomSnapshot::new(dom_json.to_string());
+            let resource_fetcher = SameOriginResourceFetcher::new(&url)?;
+            run_analysis_on_capture(
+                plugin,
+                &url,
+                &options,
+                &dom_snapshot,
+                &capture.ax_tree,
+                &capture.screenshot,
+                capture.dpr,
+                capture.lang_declared.as_deref(),
+                &resource_fetcher,
+            )
+            .await
+            .map_err(|error| McpFailure::execution(error.to_string()))
+        })
+    }
+}
+
+const MAX_PAGE_RESOURCE_BYTES: u64 = 20 * 1024 * 1024;
+
+struct SameOriginResourceFetcher {
+    client: reqwest::Client,
+    page: reqwest::Url,
+}
+
+impl SameOriginResourceFetcher {
+    fn new(page: &str) -> Result<Self, McpFailure> {
+        let page = reqwest::Url::parse(page)
+            .map_err(|error| McpFailure::invalid(format!("invalid page URL: {error}")))?;
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|error| {
+                McpFailure::execution(format!("resource client unavailable: {error}"))
+            })?;
+        Ok(Self { client, page })
+    }
+}
+
+#[async_trait::async_trait]
+impl rgaa_analysis::ResourceFetcher for SameOriginResourceFetcher {
+    async fn fetch(&self, url: &str) -> rgaa_analysis::Result<Vec<u8>> {
+        let resource = self.page.join(url).map_err(|error| {
+            rgaa_analysis::analysis_error("resources", format!("invalid resource URL: {error}"))
+        })?;
+        if resource.scheme() != self.page.scheme()
+            || resource.host_str() != self.page.host_str()
+            || resource.port_or_known_default() != self.page.port_or_known_default()
+            || !resource.username().is_empty()
+            || resource.password().is_some()
+        {
+            return Err(rgaa_analysis::analysis_error(
+                "resources",
+                "resource is outside the audited page origin",
+            ));
+        }
+        let response = self.client.get(resource).send().await.map_err(|error| {
+            rgaa_analysis::analysis_error("resources", format!("resource request failed: {error}"))
+        })?;
+        if !response.status().is_success() {
+            return Err(rgaa_analysis::analysis_error(
+                "resources",
+                format!("resource returned {}", response.status()),
+            ));
+        }
+        if response
+            .content_length()
+            .is_some_and(|size| size > MAX_PAGE_RESOURCE_BYTES)
+        {
+            return Err(rgaa_analysis::analysis_error(
+                "resources",
+                "resource exceeds 20 MiB",
+            ));
+        }
+        let mut stream = response.bytes_stream();
+        let mut bytes = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|error| {
+                rgaa_analysis::analysis_error("resources", format!("resource read failed: {error}"))
+            })?;
+            if bytes.len() as u64 + chunk.len() as u64 > MAX_PAGE_RESOURCE_BYTES {
+                return Err(rgaa_analysis::analysis_error(
+                    "resources",
+                    "resource exceeds 20 MiB",
+                ));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_analysis_on_capture(
+    plugin: &dyn rgaa_analysis::AnalysisPlugin,
+    url: &str,
+    options: &serde_json::Value,
+    dom_snapshot: &rgaa_analysis::DomSnapshot,
+    ax_tree: &rgaa_analysis::AxTree,
+    screenshot: &rgaa_analysis::RgbaImage,
+    dpr: f32,
+    lang_declared: Option<&str>,
+    resources: &dyn rgaa_analysis::ResourceFetcher,
+) -> rgaa_analysis::Result<Vec<rgaa_analysis::Preuve>> {
+    if !plugin.models_optional() {
+        for model in plugin.models() {
+            rgaa_analysis::models::ensure_present(plugin.id(), model)?;
+        }
+    }
+    let options: rgaa_analysis::PluginOptions =
+        serde_json::from_value(options.clone()).map_err(|error| {
+            rgaa_analysis::analysis_error(
+                plugin.id(),
+                format!("options de plugin invalides : {error}"),
+            )
+        })?;
+    let capture = rgaa_analysis::PageCapture {
+        url,
+        dom_snapshot,
+        ax_tree: Some(ax_tree),
+        screenshot: Some(screenshot),
+        dpr,
+        resources,
+        lang_declared,
+    };
+    plugin.analyze(&capture, &options).await
 }
 
 pub struct LazyObscuraBridge {
@@ -453,6 +735,19 @@ impl LazyObscuraBridge {
         })?;
         self.started.store(true, Ordering::Release);
         Ok(())
+    }
+
+    async fn capture_analysis_page(
+        &self,
+        url: &str,
+    ) -> Result<rgaa_obscura::AnalysisPageCapture, McpFailure> {
+        self.ensure_started().await?;
+        self.bridge
+            .lock()
+            .await
+            .capture_analysis_page(url)
+            .await
+            .map_err(classify_obscura_error)
     }
 }
 
@@ -586,11 +881,13 @@ impl AuditOrchestrationService for OrchestrationService {
         &self,
         url: &str,
         config: &CrawlConfig,
+        audit_type: AuditType,
     ) -> std::pin::Pin<
         Box<dyn std::future::Future<Output = Result<rgaa_core::AuditResult, String>> + Send + '_>,
     > {
         let url = url.to_string();
-        let config = config.clone();
+        let mut config = config.clone();
+        config.audit_type = audit_type;
         Box::pin(async move { self.orchestrator.run_crawl_and_audit(&url, &config).await })
     }
 }
@@ -644,10 +941,12 @@ pub struct ToolServer {
     guided_service: Arc<dyn GuidedService>,
     audit_service: Arc<dyn AuditOrchestrationService>,
     storage_service: Arc<dyn AuditStorageService>,
+    analysis_service: Arc<dyn AnalysisService>,
+    license: Arc<LicenseGate>,
 }
 
 impl ToolServer {
-    pub const fn tool_names() -> [&'static str; 9] {
+    pub const fn tool_names() -> [&'static str; 12] {
         [
             "analyze",
             "remediate",
@@ -658,6 +957,9 @@ impl ToolServer {
             "lint_static",
             "source_map",
             "verify_fix",
+            "get_test_methodology",
+            "list_analysis_plugins",
+            "run_analysis_plugin",
         ]
     }
 
@@ -668,13 +970,92 @@ impl ToolServer {
         audit: Arc<dyn AuditOrchestrationService>,
         storage: Arc<dyn AuditStorageService>,
     ) -> Self {
+        Self::new_with_analysis(
+            analyze,
+            remediation,
+            guided,
+            audit,
+            storage,
+            Arc::new(RegistryAnalysisService::new()),
+        )
+    }
+
+    pub fn new_with_analysis(
+        analyze: Arc<dyn AnalyzeService>,
+        remediation: Arc<dyn RemediationService>,
+        guided: Arc<dyn GuidedService>,
+        audit: Arc<dyn AuditOrchestrationService>,
+        storage: Arc<dyn AuditStorageService>,
+        analysis: Arc<dyn AnalysisService>,
+    ) -> Self {
         Self {
             analyze_service: analyze,
             remediation_service: remediation,
             guided_service: guided,
             audit_service: audit,
             storage_service: storage,
+            analysis_service: analysis,
+            // Local default: tier gating from the installed licence, no
+            // quota (a counter in a user-writable file is not enforceable on
+            // the user's own machine). The hosted HTTP server replaces it
+            // with a metering gate through `with_license`.
+            license: Arc::new(LicenseGate::from_env(
+                false,
+                crate::license::upgrade_url_from_env(),
+            )),
         }
+    }
+
+    /// Replaces the licence gate every tool call is checked against.
+    pub fn with_license(mut self, gate: Arc<LicenseGate>) -> Self {
+        self.license = gate;
+        self
+    }
+
+    pub fn license(&self) -> &Arc<LicenseGate> {
+        &self.license
+    }
+
+    /// The licence decision for one call of `tool`. Consumes quota when the
+    /// tool is metered and the call is admitted; a refusal consumes nothing.
+    ///
+    /// The tool methods call this themselves, so call it directly only to
+    /// ask, never before calling a tool (that would meter twice).
+    pub fn check_tool(&self, tool: &str) -> Option<LicenseOutcome> {
+        let (feature, cost) = match tool_license(tool)? {
+            ToolLicense::Exempt => return Some(LicenseOutcome::Exempt),
+            ToolLicense::Access(feature) => (feature, 0),
+            ToolLicense::Metered(feature, units) => (feature, units),
+        };
+        Some(match self.license.check(feature, cost) {
+            Ok(admission) => LicenseOutcome::Admitted(admission),
+            Err(denial) => LicenseOutcome::Denied(denial),
+        })
+    }
+
+    /// The check at the top of every tool method.
+    fn admit(&self, tool: &'static str) -> Result<(), ErrorData> {
+        let Some(outcome) = self.check_tool(tool) else {
+            // A tool without a licence class is a wiring bug: refuse rather
+            // than run it unmetered.
+            return Err(
+                McpFailure::policy(format!("no licence class for tool `{tool}`")).into_error_data(),
+            );
+        };
+        let refused = match &outcome {
+            LicenseOutcome::Denied(denial) => {
+                tracing::info!(
+                    tool,
+                    code = denial.error.code(),
+                    tier = %denial.tier,
+                    "licence refused tool call"
+                );
+                Some(denial_error_data(denial))
+            }
+            LicenseOutcome::Exempt | LicenseOutcome::Admitted(_) => None,
+        };
+        crate::license::record(outcome);
+        refused.map_or(Ok(()), Err)
     }
 }
 
@@ -725,6 +1106,7 @@ impl ToolServer {
         &self,
         request: rmcp::handler::server::wrapper::Parameters<AnalyzeRequest>,
     ) -> Result<rmcp::handler::server::wrapper::Json<AnalyzeResponse>, ErrorData> {
+        self.admit("analyze")?;
         let domain = request.0.to_domain().map_err(McpFailure::into_error_data)?;
         let result = self
             .analyze_service
@@ -750,6 +1132,7 @@ impl ToolServer {
         &self,
         request: rmcp::handler::server::wrapper::Parameters<RemediationRequest>,
     ) -> Result<rmcp::handler::server::wrapper::Json<RemediationResponse>, ErrorData> {
+        self.admit("remediate")?;
         let inputs = request.0.issues;
         RemediationRequest::validate_issue_count(inputs.len())
             .map_err(McpFailure::into_error_data)?;
@@ -774,6 +1157,7 @@ impl ToolServer {
         &self,
         request: rmcp::handler::server::wrapper::Parameters<GuidedTestRequest>,
     ) -> Result<rmcp::handler::server::wrapper::Json<GuidedTestResponse>, ErrorData> {
+        self.admit("igt")?;
         let test: rgaa_obscura::GuidedTest = request.0.test.into();
         let result = self
             .guided_service
@@ -787,17 +1171,18 @@ impl ToolServer {
 
     #[tool(
         name = "audit_url",
-        description = "Run a full RGAA audit on a URL using the orchestrator pipeline. Returns a summary (taux_global, etat_conformite) and sampled_page_urls. IMPORTANT: This returns a summary only — for per-criterion details with evidence, use the `analyze` tool on URLs from sampled_page_urls."
+        description = "Run an RGAA audit on a URL using the orchestrator pipeline. `audit_type` selects the scope: rapide (25 criteria), complementaire (50) or complet (106, the default). Only in-scope criteria are evaluated — a rapide audit makes no LLM call for the other 81. Returns a summary (audit_type, taux_global, etat_conformite) and sampled_page_urls. A rapide audit never yields a conformity declaration. IMPORTANT: This returns a summary only — for per-criterion details with evidence, use the `analyze` tool on URLs from sampled_page_urls."
     )]
     pub async fn audit_url(
         &self,
         request: rmcp::handler::server::wrapper::Parameters<AuditUrlInput>,
     ) -> Result<rmcp::handler::server::wrapper::Json<AuditUrlResult>, ErrorData> {
+        self.admit("audit_url")?;
         let input = request.0;
         let config = input.config.unwrap_or_default().into();
         let result = self
             .audit_service
-            .run_audit(&input.url, &config)
+            .run_audit(&input.url, &config, input.audit_type)
             .await
             .map_err(|e| McpFailure::execution(e).into_error_data())?;
         Ok(rmcp::handler::server::wrapper::Json(AuditUrlResult::from(
@@ -813,6 +1198,7 @@ impl ToolServer {
         &self,
         request: rmcp::handler::server::wrapper::Parameters<GetAuditInput>,
     ) -> Result<rmcp::handler::server::wrapper::Json<Option<AuditResultDto>>, ErrorData> {
+        self.admit("get_audit_result")?;
         let result = self
             .storage_service
             .get_audit(&request.0.audit_id)
@@ -831,6 +1217,7 @@ impl ToolServer {
         &self,
         request: rmcp::handler::server::wrapper::Parameters<SourceMapRequest>,
     ) -> Result<rmcp::handler::server::wrapper::Json<SourceMapResponse>, ErrorData> {
+        self.admit("source_map")?;
         let request = request.0;
         SourceMapRequest::validate_finding_count(request.findings.len())
             .map_err(McpFailure::into_error_data)?;
@@ -858,6 +1245,7 @@ impl ToolServer {
         &self,
         request: rmcp::handler::server::wrapper::Parameters<VerifyFixRequest>,
     ) -> Result<rmcp::handler::server::wrapper::Json<VerifyFixResponse>, ErrorData> {
+        self.admit("verify_fix")?;
         let input = request.0;
         if input.files.is_empty() || input.files.len() > MAX_FILES {
             return Err(McpFailure::invalid(format!(
@@ -953,6 +1341,7 @@ impl ToolServer {
     pub fn list_criteria(
         &self,
     ) -> Result<rmcp::handler::server::wrapper::Json<ListCriteriaResponse>, ErrorData> {
+        self.admit("list_criteria")?;
         let criteria = rgaa_core::RgaaCriteria::all()
             .iter()
             .map(|c| CriterionDto {
@@ -967,6 +1356,61 @@ impl ToolServer {
     }
 
     #[tool(
+        name = "get_test_methodology",
+        description = "Return the official RGAA test method for one test key (e.g. \"1.2.3\"): the numbered verification steps from RGAA/methodologies.json (DISIC/accessibilite.numerique.gouv.fr, pinned commit). Skills cite this instead of describing a method from memory. Returns `methodology: null` when the key is not an RGAA 4.1.2 test."
+    )]
+    pub fn get_test_methodology(
+        &self,
+        request: rmcp::handler::server::wrapper::Parameters<GetTestMethodologyRequest>,
+    ) -> Result<rmcp::handler::server::wrapper::Json<GetTestMethodologyResponse>, ErrorData> {
+        let test = request.0.test;
+        let methodology = rgaa_core::RgaaMethodologies::get(&test);
+        Ok(rmcp::handler::server::wrapper::Json(
+            GetTestMethodologyResponse {
+                test,
+                methodology: methodology.map(|steps| steps.to_string()),
+                source: format!(
+                    "RGAA/methodologies.json @ DISIC/accessibilite.numerique.gouv.fr commit {}",
+                    rgaa_core::METHODOLOGIES_COMMIT
+                ),
+            },
+        ))
+    }
+
+    #[tool(
+        name = "list_analysis_plugins",
+        description = "List compiled analysis plugins with their versions, RGAA tests, required models and presence. Sidecars show their exact command and executable digest. Plugins produce proofs, never statuses."
+    )]
+    pub fn list_analysis_plugins(
+        &self,
+    ) -> Result<rmcp::handler::server::wrapper::Json<ListAnalysisPluginsResponse>, ErrorData> {
+        Ok(rmcp::handler::server::wrapper::Json(
+            ListAnalysisPluginsResponse {
+                plugins: self.analysis_service.list(),
+            },
+        ))
+    }
+
+    #[tool(
+        name = "run_analysis_plugin",
+        description = "Run one analysis plugin on a URL and return its Preuve values (measurements, artefacts, hashes). No status or verdict is returned: the orchestrator and a human reviewer decide (R-P1)."
+    )]
+    pub async fn run_analysis_plugin(
+        &self,
+        request: rmcp::handler::server::wrapper::Parameters<RunAnalysisPluginInput>,
+    ) -> Result<rmcp::handler::server::wrapper::Json<RunAnalysisPluginResponse>, ErrorData> {
+        let input = request.0;
+        let preuves = self
+            .analysis_service
+            .run(&input.url, &input.plugin, &input.options)
+            .await
+            .map_err(McpFailure::into_error_data)?;
+        Ok(rmcp::handler::server::wrapper::Json(
+            RunAnalysisPluginResponse { preuves },
+        ))
+    }
+
+    #[tool(
         name = "lint_static",
         description = "Lint HTML, JSX/TSX or Vue source for accessibility defects without a browser: missing img alt, unlabelled form controls, nameless buttons and links. Returns line/column, rule, severity and a fix hint per finding, against a selectable profile (rgaa-4.1, wcag-2.1-aa, section-508). Sub-millisecond per file, so it suits an edit loop — it is a first pass over source, NOT a conformance verdict: use `analyze` on a rendered page for that. Pass `source_files` to have the files read from disk and findings mapped onto their real paths."
     )]
@@ -974,6 +1418,7 @@ impl ToolServer {
         &self,
         request: rmcp::handler::server::wrapper::Parameters<LintStaticRequest>,
     ) -> Result<rmcp::handler::server::wrapper::Json<LintStaticResponse>, ErrorData> {
+        self.admit("lint_static")?;
         let report = request.0.run().map_err(McpFailure::into_error_data)?;
         Ok(rmcp::handler::server::wrapper::Json(report))
     }
@@ -985,6 +1430,83 @@ impl ServerHandler for ToolServer {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct CaptureProbe;
+
+    #[async_trait::async_trait]
+    impl rgaa_analysis::AnalysisPlugin for CaptureProbe {
+        fn id(&self) -> &'static str {
+            "capture-probe"
+        }
+        fn version(&self) -> &'static str {
+            "test"
+        }
+        fn tests(&self) -> &'static [&'static str] {
+            &["1.1.1"]
+        }
+
+        async fn analyze(
+            &self,
+            page: &rgaa_analysis::PageCapture<'_>,
+            _options: &rgaa_analysis::PluginOptions,
+        ) -> rgaa_analysis::Result<Vec<rgaa_analysis::Preuve>> {
+            Ok(vec![rgaa_analysis::Preuve {
+                plugin: self.id().to_owned(),
+                version_plugin: self.version().to_owned(),
+                version_modele: None,
+                tests: vec!["1.1.1".into()],
+                sujet: rgaa_analysis::Subject::Page,
+                portee: rgaa_analysis::Portee::Mesuree,
+                mesures: serde_json::json!({
+                    "dom": page.dom_snapshot.json,
+                    "ax_nodes": page.ax_tree.map(|tree| tree.nodes.len()),
+                    "screenshot": page.screenshot.map(|image| [image.width, image.height]),
+                    "dpr": page.dpr,
+                    "lang": page.lang_declared,
+                }),
+                indice: None,
+                artefacts: Vec::new(),
+                empreinte_entree: "captured-page".into(),
+            }])
+        }
+    }
+
+    #[tokio::test]
+    async fn plugin_receives_the_populated_browser_capture() {
+        let dom = rgaa_analysis::DomSnapshot::new(
+            r#"{"page":{"contenu_principal":"texte de la page"},"texts":[{"target":"p#real"}]}"#,
+        );
+        let ax = rgaa_analysis::AxTree {
+            nodes: vec![rgaa_analysis::AxNode {
+                role: "paragraph".into(),
+                name: "texte de la page".into(),
+            }],
+        };
+        let screenshot = rgaa_analysis::RgbaImage {
+            width: 2,
+            height: 1,
+            pixels: vec![1, 2, 3, 255, 4, 5, 6, 255],
+        };
+        let proofs = run_analysis_on_capture(
+            &CaptureProbe,
+            "https://example.test/page",
+            &serde_json::json!({}),
+            &dom,
+            &ax,
+            &screenshot,
+            2.0,
+            Some("fr"),
+            &rgaa_analysis::NoopResourceFetcher,
+        )
+        .await
+        .expect("plugin runs on the supplied capture");
+
+        assert_eq!(proofs[0].mesures["dom"], dom.json);
+        assert_eq!(proofs[0].mesures["ax_nodes"], 1);
+        assert_eq!(proofs[0].mesures["screenshot"], serde_json::json!([2, 1]));
+        assert_eq!(proofs[0].mesures["dpr"], 2.0);
+        assert_eq!(proofs[0].mesures["lang"], "fr");
+    }
 
     #[test]
     fn redaction_covers_multiple_occurrences() {

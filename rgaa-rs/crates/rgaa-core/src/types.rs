@@ -1,5 +1,15 @@
 use serde::{Deserialize, Serialize};
 
+use crate::AuditType;
+
+/// URL réservée à la page virtuelle des éléments transverses (ticket #429).
+/// Ce n'est pas une URL navigable : c'est la clé de la page dans le rapport.
+pub const TRANSVERSE_PAGE_URL: &str = "transverses";
+
+/// Source d'un résultat de page qui renvoie à la page transverses : la preuve
+/// et la décision vivent sur cette dernière, une seule fois pour l'échantillon.
+pub const TRANSVERSE_REFERENCE_SOURCE: &str = "transverse-reference";
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Classification {
     Deterministe,
@@ -277,6 +287,54 @@ pub struct Violation {
     pub impact: String,
     pub description: String,
     pub nodes_affected: usize,
+    /// Affected-node evidence retained by mechanisms that cap findings for human
+    /// review.
+    ///
+    /// Empty for mechanisms that only report a count and for persisted results
+    /// created before this field existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<serde_json::Value>,
+}
+
+/// Criteria whose statement is about an "ensemble de pages" (RGAA 12.1-12.5): they
+/// cannot be decided on one page and are evaluated once at site level (#269).
+pub const SITE_LEVEL_CRITERIA: &[&str] = &["12.1", "12.2", "12.3", "12.4", "12.5"];
+
+/// Justification of a site criterion for which no comparison mechanism exists yet.
+pub const SITE_LEVEL_NOT_EVALUATED: &str = "non évalué au niveau site";
+
+/// Justification when fewer than two pages can be compared.
+pub const SITE_LEVEL_TOO_FEW_PAGES: &str = "moins de deux pages comparables";
+
+/// Pages with the site-level criteria put back on each of them, for computations that
+/// are defined over every catalog criterion per page (coverage metrics, completeness).
+/// A criterion a page already carries is left as it is.
+#[must_use]
+pub fn pages_with_site_criteria(
+    pages: &[PageResult],
+    site_criteria: &[CriterionResult],
+) -> Vec<PageResult> {
+    pages
+        .iter()
+        .map(|page| {
+            let mut page = page.clone();
+            for site in site_criteria {
+                if !page
+                    .criteria
+                    .iter()
+                    .any(|c| c.criterion_id == site.criterion_id)
+                {
+                    page.criteria.push(site.clone());
+                }
+            }
+            page
+        })
+        .collect()
+}
+
+#[must_use]
+pub fn is_site_level_criterion(criterion_id: &str) -> bool {
+    SITE_LEVEL_CRITERIA.contains(&criterion_id)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -293,6 +351,11 @@ pub struct AuditResult {
     pub audit_id: String,
     pub url: String,
     pub pages: Vec<PageResult>,
+    /// Criteria whose RGAA statement concerns a "set of pages" (see
+    /// [`SITE_LEVEL_CRITERIA`]): decided once for the whole site and removed from
+    /// every page's `criteria`, so they are counted once in totals and rates.
+    #[serde(default)]
+    pub site_criteria: Vec<CriterionResult>,
     pub total_criteria: usize,
     pub passed: usize,
     pub failed: usize,
@@ -316,6 +379,10 @@ pub struct AuditResult {
     /// True only after every page and criterion passes the completion gate.
     #[serde(default)]
     pub audit_complete: bool,
+    /// Scope of the audit. Persisted results written before this field existed
+    /// are full 106-criterion audits.
+    #[serde(default)]
+    pub audit_type: AuditType,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -324,6 +391,9 @@ pub struct CrawlConfig {
     pub max_depth: u32,
     pub respect_robots: bool,
     pub sample_mode: bool,
+    /// Which criteria the orchestrator is allowed to evaluate.
+    #[serde(default)]
+    pub audit_type: AuditType,
 }
 
 impl Default for CrawlConfig {
@@ -333,6 +403,7 @@ impl Default for CrawlConfig {
             max_depth: 5,
             respect_robots: true,
             sample_mode: true,
+            audit_type: AuditType::Complet,
         }
     }
 }
@@ -384,6 +455,16 @@ mod tests {
         assert_eq!(decoded.review_reason, None);
         assert_eq!(decoded.verified_status, None);
         assert!(decoded.review_events.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_violation_json_without_nodes_still_loads() -> serde_json::Result<()> {
+        let decoded: Violation = serde_json::from_str(
+            r#"{"rule_id":"image-alt","impact":"critical","description":"Missing alt","nodes_affected":1}"#,
+        )?;
+        assert_eq!(decoded.nodes_affected, 1);
+        assert!(decoded.nodes.is_empty());
         Ok(())
     }
 

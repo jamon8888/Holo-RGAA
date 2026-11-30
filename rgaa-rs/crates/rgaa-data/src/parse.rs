@@ -127,7 +127,7 @@ pub fn load_existing_mapping() -> HashMap<String, Vec<String>> {
         vec!["color-contrast".into(), "image-alt".into()],
     );
     m.insert("10.11".into(), vec!["reflow".into()]);
-    m.insert("10.12".into(), vec!["text-spacing".into()]);
+    m.insert("10.12".into(), vec!["avoid-inline-spacing".into()]);
     m.insert(
         "10.13".into(),
         vec!["focus-visible".into(), "keyboard".into()],

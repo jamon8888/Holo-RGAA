@@ -7,14 +7,15 @@ the overall status ``fail``.
 
 from __future__ import annotations
 
+import re
 import sys
 from typing import TYPE_CHECKING
 
 from .agents import AGENTS, FALLBACK_MODE, detect_cli, resolve_config_path
 from .merge import ConfigError, entry_satisfied, loads_json_config, parse_toml, toml_lookup
 from .version import (
-    BASEMIND_EXACT,
-    BASEMIND_EXACT_STR,
+    BASEMIND_MIN,
+    BASEMIND_MIN_STR,
     ORCA_MIN,
     ORCA_MIN_STR,
     __version__,
@@ -64,7 +65,10 @@ def _version_check(
         result["status"] = "version_mismatch"
     if exact is not None and _pad(version, len(exact)) != _pad(exact, len(exact)):
         result["status"] = "version_mismatch"
-        result["detail"] = f"validated against basemind {BASEMIND_EXACT_STR}"
+    # A prerelease (0.33.0-rc1) is not the stable release its numbers name.
+    if re.search(r"\d+\.\d+(?:\.\d+)?-[0-9A-Za-z]", combined):
+        result["status"] = "version_mismatch"
+        result["detail"] = f"prerelease build: {combined[:200]}"
     return result
 
 
@@ -102,7 +106,7 @@ def _integration(spec, basemind_available: bool) -> dict:
 
 def doctor(runner: "Runner") -> dict:
     """Build the full read-only doctor report."""
-    basemind = _version_check(runner, ["basemind", "--version"], exact=BASEMIND_EXACT)
+    basemind = _version_check(runner, ["basemind", "--version"], minimum=BASEMIND_MIN)
     orca = _version_check(runner, ["orca", "--version"], minimum=ORCA_MIN)
     python_version = sys.version_info[:3]
     python = {
@@ -133,6 +137,8 @@ def doctor(runner: "Runner") -> dict:
             counts["ok"] += 1
         elif integration["status"] == "needs_bootstrap":
             counts["needs_bootstrap"] += 1
+            if cli["status"] != "not_installed":
+                counts["warnings"] += 1  # an installed agent not wired to basemind
         elif integration["status"] in ("config_error", "not_installed"):
             counts["warnings"] += 1
 
@@ -155,7 +161,7 @@ def doctor(runner: "Runner") -> dict:
         "status": overall,
         "required": {
             **required,
-            "basemind": {**basemind, "expected": BASEMIND_EXACT_STR},
+            "basemind": {**basemind, "minimum": BASEMIND_MIN_STR},
             "orca": {**orca, "minimum": ORCA_MIN_STR},
         },
         "agents": agents,

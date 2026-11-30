@@ -9,8 +9,10 @@ from pathlib import Path
 from unittest import mock
 
 from agent_harness.merge import (
+    ConfigConflict,
     ConfigError,
     backup_and_write,
+    sha256_file,
     entry_satisfied,
     loads_json_config,
     merge_json_config,
@@ -34,6 +36,14 @@ class JsonHelpersTests(unittest.TestCase):
         self.assertIn("https://x/y//z", stripped)
         self.assertNotIn("block", stripped)
         self.assertEqual(loads_json_config(text, jsonc=True)["n"], 1)
+
+    def test_unterminated_block_comment_is_rejected(self):
+        with self.assertRaises(ConfigError):
+            loads_json_config('{"mcpServers": {"basemind": {}}} /* open', jsonc=True)
+
+    def test_unexpected_container_shape_is_not_overwritten(self):
+        with self.assertRaises(ConfigError):
+            merge_json_config('{"mcpServers": ["keep me"]}', "mcpServers", CLAUDE_ENTRY)
 
     def test_strip_trailing_commas(self):
         self.assertEqual(strip_trailing_commas('{"a":1,}'), '{"a":1}')
@@ -101,7 +111,7 @@ command = "npx"
         self.assertEqual(parsed["mcp_servers"]["basemind"], CODEX_ENTRY)
         self.assertEqual(parsed["mcp_servers"]["exa"]["command"], "npx")
 
-    def test_merge_toml_updates_wrong_entry_and_drops_subtables(self):
+    def test_merge_toml_updates_wrong_entry_and_keeps_subtables(self):
         text = (
             "[mcp_servers.basemind]\ncommand = \"old\"\n"
             "[mcp_servers.basemind.env]\nTOKEN = \"x\"\n"
@@ -110,9 +120,35 @@ command = "npx"
         merged = merge_toml_config(text, "mcp_servers.basemind", CODEX_ENTRY)
         assert merged is not None
         parsed = parse_toml(merged)
-        self.assertEqual(parsed["mcp_servers"]["basemind"], CODEX_ENTRY)
-        self.assertNotIn("env", parsed["mcp_servers"]["basemind"])
+        self.assertEqual(parsed["mcp_servers"]["basemind"], {**CODEX_ENTRY, "env": {"TOKEN": "x"}})
         self.assertIn("exa", parsed["mcp_servers"])
+
+    def test_merge_toml_keeps_user_fields_of_the_managed_table(self):
+        text = '[mcp_servers.basemind]\ncommand = "old"\ncwd = "/srv"\nstartup_timeout_sec = 30\n'
+        parsed = parse_toml(merge_toml_config(text, "mcp_servers.basemind", CODEX_ENTRY))
+        self.assertEqual(parsed["mcp_servers"]["basemind"], {**CODEX_ENTRY, "cwd": "/srv", "startup_timeout_sec": 30})
+
+    def test_merge_toml_stops_at_a_following_array_of_tables(self):
+        text = '[mcp_servers.basemind]\ncommand = "old"\n[[skills.config]]\nname = "a"\n'
+        parsed = parse_toml(merge_toml_config(text, "mcp_servers.basemind", CODEX_ENTRY))
+        self.assertEqual(parsed["skills"]["config"], [{"name": "a"}])
+
+    def test_merge_toml_replaces_a_quoted_inline_entry(self):
+        text = '[mcp_servers]\n"basemind" = { command = "old" }\n'
+        parsed = parse_toml(merge_toml_config(text, "mcp_servers.basemind", CODEX_ENTRY))
+        self.assertEqual(parsed["mcp_servers"]["basemind"], CODEX_ENTRY)
+
+    def test_merge_toml_refuses_shapes_it_cannot_rewrite(self):
+        for text in (
+            '[[mcp_servers.basemind]]\ncommand = "old"\n',
+            '[mcp_servers]\nbasemind.command = "old"\n',
+        ):
+            with self.subTest(text=text), self.assertRaises(ConfigError):
+                merge_toml_config(text, "mcp_servers.basemind", CODEX_ENTRY)
+
+    def test_merge_toml_creates_an_empty_config(self):
+        parsed = parse_toml(merge_toml_config("", "mcp_servers.basemind", CODEX_ENTRY))
+        self.assertEqual(parsed["mcp_servers"]["basemind"], CODEX_ENTRY)
 
     def test_merge_toml_idempotent(self):
         self.assertIsNone(merge_toml_config(self.BASE, "mcp_servers.basemind", CODEX_ENTRY))
@@ -161,6 +197,38 @@ class SafeWriteTests(TempEnvTestCase):
         self.assertNotEqual(first, second)
         self.assertEqual(Path(first).read_text(), "v0\n")
         self.assertEqual(Path(second).read_text(), "v1\n")
+
+
+    def test_planned_write_refuses_a_concurrent_edit(self):
+        path = self.root / "config.json"
+        path.write_text("planned\n", encoding="utf-8")
+        planned = sha256_file(path)
+        path.write_text("edited by someone else\n", encoding="utf-8")
+        with self.assertRaises(ConfigConflict):
+            backup_and_write(path, "ours\n", expected_sha256=planned)
+        self.assertEqual(path.read_text(), "edited by someone else\n")
+
+    def test_planned_creation_refuses_a_file_that_appeared(self):
+        path = self.root / "config.json"
+        path.write_text("created meanwhile\n", encoding="utf-8")
+        with self.assertRaises(ConfigConflict):
+            backup_and_write(path, "ours\n", expected_sha256=None)
+        self.assertEqual(path.read_text(), "created meanwhile\n")
+
+    def test_planned_creation_writes_an_absent_file(self):
+        path = self.root / "sub" / "config.json"
+        self.assertIsNone(backup_and_write(path, "ours\n", expected_sha256=None))
+        self.assertEqual(path.read_text(), "ours\n")
+
+    def test_symlinked_config_is_written_through(self):
+        target = self.root / "dotfiles" / "config.json"
+        target.parent.mkdir()
+        target.write_text("old\n", encoding="utf-8")
+        link = self.root / "config.json"
+        link.symlink_to(target)
+        backup_and_write(link, "new\n")
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(target.read_text(), "new\n")
 
 
 if __name__ == "__main__":

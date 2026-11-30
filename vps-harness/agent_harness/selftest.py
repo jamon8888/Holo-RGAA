@@ -80,7 +80,8 @@ def run_self_test(agent_id: str, runner: "Runner", prover: Prover | None = None)
         except Exception as exc:  # a broken prover is not proof either
             proof = {"proven": False, "error": f"prover raised {type(exc).__name__}: {exc}"}
 
-    proven = bool(proof and proof.get("proven") is True)
+    # The prover contract requires evidence; a bare `proven: true` proves nothing.
+    proven = bool(proof and proof.get("proven") is True and proof.get("evidence"))
     if proven:
         status = "ok"
         message = f"Live proof for {spec.label} succeeded."

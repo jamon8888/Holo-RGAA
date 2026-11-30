@@ -51,9 +51,17 @@ def setup_repo(root: str, runner: "Runner") -> dict:
     else:
         checks.append(_check("root_exists", False, f"not a directory: {resolved}"))
 
-    code, out, err = runner.run(["git", "-C", str(resolved), "rev-parse", "--is-inside-work-tree"])
-    is_git = code == 0 and out.strip() == "true"
-    checks.append(_check("git_worktree", is_git, "git worktree detected" if is_git else (err.strip() or out.strip() or "not a git worktree")))
+    # The root must be the worktree's top level, not a directory nested inside it.
+    code, out, err = runner.run(["git", "-C", str(resolved), "rev-parse", "--show-toplevel"])
+    toplevel = Path(out.strip()).resolve() if code == 0 and out.strip() else None
+    is_git = toplevel == resolved
+    if is_git:
+        git_detail = "git worktree root detected"
+    elif toplevel is not None:
+        git_detail = f"not the worktree root; the root is {toplevel}"
+    else:
+        git_detail = err.strip() or out.strip() or "not a git worktree"
+    checks.append(_check("git_worktree", is_git, git_detail))
 
     code, out, err = runner.run(["basemind", "--version"])
     basemind_ok = code == 0

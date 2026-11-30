@@ -58,6 +58,13 @@ class SetupTests(unittest.TestCase):
         self.assertIn("admin", detail)
         self.assertIn("workspace", detail)
 
+    def test_nested_directory_is_not_a_repository_root(self):
+        nested = Path(self.root) / "sub"
+        nested.mkdir()
+        self.runner.programs["git"] = (0, str(Path(self.root).resolve()) + "\n", "")
+        report = setup_repo(str(nested), self.runner)
+        self.assertEqual(self.by_name(report, "git_worktree")["status"], "fail")
+
     def test_non_git_root_fails_closed(self):
         self.runner.programs["git"] = (1, "", "fatal: not a git repository")
         report = setup_repo(self.root, self.runner)

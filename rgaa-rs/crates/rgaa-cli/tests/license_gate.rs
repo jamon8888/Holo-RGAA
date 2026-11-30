@@ -177,7 +177,6 @@ async fn dispatch_refuses_before_running_the_command() {
             config: None,
             output: None,
             format: None,
-            audit_id: None,
             log_file: None,
         },
         issues: "/nonexistent/issues.json".into(),

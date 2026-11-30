@@ -10,6 +10,32 @@ const HTML_TRUNCATE_LEN: usize = 50_000;
 /// Broadcast channel capacity for `Website::subscribe` — increased to handle
 /// faster producers without lagging. Use larger buffer for concurrent crawls.
 const SUBSCRIBE_CAPACITY: usize = 64;
+/// A crawl with no caller-supplied budget still needs one: an unbounded
+/// crawl can hold the tool (and the agent waiting on it) forever.
+const DEFAULT_CRAWL_TIMEOUT: Duration = Duration::from_secs(60);
+/// Slack above the crawl's own budget for the outer guard, which also
+/// covers a single connect that ignores the internal timeout.
+const OUTER_TIMEOUT_SLACK: Duration = Duration::from_secs(5);
+
+/// Truncates at the last UTF-8 character boundary at or before `max`, never
+/// in the middle of a multi-byte character. The second field reports whether
+/// anything was cut off.
+fn truncate_utf8(input: &str, max: usize) -> (&str, bool) {
+    if input.len() <= max {
+        return (input, false);
+    }
+    let mut end = max;
+    while end > 0 && !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    (&input[..end], true)
+}
+
+fn crawl_budget(args: &CrawlSiteArgs) -> Duration {
+    args.crawl_timeout_ms
+        .map(Duration::from_millis)
+        .unwrap_or(DEFAULT_CRAWL_TIMEOUT)
+}
 
 /// True when `url` matches any blacklist pattern (plain substring match).
 fn is_blacklisted(url: &str, patterns: &[String]) -> bool {
@@ -54,7 +80,7 @@ impl PortableTool for SpiderTool {
         let max_pages = args.max_pages.unwrap_or(20);
         let max_depth = args.max_depth.unwrap_or(3);
         let respect_robots = args.respect_robots_txt.unwrap_or(true);
-        let crawl_timeout = args.crawl_timeout_ms.map(Duration::from_millis);
+        let crawl_timeout = crawl_budget(&args);
 
         let mut website = Website::new(&args.url);
         website
@@ -72,9 +98,8 @@ impl PortableTool for SpiderTool {
         if let Some(timeout_ms) = args.request_timeout_ms {
             website.with_request_timeout(Some(Duration::from_millis(timeout_ms)));
         }
-        if let Some(timeout) = crawl_timeout {
-            website.with_crawl_timeout(Some(timeout));
-        }
+        // Always set a budget — the default when the caller supplies none.
+        website.with_crawl_timeout(Some(crawl_timeout));
         if let Some(retry) = args.retry_budget {
             website.with_retry(retry);
         }
@@ -119,12 +144,9 @@ impl PortableTool for SpiderTool {
                         }
                         if pages.len() < max_pages as usize {
                             let raw_html = page.get_html();
-                            let truncated = raw_html.len() > HTML_TRUNCATE_LEN;
-                            let html = if truncated {
-                                raw_html[..HTML_TRUNCATE_LEN].to_string()
-                            } else {
-                                raw_html
-                            };
+                            let (html, truncated) =
+                                truncate_utf8(raw_html.as_ref(), HTML_TRUNCATE_LEN);
+                            let html = html.to_string();
                             pages.push(PageSummary {
                                 url,
                                 html,
@@ -152,9 +174,11 @@ impl PortableTool for SpiderTool {
         // stop at the budget, but an outer timeout guarantees this call never
         // hangs the caller even if that internal timeout is bypassed (e.g. a
         // single pathological connect that ignores it).
-        let outer_budget = crawl_timeout.map(|t| t + Duration::from_secs(5));
-        let (timed_out, blocked_count) = if let Some(budget) = outer_budget {
-            match tokio::time::timeout(budget, futures::future::join(drain, crawl_handle)).await {
+        let outer_budget = crawl_timeout + OUTER_TIMEOUT_SLACK;
+        let (timed_out, blocked_count) =
+            match tokio::time::timeout(outer_budget, futures::future::join(drain, crawl_handle))
+                .await
+            {
                 Ok((_, Ok(blocked_by_robots))) => (false, blocked_by_robots),
                 Ok((_, Err(_join_err))) => (false, 0),
                 Err(_elapsed) => {
@@ -165,11 +189,7 @@ impl PortableTool for SpiderTool {
                     crawl_abort.abort();
                     (true, 0)
                 }
-            }
-        } else {
-            let (_, joined) = futures::future::join(drain, crawl_handle).await;
-            (false, joined.unwrap_or(0))
-        };
+            };
 
         let duration_ms = start.elapsed().as_millis() as u64;
 
@@ -208,5 +228,47 @@ mod tests {
     #[test]
     fn empty_blacklist_matches_nothing() {
         assert!(!is_blacklisted("https://example.com/admin", &[]));
+    }
+
+    #[test]
+    fn truncation_never_splits_a_multibyte_character() {
+        // One 3-byte character per code point: cutting at an arbitrary byte
+        // would land inside a character and panic on slicing.
+        let input = "é".repeat(10);
+        let (short, truncated) = truncate_utf8(&input, 5);
+        assert!(truncated);
+        assert_eq!(short, "é".repeat(1));
+        assert!(short.len() <= 5);
+        assert!(std::str::from_utf8(short.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn truncation_leaves_short_input_untouched() {
+        let input = "café";
+        let (kept, truncated) = truncate_utf8(input, HTML_TRUNCATE_LEN);
+        assert_eq!(kept, input);
+        assert!(!truncated);
+    }
+
+    #[test]
+    fn a_missing_crawl_budget_uses_the_default_and_an_explicit_one_wins() {
+        let args = CrawlSiteArgs {
+            url: "https://example.test".to_string(),
+            max_pages: None,
+            max_depth: None,
+            respect_robots_txt: None,
+            concurrency_limit: None,
+            request_delay_ms: None,
+            request_timeout_ms: None,
+            crawl_timeout_ms: None,
+            retry_budget: None,
+            url_blacklist: None,
+        };
+        assert_eq!(crawl_budget(&args), DEFAULT_CRAWL_TIMEOUT);
+        let args = CrawlSiteArgs {
+            crawl_timeout_ms: Some(1_234),
+            ..args
+        };
+        assert_eq!(crawl_budget(&args), Duration::from_millis(1_234));
     }
 }

@@ -83,7 +83,6 @@ fn common(format: Option<&str>, output: Option<PathBuf>) -> CommonArgs {
         config: None,
         output,
         format: format.map(str::to_string),
-        audit_id: None,
         log_file: None,
     }
 }

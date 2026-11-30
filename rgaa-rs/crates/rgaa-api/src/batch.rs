@@ -21,8 +21,9 @@ use axum::{
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
+use tokio::sync::{mpsc::error::TrySendError, Semaphore};
 
 use rgaa_core::{AuditResult, AuditType, CrawlConfig};
 use rgaa_license::{Feature, LicenseGate};
@@ -37,6 +38,14 @@ pub const BATCH_TTL_HOURS: i64 = 24;
 /// documented operating point (#42: 1000-audit batches) — a request for
 /// more would be accepted and then never finish inside its own TTL.
 pub const MAX_BATCH_URLS: usize = 1000;
+
+/// Upper bound on outcomes waiting for the store writer. The orchestrator's
+/// observer is synchronous, so it cannot await a full channel: overflow is
+/// kept in a second, equally bounded queue and the batch is marked failed if
+/// that one fills too. Without both bounds a slow database could grow one
+/// queued audit result per URL with no ceiling.
+pub const BATCH_RESULT_CHANNEL_CAPACITY: usize = 32;
+const BATCH_RESULT_OVERFLOW_CAPACITY: usize = BATCH_RESULT_CHANNEL_CAPACITY;
 
 /// Supplies "now". Injected rather than calling [`Utc::now`] directly so
 /// expiry can be tested by moving the clock instead of sleeping 24 hours.
@@ -61,6 +70,10 @@ pub enum UrlState {
 pub enum BatchState {
     Running,
     Completed,
+    /// The batch could not be settled reliably — a store write failed, the
+    /// result queue saturated, or a restart stranded it. `Failed` is never
+    /// mistaken for a successful aggregation by the results endpoint.
+    Failed,
 }
 
 /// One URL's slot in a batch. `audit_id` is the handle into the ordinary
@@ -68,6 +81,11 @@ pub enum BatchState {
 /// existing endpoints without the batch record duplicating it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UrlProgress {
+    /// Stable identity assigned from the URL's position in the submitted
+    /// list. Outcomes are recorded against this, never against a URL string
+    /// that a runner might normalise or repeat.
+    #[serde(default)]
+    pub item_id: usize,
     pub url: String,
     pub state: UrlState,
     pub audit_id: Option<String>,
@@ -88,6 +106,11 @@ pub struct BatchRecord {
     pub expires_at: DateTime<Utc>,
     pub config: CrawlConfig,
     pub urls: Vec<UrlProgress>,
+    /// Set when the batch itself could not be settled (persistence failure,
+    /// saturated result queue, restart reconciliation). Absent on healthy
+    /// batches, including legacy records written before this field existed.
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 impl BatchRecord {
@@ -109,7 +132,9 @@ impl BatchRecord {
             config,
             urls: urls
                 .into_iter()
-                .map(|url| UrlProgress {
+                .enumerate()
+                .map(|(item_id, url)| UrlProgress {
+                    item_id,
                     url,
                     state: UrlState::Pending,
                     audit_id: None,
@@ -118,6 +143,7 @@ impl BatchRecord {
                     error: None,
                 })
                 .collect(),
+            error: None,
         }
     }
 
@@ -133,11 +159,13 @@ impl BatchRecord {
             .count()
     }
 
-    /// Records one URL's outcome and promotes the batch to `Completed` once
-    /// nothing is pending. Applied inside the store's update so two audits
-    /// finishing at the same time cannot lose each other's write.
-    pub fn record_outcome(&mut self, url: &str, outcome: Result<&AuditResult, &str>) {
-        if let Some(slot) = self.urls.iter_mut().find(|u| u.url == url) {
+    /// Records one item's outcome against its stable `item_id` and promotes
+    /// the batch to `Completed` once nothing is pending. Applied inside the
+    /// store's update so two audits finishing at the same time cannot lose
+    /// each other's write. The id, rather than the URL text, is the identity:
+    /// a runner that normalises a URL still updates the right slot.
+    pub fn record_outcome(&mut self, item_id: usize, outcome: Result<&AuditResult, &str>) {
+        if let Some(slot) = self.urls.iter_mut().find(|u| u.item_id == item_id) {
             match outcome {
                 Ok(audit) => {
                     slot.state = UrlState::Completed;
@@ -156,11 +184,13 @@ impl BatchRecord {
         }
     }
 
-    /// Marks every still-pending URL failed. Needed because the orchestrator
-    /// can fail before it ever reaches the per-URL fan-out (no browser, bad
-    /// agent config): without this the batch would sit in `Running` until it
-    /// expired, with no way for a client to tell it from a slow audit.
-    fn fail_pending(&mut self, error: &str) {
+    /// Marks every still-pending URL failed and settles the batch. Needed
+    /// because the orchestrator can fail before it ever reaches the per-URL
+    /// fan-out (no browser, bad agent config): without this the batch would
+    /// sit in `Running` until it expired, with no way for a client to tell it
+    /// from a slow audit. Infrastructure failures pass `BatchState::Failed`;
+    /// ordinary run failures pass `BatchState::Completed`.
+    fn fail_pending_as(&mut self, error: &str, state: BatchState) {
         for slot in self
             .urls
             .iter_mut()
@@ -169,7 +199,18 @@ impl BatchRecord {
             slot.state = UrlState::Failed;
             slot.error = Some(error.to_string());
         }
-        self.state = BatchState::Completed;
+        self.state = state;
+        self.error = Some(error.to_string());
+    }
+
+    /// Reconciliation after a restart: a batch left `Running` has no live
+    /// task behind it, so it must never be polled as if it were still working.
+    fn reconcile_after_restart(&mut self, error: &str) -> bool {
+        if self.state != BatchState::Running {
+            return false;
+        }
+        self.fail_pending_as(error, BatchState::Failed);
+        true
     }
 }
 
@@ -205,6 +246,9 @@ pub trait BatchStore: Send + Sync {
         batch_id: &str,
         mutate: &(dyn for<'r> Fn(&'r mut BatchRecord) + Send + Sync),
     ) -> Result<(), BatchStoreError>;
+    /// All batches still marked `Running`. Used once at startup to settle
+    /// batches whose detached task died with the previous process.
+    async fn list_active(&self) -> Result<Vec<BatchRecord>, BatchStoreError>;
     /// Drops records whose `expires_at` has passed. Reclaims storage; it is
     /// not what enforces expiry — [`BatchRecord::is_expired`] is, on every
     /// read, so a batch is unreadable at T+24h whether or not a purge ran.
@@ -256,6 +300,15 @@ impl BatchStore for InMemoryBatchStore {
             }
             None => Err(BatchStoreError(format!("unknown batch {batch_id}"))),
         }
+    }
+
+    async fn list_active(&self) -> Result<Vec<BatchRecord>, BatchStoreError> {
+        Ok(self
+            .lock()
+            .values()
+            .filter(|r| r.state == BatchState::Running)
+            .cloned()
+            .collect())
     }
 
     async fn purge_expired(&self, now: DateTime<Utc>) -> Result<u64, BatchStoreError> {
@@ -345,6 +398,18 @@ impl BatchStore for PostgresBatchStore {
         Ok(())
     }
 
+    async fn list_active(&self) -> Result<Vec<BatchRecord>, BatchStoreError> {
+        // Query the JSONB document, not a gossip column: `state` lives only
+        // inside `record`, and adding a synchronised column would need a
+        // migration every time the record shape changed.
+        let rows: Vec<(sqlx::types::Json<BatchRecord>,)> =
+            sqlx::query_as("SELECT record FROM audit_batches WHERE record->>'state' = 'running'")
+                .fetch_all(&self.pool)
+                .await
+                .map_err(store_err)?;
+        Ok(rows.into_iter().map(|(r,)| r.0).collect())
+    }
+
     async fn purge_expired(&self, now: DateTime<Utc>) -> Result<u64, BatchStoreError> {
         let result = sqlx::query("DELETE FROM audit_batches WHERE expires_at <= $1")
             .bind(now)
@@ -406,6 +471,12 @@ pub struct BatchService {
     /// Meters `POST /v1/batches` at one unit per URL (#87). The route-level
     /// licence layer only checks access, because it cannot see the body.
     license: Arc<LicenseGate>,
+    /// One permit = one whole batch fan-out. The orchestrator creates a fresh
+    /// semaphore per batch, so without this shared gate two concurrent
+    /// batches would each get the full audit budget and double the global
+    /// load. Holding a permit for the batch's lifetime keeps total in-flight
+    /// audits at the pipeline's own bound.
+    run_slots: Arc<Semaphore>,
 }
 
 impl BatchService {
@@ -424,6 +495,13 @@ impl BatchService {
             runner,
             clock,
             license,
+            run_slots: Arc::new(Semaphore::new(
+                std::env::var("RGAA_BATCH_MAX_CONCURRENT_BATCHES")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .filter(|&v| v > 0)
+                    .unwrap_or(1),
+            )),
         }
     }
 
@@ -432,6 +510,15 @@ impl BatchService {
     #[must_use]
     pub fn with_license(mut self, license: Arc<LicenseGate>) -> Self {
         self.license = license;
+        self
+    }
+
+    /// Overrides the number of simultaneous batch fan-outs. Primarily for
+    /// tests that need to observe the gate; production uses the env-driven
+    /// default of one, which keeps total audits within the pipeline bound.
+    #[must_use]
+    pub fn with_concurrent_batches(mut self, slots: usize) -> Self {
+        self.run_slots = Arc::new(Semaphore::new(slots.max(1)));
         self
     }
 
@@ -463,6 +550,35 @@ impl BatchService {
         }
         Ok(record)
     }
+
+    /// Settles batches left `Running` by a previous process. Their detached
+    /// tasks died with it, so no outcome will ever arrive; leaving them
+    /// `Running` makes clients poll until the 24h TTL instead of seeing a
+    /// definitive failure. Call this once at startup, before serving traffic.
+    /// A live batch can only exist after this returns, so reconciliation
+    /// cannot race an in-flight audit of this process.
+    pub async fn reconcile_stale(&self) -> Result<usize, BatchStoreError> {
+        const REASON: &str = "server restarted before the batch finished";
+        let now = self.now();
+        let mut reconciled = 0;
+        for record in self.store.list_active().await? {
+            if record.is_expired(now) {
+                continue;
+            }
+            let batch_id = record.batch_id.clone();
+            match self
+                .store
+                .update(&batch_id, &|r| {
+                    r.reconcile_after_restart(REASON);
+                })
+                .await
+            {
+                Ok(()) => reconciled += 1,
+                Err(e) => tracing::error!(batch_id, error = %e, "failed to reconcile stale batch"),
+            }
+        }
+        Ok(reconciled)
+    }
 }
 
 #[derive(Deserialize)]
@@ -493,6 +609,9 @@ pub struct BatchStatusResponse {
     pub completed: usize,
     pub failed: usize,
     pub pending: usize,
+    /// Present when the batch infrastructure failed (store write, saturated
+    /// queue, restart reconciliation), as opposed to individual audit errors.
+    pub error: Option<String>,
     pub urls: Vec<UrlProgress>,
 }
 
@@ -506,6 +625,7 @@ pub struct BatchResultsResponse {
     /// Mean `taux_global` over the URLs that produced a result. `None` when
     /// every URL failed — an average of nothing is not zero conformity.
     pub taux_global_moyen: Option<f64>,
+    pub error: Option<String>,
     pub urls: Vec<UrlProgress>,
 }
 
@@ -523,6 +643,15 @@ fn bad_request(message: &str) -> (StatusCode, Json<ErrorBody>) {
             error: message.to_string(),
         }),
     )
+}
+
+/// First repeated URL in submission order, so the client is told which entry
+/// to remove instead of just "there is a duplicate somewhere".
+fn first_duplicate(urls: &[String]) -> Option<&str> {
+    let mut seen = HashSet::with_capacity(urls.len());
+    urls.iter()
+        .find(|url| !seen.insert(url.as_str()))
+        .map(String::as_str)
 }
 
 /// Licence headers computed by a handler that metered its own request.
@@ -571,6 +700,12 @@ pub async fn create_batch(
     }
     if payload.urls.len() > MAX_BATCH_URLS {
         return bad_request(&format!("at most {MAX_BATCH_URLS} urls per batch")).into_response();
+    }
+    // Two identical URLs would compete for one slot: the second outcome
+    // would overwrite the first and the batch could never tell them apart.
+    // Refuse the whole request rather than silently dropping half the work.
+    if let Some(duplicate) = first_duplicate(&payload.urls) {
+        return bad_request(&format!("duplicate url: {duplicate}")).into_response();
     }
 
     // One unit per URL, all or nothing: a batch the quota cannot cover is
@@ -654,45 +789,119 @@ pub async fn create_batch(
 /// store) after the HTTP response has been sent.
 fn spawn_batch(service: BatchService, record: BatchRecord) {
     let urls: Vec<String> = record.urls.iter().map(|u| u.url.clone()).collect();
+    // Identity is captured once, from the submitted list. The observer can
+    // only hand back a URL string; looking it up here binds it to the slot
+    // allocated at creation, so a normalised or repeated URL cannot write
+    // into the wrong item.
+    let item_ids: HashMap<String, usize> = record
+        .urls
+        .iter()
+        .map(|slot| (slot.url.clone(), slot.item_id))
+        .collect();
     let batch_id = record.batch_id.clone();
     let config = record.config.clone();
+    let run_slots = Arc::clone(&service.run_slots);
 
     tokio::spawn(async move {
+        // Global gate: the orchestrator's own semaphore is per batch, so two
+        // batches would otherwise double the intended audit load. A queued
+        // batch stays Pending and readable until a slot frees.
+        let _slot = run_slots
+            .acquire()
+            .await
+            .expect("batch run slots are never closed");
+
         // The orchestrator's observer is synchronous while a store write is
-        // not. Outcomes go over a channel to one writer task instead of a
-        // detached write per outcome: a detached write can still be in
-        // flight when the run returns, which would let the results endpoint
-        // see a batch that is "finished" but missing its last URLs.
-        let (tx, mut rx) =
-            tokio::sync::mpsc::unbounded_channel::<(String, Result<AuditResult, String>)>();
+        // not. Outcomes go over a bounded channel to one writer task instead
+        // of a detached write per outcome: a detached write could still be
+        // in flight when the run returns, and an unbounded queue would let a
+        // slow database accumulate one result per URL without a ceiling.
+        type Outcome = (usize, Result<AuditResult, String>);
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Outcome>(BATCH_RESULT_CHANNEL_CAPACITY);
+        let overflow: Arc<Mutex<VecDeque<Outcome>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let infrastructure_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
         let writer_store = Arc::clone(&service.store);
         let writer_batch_id = batch_id.clone();
+        let writer_error = Arc::clone(&infrastructure_error);
         let writer = tokio::spawn(async move {
-            while let Some((url, outcome)) = rx.recv().await {
+            while let Some((item_id, outcome)) = rx.recv().await {
                 let update = writer_store
                     .update(&writer_batch_id, &move |record: &mut BatchRecord| {
-                        record.record_outcome(&url, outcome.as_ref().map_err(String::as_str));
+                        record.record_outcome(item_id, outcome.as_ref().map_err(String::as_str));
                     })
                     .await;
                 if let Err(e) = update {
                     tracing::error!(batch_id = writer_batch_id, error = %e, "failed to record batch progress");
+                    let mut guard = writer_error.lock().unwrap_or_else(|e| e.into_inner());
+                    if guard.is_none() {
+                        *guard = Some(format!("failed to persist batch progress: {e}"));
+                    }
                 }
             }
         });
 
+        let observer_items = item_ids;
+        let observer_tx = tx.clone();
+        let observer_overflow = Arc::clone(&overflow);
+        let observer_error = Arc::clone(&infrastructure_error);
         let observer: rgaa_orchestrator::BatchObserver =
             Arc::new(move |url: &str, outcome: Result<&AuditResult, &str>| {
-                let _ = tx.send((url.to_string(), outcome.cloned().map_err(str::to_string)));
+                let Some(&item_id) = observer_items.get(url) else {
+                    tracing::warn!(url, "batch runner reported an unknown url");
+                    let mut guard = observer_error.lock().unwrap_or_else(|e| e.into_inner());
+                    if guard.is_none() {
+                        *guard = Some(format!("batch runner reported an unknown url: {url}"));
+                    }
+                    return;
+                };
+                let item = (item_id, outcome.cloned().map_err(str::to_string));
+                match observer_tx.try_send(item) {
+                    Ok(()) => {}
+                    Err(TrySendError::Full(item)) => {
+                        // The observer cannot await; keep the outcome in a
+                        // second bounded queue and flush it once the run is
+                        // over (nothing else produces by then).
+                        let mut queued =
+                            observer_overflow.lock().unwrap_or_else(|e| e.into_inner());
+                        if queued.len() < BATCH_RESULT_OVERFLOW_CAPACITY {
+                            queued.push_back(item);
+                        } else {
+                            let mut guard =
+                                observer_error.lock().unwrap_or_else(|e| e.into_inner());
+                            if guard.is_none() {
+                                *guard = Some("batch result queue saturated".to_string());
+                            }
+                        }
+                    }
+                    Err(TrySendError::Closed(_)) => {
+                        tracing::warn!(url, "batch writer is gone; outcome dropped");
+                    }
+                }
             });
 
         let run = service.runner.run(urls, config, observer).await;
 
-        // Dropping the last sender ends the writer loop; awaiting it means
-        // every reported outcome is durable before the batch is settled.
+        // Flush the overflow before closing the channel, then await the
+        // writer: every reported outcome is durable before the batch settles.
+        let pending: Vec<Outcome> = overflow
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+            .collect();
+        for item in pending {
+            if tx.send(item).await.is_err() {
+                break;
+            }
+        }
+        drop(tx);
         let _ = writer.await;
 
-        let failure = match run {
+        let infrastructure_error = infrastructure_error
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let run_error = match run {
             Ok(()) => None,
             Err(e) => {
                 tracing::error!(batch_id, error = %e, "batch run failed");
@@ -700,18 +909,30 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
             }
         };
 
-        // Covers both a run that never reached the fan-out and a run that
-        // returned without reporting some URL: either way the batch must
-        // not be left `Running` until it expires.
-        let reason = failure.unwrap_or_else(|| "audit produced no result".to_string());
-        let _ = service
+        // A persistence/queue failure is a batch failure even if every audit
+        // itself succeeded: the results endpoint must never serve an
+        // aggregation built on writes that did not land. An ordinary runner
+        // failure (or missing outcomes) still settles as Completed with the
+        // affected URLs marked Failed.
+        let (reason, state, force) = match infrastructure_error {
+            Some(e) => (e, BatchState::Failed, true),
+            None => (
+                run_error.unwrap_or_else(|| "audit produced no result".to_string()),
+                BatchState::Completed,
+                false,
+            ),
+        };
+        if let Err(e) = service
             .store
             .update(&batch_id, &move |record: &mut BatchRecord| {
-                if record.state != BatchState::Completed {
-                    record.fail_pending(&reason);
+                if force || record.state != BatchState::Completed {
+                    record.fail_pending_as(&reason, state);
                 }
             })
-            .await;
+            .await
+        {
+            tracing::error!(batch_id, error = %e, "failed to settle batch");
+        }
     });
 }
 
@@ -734,6 +955,7 @@ pub async fn get_batch_status(
         completed,
         failed,
         pending,
+        error: record.error,
         urls: record.urls,
     }))
 }
@@ -747,7 +969,8 @@ pub async fn get_batch_results(
     if record.state != BatchState::Completed {
         // 409, not an empty 200: these are the *final* aggregated results,
         // and a partial average silently read as final is the failure mode
-        // worth refusing. Progress lives on the status endpoint.
+        // worth refusing. Progress lives on the status endpoint. A `Failed`
+        // batch stays refused forever — no aggregation can be trusted.
         return Err(StatusCode::CONFLICT);
     }
 
@@ -765,6 +988,7 @@ pub async fn get_batch_results(
         audited: count_state(&record, UrlState::Completed),
         failed: count_state(&record, UrlState::Failed),
         taux_global_moyen,
+        error: record.error,
         urls: record.urls,
     }))
 }
@@ -810,17 +1034,75 @@ mod tests {
     #[test]
     fn a_batch_completes_only_once_every_url_has_an_outcome() {
         let mut record = record_at(Utc::now());
-        record.record_outcome("https://a.test", Err("boom"));
+        record.record_outcome(0, Err("boom"));
         assert_eq!(record.state, BatchState::Running);
-        record.record_outcome("https://b.test", Err("boom"));
+        record.record_outcome(1, Err("boom"));
         assert_eq!(record.state, BatchState::Completed);
+    }
+
+    #[test]
+    fn outcomes_are_recorded_against_item_identity_not_url_text() {
+        let mut record = record_at(Utc::now());
+        // Deliberately out of order: the second item lands first.
+        record.record_outcome(1, Err("second failed"));
+        assert_eq!(record.urls[0].state, UrlState::Pending);
+        assert_eq!(record.urls[1].state, UrlState::Failed);
+        assert_eq!(record.urls[1].error.as_deref(), Some("second failed"));
+        record.record_outcome(0, Err("first failed"));
+        assert_eq!(record.state, BatchState::Completed);
+    }
+
+    #[test]
+    fn duplicate_urls_are_detected_in_submission_order() {
+        let urls = vec![
+            "https://a.test".to_string(),
+            "https://b.test".to_string(),
+            "https://a.test".to_string(),
+        ];
+        assert_eq!(first_duplicate(&urls), Some("https://a.test"));
+        assert_eq!(first_duplicate(&urls[..2]), None);
     }
 
     #[test]
     fn a_runner_failure_before_fan_out_fails_the_pending_urls() {
         let mut record = record_at(Utc::now());
-        record.fail_pending("no browser");
+        record.fail_pending_as("no browser", BatchState::Completed);
         assert_eq!(record.state, BatchState::Completed);
         assert!(record.urls.iter().all(|u| u.state == UrlState::Failed));
+    }
+
+    #[test]
+    fn restart_reconciliation_settles_a_stale_running_batch_as_failed() {
+        let mut record = record_at(Utc::now());
+        record.record_outcome(0, Err("already settled"));
+        assert!(record.reconcile_after_restart("server restarted"));
+        assert_eq!(record.state, BatchState::Failed);
+        assert_eq!(record.error.as_deref(), Some("server restarted"));
+        assert_eq!(record.urls[0].error.as_deref(), Some("already settled"));
+        assert_eq!(record.urls[1].error.as_deref(), Some("server restarted"));
+        // Idempotent: a second pass leaves the record alone.
+        assert!(!record.reconcile_after_restart("server restarted"));
+    }
+
+    #[test]
+    fn records_written_before_item_ids_and_error_exist_still_deserialize() {
+        let legacy = serde_json::json!({
+            "batch_id": "old",
+            "state": "completed",
+            "created_at": "2026-01-01T00:00:00Z",
+            "expires_at": "2026-01-02T00:00:00Z",
+            "config": CrawlConfig::default(),
+            "urls": [{
+                "url": "https://a.test",
+                "state": "completed",
+                "audit_id": "a",
+                "taux_global": 80.0,
+                "etat_conformite": "partielle",
+                "error": null
+            }]
+        });
+        let record: BatchRecord = serde_json::from_value(legacy).expect("legacy record");
+        assert_eq!(record.urls[0].item_id, 0);
+        assert!(record.error.is_none());
     }
 }

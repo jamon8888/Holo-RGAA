@@ -17,9 +17,6 @@ use crate::CliError;
 ///
 /// # Generate JSON report
 /// rgaa audit report --input bundle.json --format json
-///
-/// # Use audit ID to load from storage (requires --config)
-/// rgaa audit report --audit-id abc123 --format html
 /// ```
 #[derive(Debug, clap::Args)]
 pub struct ReportArgs {
@@ -28,10 +25,7 @@ pub struct ReportArgs {
     pub common: CommonArgs,
     /// Path to the audit bundle JSON file.
     #[clap(long, value_name = "BUNDLE", help = "Path to audit bundle JSON file")]
-    pub input: Option<std::path::PathBuf>,
-    /// Audit ID to load from storage (requires configured storage).
-    #[clap(long, value_name = "AUDIT-ID", help = "Audit ID to load from storage")]
-    pub audit_id: Option<String>,
+    pub input: std::path::PathBuf,
 }
 
 /// Executes the report command.
@@ -51,18 +45,10 @@ pub fn run(args: ReportArgs) -> Result<i32, CliError> {
 }
 
 fn load_bundle(args: &ReportArgs) -> Result<AuditBundle, CliError> {
-    match (&args.input, &args.audit_id) {
-        (Some(path), None) => load_from_file(path),
-        (None, Some(_id)) => Err(CliError::invalid_input(
-            "loading from storage not yet implemented",
-        )),
-        (None, None) => Err(CliError::invalid_input(
-            "provide either --input <bundle> or --audit-id <id>",
-        )),
-        (Some(_), Some(_)) => Err(CliError::invalid_input(
-            "cannot use both --input and --audit-id",
-        )),
-    }
+    // There is no storage-backed loader: `--audit-id` used to advertise one
+    // that only ever returned "not yet implemented". `--input` is now a
+    // required clap argument, so this seam only exists for the library API.
+    load_from_file(&args.input)
 }
 
 fn load_from_file(path: &Path) -> Result<AuditBundle, CliError> {

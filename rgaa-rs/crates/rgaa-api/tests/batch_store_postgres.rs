@@ -75,13 +75,13 @@ async fn batch_state_survives_a_round_trip_through_postgres() {
     let first = audit("https://a.test");
     store
         .update(&batch_id, &move |r: &mut BatchRecord| {
-            r.record_outcome("https://a.test", Ok(&first));
+            r.record_outcome(0, Ok(&first));
         })
         .await
         .expect("update first");
     store
         .update(&batch_id, &|r: &mut BatchRecord| {
-            r.record_outcome("https://b.test", Err("navigation timed out"));
+            r.record_outcome(1, Err("navigation timed out"));
         })
         .await
         .expect("update second");

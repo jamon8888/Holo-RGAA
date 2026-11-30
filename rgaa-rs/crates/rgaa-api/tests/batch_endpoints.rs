@@ -9,13 +9,15 @@
 
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use rgaa_api::batch::{
-    batch_router, BatchRunner, BatchService, Clock, InMemoryBatchStore, MAX_BATCH_URLS,
+    batch_router, BatchRecord, BatchRunner, BatchService, BatchState, BatchStore, BatchStoreError,
+    Clock, InMemoryBatchStore, MAX_BATCH_URLS,
 };
 use rgaa_core::{AuditResult, CrawlConfig};
 use rgaa_license::LicenseGate;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -151,6 +153,78 @@ async fn poll_until(addr: SocketAddr, id: &str, predicate: impl Fn(&Value) -> bo
             "batch never reached the expected state; last status: {body}"
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Fails the first N updates, then behaves like the inner store. Models a
+/// transient database write failure in the detached writer: persistence
+/// must be reported as a batch failure, not silently logged away.
+struct FailFirstUpdatesStore {
+    inner: InMemoryBatchStore,
+    remaining: AtomicUsize,
+}
+
+impl FailFirstUpdatesStore {
+    fn new(failures: usize) -> Self {
+        Self {
+            inner: InMemoryBatchStore::new(),
+            remaining: AtomicUsize::new(failures),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl BatchStore for FailFirstUpdatesStore {
+    async fn insert(&self, record: &BatchRecord) -> Result<(), BatchStoreError> {
+        self.inner.insert(record).await
+    }
+
+    async fn load(&self, batch_id: &str) -> Result<Option<BatchRecord>, BatchStoreError> {
+        self.inner.load(batch_id).await
+    }
+
+    async fn update(
+        &self,
+        batch_id: &str,
+        mutate: &(dyn for<'r> Fn(&'r mut BatchRecord) + Send + Sync),
+    ) -> Result<(), BatchStoreError> {
+        if self.remaining.load(Ordering::SeqCst) > 0 {
+            self.remaining.fetch_sub(1, Ordering::SeqCst);
+            return Err(BatchStoreError("database write failed".to_string()));
+        }
+        self.inner.update(batch_id, mutate).await
+    }
+
+    async fn list_active(&self) -> Result<Vec<BatchRecord>, BatchStoreError> {
+        self.inner.list_active().await
+    }
+
+    async fn purge_expired(&self, now: chrono::DateTime<Utc>) -> Result<u64, BatchStoreError> {
+        self.inner.purge_expired(now).await
+    }
+}
+
+/// Counts simultaneous fan-outs and waits for an explicit release, so the
+/// global batch gate can be observed without sleeping on real audits.
+struct GatedRunner {
+    active: Arc<AtomicUsize>,
+    peak: Arc<AtomicUsize>,
+    receiver: tokio::sync::Mutex<tokio::sync::mpsc::Receiver<()>>,
+}
+
+#[async_trait::async_trait]
+impl BatchRunner for GatedRunner {
+    async fn run(
+        &self,
+        _urls: Vec<String>,
+        _config: CrawlConfig,
+        _on_url: rgaa_orchestrator::BatchObserver,
+    ) -> Result<(), String> {
+        let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+        self.peak.fetch_max(now, Ordering::SeqCst);
+        self.receiver.lock().await.recv().await;
+        self.active.fetch_sub(1, Ordering::SeqCst);
+        Ok(())
     }
 }
 
@@ -382,4 +456,137 @@ async fn a_batch_with_no_urls_or_too_many_urls_is_rejected() {
         .await
         .expect("create batch");
     assert_eq!(response.status(), 400);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn duplicate_urls_are_rejected_before_a_batch_is_created() {
+    let clock = TestClock::new();
+    let addr = spawn(scripted(vec![]), clock.as_clock()).await;
+
+    let response = create(addr, &["https://a.test", "https://a.test"]).await;
+    assert_eq!(response.status(), 400);
+    let body: Value = response.json().await.expect("error json");
+    assert!(body["error"].as_str().unwrap().contains("duplicate url"));
+
+    // A successful create still works, so the rejection is specific.
+    assert_eq!(
+        create(addr, &["https://a.test", "https://b.test"])
+            .await
+            .status(),
+        202
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_progress_write_settles_the_batch_as_failed() {
+    let clock = TestClock::new();
+    let store = Arc::new(FailFirstUpdatesStore::new(1));
+    let service = BatchService::new(
+        store,
+        Arc::new(scripted(vec![(
+            "https://a.test",
+            Ok(audit("https://a.test", 80.0)),
+        )])),
+        clock.as_clock(),
+        Arc::new(LicenseGate::unrestricted()),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, batch_router(service)).await;
+    });
+
+    let body: Value = create(addr, &["https://a.test"])
+        .await
+        .json()
+        .await
+        .expect("create json");
+    let id = body["batch_id"].as_str().expect("batch_id").to_string();
+    let done = poll_until(addr, &id, |b| b["state"] == "failed").await;
+    assert!(done["error"].as_str().unwrap().contains("persist"));
+    // A failed batch must never serve an aggregated result.
+    assert_eq!(results(addr, &id).await.status(), 409);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reconciliation_settles_batches_left_running_by_a_restart() {
+    let clock = TestClock::new();
+    let store = Arc::new(InMemoryBatchStore::new());
+    let stale = BatchRecord::new(
+        "stale".to_string(),
+        vec!["https://a.test".to_string()],
+        CrawlConfig::default(),
+        Utc::now(),
+    );
+    store.insert(&stale).await.expect("insert stale");
+    let mut settled = BatchRecord::new(
+        "already-done".to_string(),
+        vec!["https://b.test".to_string()],
+        CrawlConfig::default(),
+        Utc::now(),
+    );
+    settled.state = BatchState::Completed;
+    store.insert(&settled).await.expect("insert settled");
+    let service = BatchService::new(
+        store.clone(),
+        Arc::new(scripted(vec![])),
+        clock.as_clock(),
+        Arc::new(LicenseGate::unrestricted()),
+    );
+
+    assert_eq!(service.reconcile_stale().await.expect("reconcile"), 1);
+    let stale = store.load("stale").await.expect("load").expect("present");
+    assert_eq!(stale.state, BatchState::Failed);
+    assert!(stale.error.as_deref().unwrap().contains("restarted"));
+    assert!(stale
+        .urls
+        .iter()
+        .all(|u| u.state == rgaa_api::batch::UrlState::Failed));
+    let settled = store
+        .load("already-done")
+        .await
+        .expect("load")
+        .expect("present");
+    assert_eq!(settled.state, BatchState::Completed); // a settled batch is left alone
+    assert_eq!(service.reconcile_stale().await.expect("reconcile again"), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_global_gate_keeps_two_batches_from_fanning_out_together() {
+    let active = Arc::new(AtomicUsize::new(0));
+    let peak = Arc::new(AtomicUsize::new(0));
+    let (tx, rx) = tokio::sync::mpsc::channel(4);
+    let service = BatchService::new(
+        Arc::new(InMemoryBatchStore::new()),
+        Arc::new(GatedRunner {
+            active: Arc::clone(&active),
+            peak: Arc::clone(&peak),
+            receiver: tokio::sync::Mutex::new(rx),
+        }),
+        TestClock::new().as_clock(),
+        Arc::new(LicenseGate::unrestricted()),
+    )
+    // The production default is one slot; make the bound explicit here.
+    .with_concurrent_batches(1);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, batch_router(service)).await;
+    });
+
+    assert_eq!(create(addr, &["https://a.test"]).await.status(), 202);
+    assert_eq!(create(addr, &["https://b.test"]).await.status(), 202);
+    // Let the first fan-out start, then give the second a chance to prove it
+    // is blocked behind the gate rather than running concurrently.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(peak.load(Ordering::SeqCst), 1);
+    assert_eq!(active.load(Ordering::SeqCst), 1);
+    tx.send(()).await.expect("release first");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(peak.load(Ordering::SeqCst), 1);
+    tx.send(()).await.expect("release second");
 }

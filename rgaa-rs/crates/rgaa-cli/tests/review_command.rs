@@ -105,7 +105,6 @@ fn args(input: &Path, criterion: &str, status: ReviewStatus) -> ReviewArgs {
             config: None,
             output: None,
             format: None,
-            audit_id: None,
             log_file: None,
         },
         input: input.to_path_buf(),

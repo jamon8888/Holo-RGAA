@@ -7,6 +7,11 @@ use crate::commands::{write_output, CommonArgs};
 use crate::config::Config;
 use crate::CliError;
 
+/// Exit code for an audit that ran but did not satisfy the completion gate.
+/// A caller (CI, orchestrator) must be able to tell a partial audit from a
+/// successful one by status alone, without parsing the report.
+pub const INCOMPLETE_AUDIT_EXIT_CODE: i32 = 1;
+
 #[derive(Debug, clap::Args)]
 pub struct AnalyzeArgs {
     #[clap(flatten)]
@@ -117,12 +122,28 @@ pub async fn run(args: AnalyzeArgs) -> Result<i32, CliError> {
     let format = args.common.format.as_deref().unwrap_or("json");
 
     if args.verbose {
-        eprintln!("Audit complete. Generating {format} report...");
+        eprintln!("Audit finished. Generating {format} report...");
     }
 
     let rendered = render_output(&result, format)?;
     write_output(&args.common.output, &rendered)?;
-    Ok(0)
+    Ok(audit_exit_code(&result))
+}
+
+/// A result that did not pass the completion gate is still rendered (the
+/// report explains what is missing), but the process must not claim success.
+fn audit_exit_code(result: &rgaa_core::AuditResult) -> i32 {
+    if result.audit_complete {
+        0
+    } else {
+        eprintln!(
+            "warning: audit is incomplete ({} of {} criteria decided); \
+             not claiming a complete RGAA audit",
+            result.passed + result.failed + result.na,
+            result.total_criteria
+        );
+        INCOMPLETE_AUDIT_EXIT_CODE
+    }
 }
 
 /// Validate and deduplicate an explicit page list, preserving input order.
@@ -301,6 +322,34 @@ mod tests {
             let crawl = crawl_config(&config, arg.into()).unwrap();
             assert_eq!(crawl.audit_type, expected);
         }
+    }
+
+    #[test]
+    fn an_incomplete_audit_exits_nonzero_even_though_it_is_rendered() {
+        let mut result = rgaa_core::AuditResult {
+            audit_id: "a".into(),
+            url: "https://a.test".into(),
+            pages: vec![],
+            site_criteria: vec![],
+            total_criteria: 106,
+            passed: 10,
+            failed: 0,
+            na: 0,
+            overall_compliance: 100.0,
+            taux_global: 100.0,
+            coverage_percent: 0.0,
+            automatic_verdict_coverage_percent: 0.0,
+            test_evidence_coverage_percent: 0.0,
+            verified_compliance_percent: 0.0,
+            etat_conformite: "partielle".into(),
+            duration_ms: 0,
+            audit_complete: false,
+            audit_type: AuditType::Complet,
+        };
+        assert_eq!(audit_exit_code(&result), INCOMPLETE_AUDIT_EXIT_CODE);
+        assert_ne!(audit_exit_code(&result), 0);
+        result.audit_complete = true;
+        assert_eq!(audit_exit_code(&result), 0);
     }
 
     #[test]

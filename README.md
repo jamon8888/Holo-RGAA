@@ -2,7 +2,7 @@
 
 **Production-ready RGAA 4.1.2 accessibility auditing in Rust — from scan to legally opposable documents, across 12 EU countries.**
 
-Holo-RGAA audits a website against all **106 RGAA criteria** in one unified pipeline: deterministic checks (axe-core + RGAA-specific heuristics), vision-LLM evaluation for judgment-required criteria, and guided manual tests — then generates the **official deliverables**: technical audit report, publishable accessibility declaration, and validated JSON payload.
+Holo-RGAA covers all **106 RGAA criteria** in one unified pipeline: deterministic checks (axe-core + RGAA-specific heuristics), vision-LLM evaluation for judgment-required criteria, and guided manual tests — then generates the **official deliverables**: technical audit report, publishable accessibility declaration, and validated JSON payload. "Covers" means every criterion has an entry in the catalog and a routed mechanism, **not** that all 106 are automatically decided: 16 criteria are `NotAutomatable` in the shipped catalog and remain human decisions, and an audit is flagged incomplete until its completion gate passes.
 
 ---
 
@@ -10,13 +10,15 @@ Holo-RGAA audits a website against all **106 RGAA criteria** in one unified pipe
 
 Existing scanners — axe-core, WAVE, Asqatasun — are **DOM-only**: they parse HTML attributes and never *look* at the page. That caps them at roughly 50 verifiable criteria and leaves the rest as "manual testing required", which in practice means never tested.
 
-Holo-RGAA covers the full 106-criterion path:
+Every one of the 106 criteria is classified in `rgaa-core/data/rgaa-4.1.2/automatable_criteres.json` (the authoritative source behind `RgaaCriteria`):
 
-| Category | Count | Method |
-|----------|-------|--------|
-| **Deterministic** | 73 | axe-core + gap-fix heuristics, fully automated |
-| **LLM-assisted** | 32 | MyIA LLM evaluates judgment-required criteria using page context (alt-text relevance, focus visibility, reading order, link purpose, media alternatives); low confidence escalates to `NeedsReview`, never a fake PASS |
-| **Manual (IGT)** | 1 | Guided keyboard test with trap detection (criterion 7.5) |
+| Catalog classification | Count | Method |
+|------------------------|-------|--------|
+| **Fully automatable** (`Deterministe`) | 45 | axe-core + gap-fix heuristics, all tests decidable automatically |
+| **Partially automatable** (`IaAssiste`) | 45 | MyIA LLM evaluates judgment-required criteria using page context (alt-text relevance, focus visibility, reading order, link purpose, media alternatives); low confidence escalates to `NeedsReview`, never a fake PASS |
+| **Not automatable** (`Manuel`) | 16 | Human decision guided by the IGT/test protocol; the result declares the audit incomplete until they are decided |
+
+These are catalog labels, not engine routing counts. Some `Deterministe` criteria are still decided by partial DOM probes and some `IaAssiste` criteria use axe evidence first; partial mechanisms can only produce `Fail`/`NeedsReview`, never a conformant `Pass`.
 
 Every finding ships with DOM node, AXTree path, screenshot hash, and justification. `rgaa-remediation` turns verdicts into framework-aware patches (React/Vue/Angular/vanilla) that the agent re-verifies against a fresh screenshot.
 
@@ -310,26 +312,31 @@ print(f"Status: {result['etat_conformite']}")
 
 ## Performance & Scalability
 
-Production scale is enforced in code, not documentation: static data built once (`OnceLock`), up to 8 concurrent audits, LLM tiered routing with capped 8k-char page contexts and circuit breaker, polite streaming crawler, metadata-only history reads, per-request API limits with load shedding.
+Production scale is enforced in code, not documentation: static data built once (`OnceLock`), up to 8 concurrent audits globally (a global gate keeps two batch fan-outs from doubling that budget), LLM tiered routing with capped 8k-char page contexts and circuit breaker, polite streaming crawler with an always-on crawl budget, metadata-only history reads, per-request API limits with load shedding, and bounded batch result queues.
 
 ---
 
 ## RGAA Criteria Coverage
 
+Counts come from the 13 topics in `criteres.json` joined to `automatable_criteres.json`; they are the same classification `RgaaCriteria::all()` exposes.
+
 | Topic | Criteria | Deterministe | IaAssiste | Manuel |
 |-------|----------|--------------|-----------|--------|
-| Images | 1.1–1.9 | 5 | 4 | 0 |
-| Tables | 5.1–5.8 | 5 | 2 | 1 |
-| Links | 6.1–6.3 | 2 | 1 | 0 |
-| Scripts | 7.1–7.5 | 3 | 1 | 1 |
-| HTML | 8.1–8.10 | 7 | 2 | 1 |
-| Colors | 10.1–10.14 | 11 | 3 | 0 |
-| Forms | 11.1–11.13 | 10 | 3 | 0 |
-| Navigation | 12.1–12.14 | 11 | 3 | 0 |
-| Content | 4.1–4.13 | 8 | 5 | 0 |
-| Media | 13.1–13.13 | 11 | 2 | 0 |
+| Images | 1.1–1.9 | 0 | 8 | 1 |
+| Cadres | 2.1–2.2 | 1 | 0 | 1 |
+| Couleurs | 3.1–3.3 | 3 | 0 | 0 |
+| Multimédia | 4.1–4.13 | 6 | 4 | 3 |
+| Tableaux | 5.1–5.8 | 3 | 4 | 1 |
+| Liens | 6.1–6.2 | 1 | 1 | 0 |
+| Scripts | 7.1–7.5 | 1 | 3 | 1 |
+| Éléments obligatoires | 8.1–8.10 | 3 | 5 | 2 |
+| Structuration de l’information | 9.1–9.4 | 1 | 2 | 1 |
+| Présentation de l’information | 10.1–10.14 | 7 | 4 | 3 |
+| Formulaires | 11.1–11.13 | 2 | 9 | 2 |
+| Navigation | 12.1–12.11 | 8 | 2 | 1 |
+| Consultation | 13.1–13.12 | 9 | 3 | 0 |
 
-**Total: 73 Deterministe, 32 IaAssiste, 1 Manuel** (sums to 106)
+**Total: 45 Deterministe, 45 IaAssiste, 16 Manuel** (sums to 106)
 
 ---
 

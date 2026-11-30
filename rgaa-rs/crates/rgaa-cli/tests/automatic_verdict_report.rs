@@ -321,11 +321,9 @@ fn assert_cli_report_does_not_claim_conformance(audit: &AuditResult) {
             config: None,
             output: Some(output.clone()),
             format: Some("html".to_owned()),
-            audit_id: None,
             log_file: None,
         },
-        input: Some(input),
-        audit_id: None,
+        input,
     })
     .expect("CLI report renderer should succeed");
     assert_eq!(exit, 0);

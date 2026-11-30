@@ -68,6 +68,7 @@ fn test_server(delay: Duration) -> ToolServer {
         Arc::new(OrchestrationService::new()),
         Arc::new(NoOpStorageService),
     )
+    .with_license(Arc::new(rgaa_license::LicenseGate::unrestricted()))
 }
 
 async fn spawn(delay: Duration) -> (SocketAddr, tokio::task::JoinHandle<()>) {
@@ -115,10 +116,13 @@ async fn tools_list_returns_every_registered_tool() {
             "analyze",
             "audit_url",
             "get_audit_result",
+            "get_test_methodology",
             "igt",
             "lint_static",
+            "list_analysis_plugins",
             "list_criteria",
             "remediate",
+            "run_analysis_plugin",
             "source_map",
             "verify_fix",
         ]

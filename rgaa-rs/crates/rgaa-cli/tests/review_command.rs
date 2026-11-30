@@ -6,8 +6,8 @@ use chrono::{TimeZone, Utc};
 use rgaa_cli::commands::review::{apply_review, run, ReviewArgs, ReviewError, ReviewStatus};
 use rgaa_cli::commands::CommonArgs;
 use rgaa_core::{
-    AuditResult, AutomatedVerdict, Classification, CriterionResult, CriterionStatus, EvidenceRef,
-    PageResult, ReviewEvent, VerdictBasis,
+    AuditResult, AuditType, AutomatedVerdict, Classification, CriterionResult, CriterionStatus,
+    EvidenceRef, PageResult, ReviewEvent, VerdictBasis,
 };
 
 static TEST_DIRECTORY_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -81,7 +81,9 @@ fn audit(page_urls: &[&str], criterion_ids: &[&str]) -> AuditResult {
             .unwrap_or("https://example.test")
             .to_owned(),
         pages,
+        site_criteria: Vec::new(),
         total_criteria: criterion_ids.len() * page_urls.len(),
+        audit_type: AuditType::Complet,
         passed: 0,
         failed: 0,
         na: 0,
@@ -275,6 +277,27 @@ fn command_targets_exact_page_and_rejects_duplicate_criterion_entries() {
 }
 
 #[test]
+fn command_can_review_a_site_criterion_and_recomputes_site_totals_once() {
+    let directory = TestDirectory::new();
+    let input = directory.path("site.json");
+    let mut original = audit(&["https://a.test"], &["1.1"]);
+    original.site_criteria.push(criterion("12.2"));
+    fs::write(&input, serde_json::to_vec(&original).unwrap()).unwrap();
+
+    let mut review = args(&input, "12.2", ReviewStatus::Fail);
+    review.url = Some("https://a.test".to_owned());
+    run(review).unwrap();
+
+    let reviewed: AuditResult = serde_json::from_slice(&fs::read(&input).unwrap()).unwrap();
+    assert_eq!(
+        reviewed.site_criteria[0].verified_status,
+        Some(CriterionStatus::Fail)
+    );
+    assert_eq!(reviewed.failed, 1);
+    assert_eq!(reviewed.overall_compliance, 0.0);
+}
+
+#[test]
 fn command_writes_output_or_atomically_replaces_input() {
     let directory = TestDirectory::new();
     let input = directory.path("input.json");
@@ -398,6 +421,22 @@ fn in_place_replacement_preserves_restrictive_file_permissions() {
 
     let mode = fs::metadata(&input).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
+}
+
+#[test]
+fn a_transverse_reference_page_cannot_receive_a_second_decision() {
+    let directory = TestDirectory::new();
+    let input = directory.path("audit.json");
+    let mut audited = audit(&["https://a.test"], &["1.1"]);
+    audited.pages[0].criteria[0].source = rgaa_core::TRANSVERSE_REFERENCE_SOURCE.to_owned();
+    fs::write(&input, serde_json::to_vec(&audited).unwrap()).unwrap();
+
+    let error = run(args(&input, "1.1", ReviewStatus::Pass)).unwrap_err();
+    assert_eq!(error.exit_code(), 2);
+    assert!(
+        error.to_string().contains(rgaa_core::TRANSVERSE_PAGE_URL),
+        "{error}"
+    );
 }
 
 #[test]

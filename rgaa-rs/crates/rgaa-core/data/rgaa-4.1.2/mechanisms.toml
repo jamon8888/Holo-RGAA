@@ -768,7 +768,7 @@ fixtures  = ["7.3-scripted-interaction-pass", "7.3-scripted-interaction-fail"]
 legacy    = false
 
 [[mechanism]]
-id        = "probe-10-4"
+id        = "gapfix-10-4"
 criterion = "10.4"
 kind      = "js-static"
 engine    = "obscura"
@@ -1240,7 +1240,7 @@ axe_rules = ["avoid-inline-spacing"]
 provenance = { source = "axe-core rule metadata (axe_rules.json: avoid-inline-spacing, WCAG 1.4.12) + docs/specs/criteria-coverage-expansion.md §7.5 (10.12 niveau 1)", validated_by = "rule id present in axe_rules.json and axe_rules_injected.json; fixtures 10.12-inline-spacing-pass/fail", validated_at = "2026-11-22", notes = "Partial: only text spacing forced by !important in a style attribute; spacing locked by a stylesheet or clipping is not seen, so silence never passes 10.12.1." }
 
 [[mechanism]]
-id        = "probe-10-12-text-spacing-override"
+id        = "gapfix-10-12"
 criterion = "10.12"
 kind      = "js-behavioural"
 engine    = "obscura"

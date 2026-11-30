@@ -1234,7 +1234,7 @@
     "criterion_id": "10.4",
     "test_key": "1",
     "mechanisms": [
-      "probe-10-4"
+      "gapfix-10-4"
     ],
     "coverage": "partial",
     "fallback": "holo_estimate"
@@ -1244,7 +1244,7 @@
     "test_key": "2",
     "mechanisms": [
       "axe-10-4",
-      "probe-10-4"
+      "gapfix-10-4"
     ],
     "coverage": "partial",
     "fallback": "holo_estimate"
@@ -1370,7 +1370,7 @@
     "test_key": "1",
     "mechanisms": [
       "axe-10-12",
-      "probe-10-12-text-spacing-override"
+      "gapfix-10-12"
     ],
     "coverage": "partial",
     "fallback": "holo_estimate"

@@ -36,6 +36,7 @@ expect('5.1 attribut summary', '5.1', `<table summary="Ventes par région et par
 expect('5.1 caption vide', '5.1', `<table><caption> </caption>${twoHeadRows}</table>`, 'fail');
 expect('5.1 paragraphe précédent', '5.1', `<p>Ventes par région, ventilées par année.</p><table>${twoHeadRows}</table>`, 'review');
 expect('5.1 caption du tableau imbriqué', '5.1', `<table>${twoHeadRows}<tr><td><table><caption>Détail</caption><tr><td>1</td></tr></table></td></tr></table>`, 'fail');
+expect('5.1 aria-describedby cassé', '5.1', `<table aria-describedby="absent">${twoHeadRows}</table>`, 'fail');
 expect('5.1 tableau simple', '5.1', '<table><tr><th>A</th></tr><tr><td>1</td></tr></table>', undefined);
 
 // 5.4 : chaque cas défaillant seul -> fail ; tout autre titre valide -> succès.
@@ -64,6 +65,8 @@ for (const [label, html, pass] of [
   ['aria-label vide', '<div role="radiogroup" aria-label=" "><input type="radio"></div>', false],
   ['labelledby cassé', '<fieldset aria-labelledby="absent"><input></fieldset>', false],
   ['labelledby résolu', '<p id="g">Adresse</p><fieldset aria-labelledby="g"><input></fieldset>', true],
+  ['legend image', '<fieldset><legend><img alt="Adresse" src="a.png"></legend><input></fieldset>', true],
+  ['group de combobox', '<div role="group"><div role="combobox"></div></div>', false],
   ['group sans champ', '<div role="group"><button>A</button></div>', true],
 ]) {
   const r = probe('11.6', html);

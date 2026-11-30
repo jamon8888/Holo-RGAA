@@ -219,7 +219,7 @@ pub(crate) const SNIPPETS: &[(&str, &str)] = &[
                 const clear = own('thead tr').length > 1;
                 if (!clear && !own('[rowspan], [colspan], [headers]').length) return;
                 const cap = own('caption')[0];
-                const described = (cap && (cap.textContent || '').trim()) || (t.getAttribute('summary') || '').trim() || t.hasAttribute('aria-describedby');
+                const described = (cap && (cap.textContent || '').trim()) || (t.getAttribute('summary') || '').trim() || (t.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean).some(id => ((document.getElementById(id) || {}).textContent || '').trim());
                 const prev = t.previousElementSibling;
                 const prevText = prev && /^(h[1-6]|p)$/i.test(prev.tagName) ? (prev.textContent || '').trim() : '';
                 if (described || /r[ée]sum[ée]|summary/i.test(prevText)) { summarized++; return; }
@@ -262,7 +262,7 @@ pub(crate) const SNIPPETS: &[(&str, &str)] = &[
         "5.5",
         r#"
         (() => {
-            const text = el => el ? ((el.textContent || '') + ' ' + [...el.querySelectorAll('img[alt]')].map(i => i.getAttribute('alt')).join(' ')) : '';
+            const text = el => el ? ((el.textContent || '') + ' ' + [...el.querySelectorAll('img[alt]')].map(i => i.getAttribute('alt')).join(' ')).trim() : '';
             const titles = [];
             document.querySelectorAll('table').forEach(t => {
                 const role = t.getAttribute('role');
@@ -427,14 +427,15 @@ pub(crate) const SNIPPETS: &[(&str, &str)] = &[
         r#"
         (() => {
             let bad = 0;
-            const named = el => (el.getAttribute('aria-label') || '').trim() || (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).some(id => ((document.getElementById(id) || {}).textContent || '').trim());
+            const text = el => el ? ((el.textContent || '') + ' ' + [...el.querySelectorAll('img[alt]')].map(i => i.getAttribute('alt')).join(' ')).trim() : '';
+            const named = el => (el.getAttribute('aria-label') || '').trim() || (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).some(id => text(document.getElementById(id)));
             document.querySelectorAll('fieldset').forEach(f => {
                 const lg = Array.from(f.children).find(child => child.tagName === 'LEGEND');
-                if ((!lg || !(lg.textContent || '').trim()) && !named(f)) bad++;
+                if (!text(lg) && !named(f)) bad++;
             });
             // A plain role=group is a form-field group only when it holds fields.
             document.querySelectorAll('[role=radiogroup], [role=group]').forEach(g => {
-                if (g.getAttribute('role') === 'group' && !g.querySelector('input, select, textarea, [role=radio], [role=checkbox]')) return;
+                if (g.getAttribute('role') === 'group' && !g.querySelector('input, select, textarea, [role=radio], [role=checkbox], [role=switch], [role=textbox], [role=searchbox], [role=combobox], [role=listbox], [role=slider], [role=spinbutton]')) return;
                 if (!named(g)) bad++;
             });
             return JSON.stringify({ pass: bad === 0, details: `${bad} field group(s) without legend`, nodes: bad });

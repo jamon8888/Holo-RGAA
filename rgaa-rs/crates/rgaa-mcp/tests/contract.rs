@@ -28,8 +28,121 @@ fn exposes_every_registered_agent_tool() {
             "lint_static",
             "source_map",
             "verify_fix",
+            "get_test_methodology",
+            "list_analysis_plugins",
+            "run_analysis_plugin",
         ]
     );
+}
+
+/// P-00 acceptance criterion 4: the DTO and the registered tool schema must
+/// not offer `status` or `verdict` to a caller.
+#[test]
+fn run_analysis_plugin_schema_has_no_status_or_verdict() {
+    for schema in [
+        serde_json::to_value(schemars::schema_for!(rgaa_mcp::RunAnalysisPluginInput))
+            .expect("input schema"),
+        serde_json::to_value(schemars::schema_for!(rgaa_mcp::RunAnalysisPluginResponse))
+            .expect("output schema"),
+    ] {
+        let text = schema.to_string();
+        assert!(!text.contains("\"status\""), "{text}");
+        assert!(!text.contains("\"verdict\""), "{text}");
+    }
+    let tool = ToolServer::tool_router()
+        .list_all()
+        .into_iter()
+        .find(|tool| tool.name == "run_analysis_plugin")
+        .expect("registered tool");
+    let text = serde_json::Value::Object((*tool.input_schema).clone()).to_string();
+    assert!(!text.contains("\"status\""), "{text}");
+    assert!(!text.contains("\"verdict\""), "{text}");
+}
+
+/// The skills call `run_analysis_plugin` without `options`. `serde_json::Value`'s
+/// default is `null`, which `PluginOptions` rejects: omitted (and explicit null)
+/// options must arrive at the runner as `{}` instead.
+#[test]
+fn run_analysis_plugin_defaults_omitted_options_to_an_empty_object() {
+    let input: rgaa_mcp::RunAnalysisPluginInput = serde_json::from_value(serde_json::json!({
+        "url": "https://example.test",
+        "plugin": "echo"
+    }))
+    .expect("omitted options are valid");
+    assert_eq!(input.options, serde_json::json!({}));
+
+    let input: rgaa_mcp::RunAnalysisPluginInput = serde_json::from_value(serde_json::json!({
+        "url": "https://example.test",
+        "plugin": "echo",
+        "options": null
+    }))
+    .expect("explicit null options are valid");
+    assert_eq!(input.options, serde_json::json!({}));
+
+    serde_json::from_value::<rgaa_analysis::PluginOptions>(input.options)
+        .expect("{} is a valid PluginOptions for the runner");
+}
+
+#[tokio::test]
+async fn run_analysis_plugin_returns_only_proofs() {
+    struct EchoAnalysis(rgaa_analysis::Registry);
+    impl rgaa_mcp::AnalysisService for EchoAnalysis {
+        fn list(&self) -> Vec<rgaa_analysis::PluginInfo> {
+            self.0.list()
+        }
+        fn run(
+            &self,
+            url: &str,
+            plugin: &str,
+            options: &serde_json::Value,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<Output = Result<Vec<rgaa_analysis::Preuve>, McpFailure>>
+                    + Send
+                    + '_,
+            >,
+        > {
+            let url = url.to_owned();
+            let plugin_id = plugin.to_owned();
+            let options = options.clone();
+            Box::pin(async move {
+                let plugin = self
+                    .0
+                    .get(&plugin_id)
+                    .ok_or_else(|| McpFailure::invalid("plugin inconnu"))?;
+                rgaa_analysis::run_plugin(plugin, &url, &options)
+                    .await
+                    .map_err(|error| McpFailure::execution(error.to_string()))
+            })
+        }
+    }
+
+    let server = ToolServer::new_with_analysis(
+        Arc::new(PanickingAnalyze),
+        Arc::new(RemediationServiceImpl::default()),
+        Arc::new(PanickingGuided),
+        Arc::new(OrchestrationService::new()),
+        Arc::new(NoOpStorageService),
+        Arc::new(EchoAnalysis(
+            rgaa_analysis::Registry::builder()
+                .with(rgaa_analysis::echo_plugin())
+                .build()
+                .expect("registry"),
+        )),
+    );
+    let response = server
+        .run_analysis_plugin(Parameters(rgaa_mcp::RunAnalysisPluginInput {
+            url: "https://example.test".into(),
+            plugin: "echo".into(),
+            options: serde_json::json!({}),
+        }))
+        .await
+        .expect("echo proof");
+    let json = serde_json::to_value(response.0).expect("serialize");
+    let text = json.to_string();
+    assert_eq!(json["preuves"].as_array().map(Vec::len), Some(1));
+    assert!(!text.contains("\"status\""), "{text}");
+    assert!(!text.contains("\"verdict\""), "{text}");
 }
 
 #[test]
@@ -192,7 +305,8 @@ async fn analyze_handler_distinguishes_execution_failure_and_redacts_secrets() {
         Arc::new(PanickingGuided),
         Arc::new(OrchestrationService::new()),
         Arc::new(NoOpStorageService),
-    );
+    )
+    .with_license(Arc::new(rgaa_license::LicenseGate::unrestricted()));
     let result = server
         .analyze(Parameters(AnalyzeRequest {
             url: "https://example.test".into(),
@@ -224,7 +338,8 @@ fn remediate_handler_rejects_mismatched_outcomes() {
         Arc::new(PanickingGuided),
         Arc::new(OrchestrationService::new()),
         Arc::new(NoOpStorageService),
-    );
+    )
+    .with_license(Arc::new(rgaa_license::LicenseGate::unrestricted()));
     let result = server.remediate(Parameters(RemediationRequest {
         issues: vec![valid_issue_input("one")],
     }));
@@ -244,6 +359,27 @@ fn remediate_handler_rejects_empty_batch_with_invalid_input() {
 async fn analyze_service_returns_typed_unavailable_error_without_browser() {
     let bridge = Arc::new(LazyObscuraBridge::new(
         rgaa_obscura::ObscuraBridge::with_binary_path("/nonexistent/obscura-binary".into()),
+    ));
+    let service = ObscuraAnalyzeService::new(bridge);
+    let request = rgaa_obscura::AnalyzeRequest {
+        url: "https://example.test".into(),
+        config: rgaa_obscura::AnalyzeConfig::default(),
+    };
+    let error = service
+        .analyze(request)
+        .await
+        .expect_err("no browser available");
+    assert_eq!(error.code(), "UNSUPPORTED_CONFIGURATION");
+}
+
+/// The production wiring (`rgaa-mcp`, `rgaa-mcp-http`): a deferred ephemeral
+/// port. Building the service allocates nothing, so it cannot fail at startup;
+/// a browser tool that cannot start its server gets a typed error, not a panic.
+#[tokio::test]
+async fn analyze_service_on_deferred_ephemeral_port_fails_typed_not_at_startup() {
+    let bridge = Arc::new(LazyObscuraBridge::new(
+        rgaa_obscura::ObscuraBridge::with_binary_path("/nonexistent/obscura-binary".into())
+            .with_deferred_ephemeral_port(),
     ));
     let service = ObscuraAnalyzeService::new(bridge);
     let request = rgaa_obscura::AnalyzeRequest {
@@ -308,6 +444,7 @@ fn test_server() -> ToolServer {
         Arc::new(OrchestrationService::new()),
         Arc::new(NoOpStorageService),
     )
+    .with_license(Arc::new(rgaa_license::LicenseGate::unrestricted()))
 }
 
 struct PanickingAnalyze;

@@ -1,4 +1,4 @@
-use crate::{merge, site_comparison};
+use crate::{merge, site_comparison, transverse};
 use rgaa_agent::agent::RgaaAgent;
 use rgaa_browser_tools::{BrowserSession, ToolContext};
 use rgaa_core::catalog::Automatable;
@@ -6,8 +6,9 @@ use rgaa_core::na_detection;
 use rgaa_core::test_plan::CoverageLevel;
 use rgaa_core::types::{is_deterministic_source, TestOutcome, VerdictBasis};
 use rgaa_core::{
-    AuditResult, Classification, CrawlConfig, Criterion, CriterionResult, CriterionStatus,
-    EnginePlan, PageResult, PlanEngine, RgaaCatalog, RgaaCriteria,
+    is_site_level_criterion, pages_with_site_criteria, AuditResult, AuditType, Classification,
+    CrawlConfig, Criterion, CriterionResult, CriterionStatus, EnginePlan, PageResult, PlanEngine,
+    RgaaCatalog, RgaaCriteria, SITE_LEVEL_NOT_EVALUATED,
 };
 use rgaa_holo::PageContext;
 use rgaa_rules::{AxeMapper, GapFixRules};
@@ -109,6 +110,7 @@ impl std::error::Error for CoverageError {}
 /// deterministic evidence; model estimates may cover partial routes only.
 pub fn validate_automatic_verdict_coverage(
     results: &[CriterionResult],
+    audit_type: AuditType,
 ) -> Result<(), CoverageError> {
     let mut by_id = HashMap::with_capacity(results.len());
     let mut duplicate_ids = std::collections::HashSet::new();
@@ -120,6 +122,9 @@ pub fn validate_automatic_verdict_coverage(
 
     let mut missing = Vec::new();
     for criterion in RgaaCriteria::all() {
+        if !audit_type.contains(criterion.id) {
+            continue;
+        }
         let id = criterion.id;
         let Some(result) = by_id.get(id).copied() else {
             missing.push(id.to_owned());
@@ -198,12 +203,23 @@ pub fn assemble_page_audit(
     candidates: impl IntoIterator<Item = (String, CriterionResult)>,
     na_map: &HashMap<&'static str, bool>,
     duration_ms: u64,
+    audit_type: AuditType,
 ) -> AuditResult {
-    let mut all_results = merge::merge_results(candidates);
+    // Only the criteria in the requested scope are audited. An out-of-scope
+    // candidate is evidence produced for a criterion nobody asked about; it
+    // must never leak into a partial audit's rate or report.
+    let mut all_results = merge::merge_results(
+        candidates
+            .into_iter()
+            .filter(|(id, _)| audit_type.contains(id)),
+    );
 
-    // Preserve a row for every catalog criterion, while keeping silence
+    // Preserve a row for every in-scope criterion, while keeping silence
     // unresolved rather than turning it into an automatic pass.
     for criterion in RgaaCriteria::all() {
+        if !audit_type.contains(criterion.id) {
+            continue;
+        }
         if criterion.classification == Classification::Manuel {
             all_results
                 .entry(criterion.id.to_string())
@@ -281,7 +297,7 @@ pub fn assemble_page_audit(
         }
     }
 
-    let coverage_result = validate_automatic_verdict_coverage(&criteria);
+    let coverage_result = validate_automatic_verdict_coverage(&criteria, audit_type);
     if let Err(error) = &coverage_result {
         tracing::warn!(missing = ?error.missing_criterion_ids, "automatic verdict coverage is incomplete");
     }
@@ -295,7 +311,7 @@ pub fn assemble_page_audit(
         crawl_depth: 0,
     };
 
-    assemble_site_audit(url, vec![page], duration_ms)
+    assemble_site_audit(url, vec![page], duration_ms, audit_type)
 }
 
 /// Aggregate assembled page results into the persisted site audit shape.
@@ -307,14 +323,37 @@ pub fn assemble_site_audit(
     url: String,
     all_pages: Vec<PageResult>,
     duration_ms: u64,
+    audit_type: AuditType,
 ) -> AuditResult {
-    let (taux_global, coverage_percent, etat_conformite) = aggregate_site_compliance(&all_pages);
+    // The scope is enforced at the aggregation boundary too: a caller that
+    // hands us an unfiltered page must not be able to inflate the rate with
+    // criteria outside the requested audit type.
+    let mut all_pages: Vec<PageResult> = all_pages
+        .into_iter()
+        .map(|mut page| {
+            page.criteria
+                .retain(|criterion| audit_type.contains(&criterion.criterion_id));
+            page.compliance_rate = calculate_compliance(&page.criteria);
+            page
+        })
+        .collect();
+    let site_criteria = extract_site_criteria(&mut all_pages);
+    let (taux_global, coverage_percent, etat_conformite) =
+        aggregate_compliance_with_site_criteria(&all_pages, &site_criteria);
+    // A rapid audit is a partial measurement, never a conformance statement —
+    // not even when every criterion in its 25-criterion scope passes.
+    let etat_conformite = if audit_type.allows_conformity_declaration() {
+        etat_conformite
+    } else {
+        "audit partiel".to_string()
+    };
     let audit_metrics = rgaa_report::compute_audit_metrics(&all_pages);
     let all_criteria: Vec<CriterionResult> = all_pages
         .iter()
         .flat_map(|page| page.criteria.clone())
+        .chain(site_criteria.iter().cloned())
         .collect();
-    let total = RgaaCriteria::count();
+    let total = audit_type.count();
     let pass_count = all_criteria
         .iter()
         .filter(|criterion| criterion.status == CriterionStatus::Pass)
@@ -328,7 +367,10 @@ pub fn assemble_site_audit(
         .filter(|criterion| criterion.status == CriterionStatus::NotApplicable)
         .count();
     let compliance = calculate_compliance(&all_criteria);
-    let audit_complete = pages_have_complete_automatic_coverage(&all_pages);
+    let audit_complete = pages_have_complete_automatic_coverage(
+        &pages_with_site_criteria(&all_pages, &site_criteria),
+        audit_type,
+    );
 
     info!(
         pass = pass_count,
@@ -346,6 +388,7 @@ pub fn assemble_site_audit(
         audit_id: uuid::Uuid::new_v4().to_string(),
         url,
         pages: all_pages,
+        site_criteria,
         total_criteria: total,
         passed: pass_count,
         failed: fail_count,
@@ -359,7 +402,62 @@ pub fn assemble_site_audit(
         etat_conformite,
         duration_ms,
         audit_complete,
+        audit_type,
     }
+}
+
+fn extract_site_criteria(pages: &mut [PageResult]) -> Vec<CriterionResult> {
+    let mut site_criteria = Vec::new();
+    for criterion_id in rgaa_core::SITE_LEVEL_CRITERIA {
+        let site_criterion = pages
+            .iter()
+            .flat_map(|page| &page.criteria)
+            .find_map(|criterion| {
+                (criterion.criterion_id == *criterion_id && criterion.source == "site-comparison")
+                    .then(|| criterion.clone())
+            })
+            .or_else(|| {
+                pages
+                    .iter()
+                    .flat_map(|page| &page.criteria)
+                    .find_map(|criterion| {
+                        (criterion.criterion_id == *criterion_id).then(|| {
+                            let mut criterion = criterion.clone();
+                            criterion.status = CriterionStatus::NeedsReview;
+                            criterion.justification = Some(SITE_LEVEL_NOT_EVALUATED.to_string());
+                            criterion.automated_verdict = None;
+                            criterion
+                        })
+                    })
+            });
+        if let Some(criterion) = site_criterion {
+            site_criteria.push(criterion);
+        }
+    }
+    for page in pages {
+        page.criteria
+            .retain(|criterion| !is_site_level_criterion(&criterion.criterion_id));
+    }
+    site_criteria
+}
+
+/// Aggregates page criteria and criteria evaluated once for the whole site.
+#[must_use]
+pub fn aggregate_compliance_with_site_criteria(
+    page_results: &[PageResult],
+    site_criteria: &[CriterionResult],
+) -> (f64, f64, String) {
+    let mut all_pages = page_results.to_vec();
+    if !site_criteria.is_empty() {
+        all_pages.push(PageResult {
+            url: rgaa_core::TRANSVERSE_PAGE_URL.to_string(),
+            title: None,
+            criteria: site_criteria.to_vec(),
+            compliance_rate: calculate_compliance(site_criteria),
+            crawl_depth: 0,
+        });
+    }
+    aggregate_site_compliance(&all_pages)
 }
 
 fn outcome_is_allowed(outcome: &TestOutcome, coverage: CoverageLevel) -> bool {
@@ -419,11 +517,11 @@ fn admit_routed_results(
         .collect()
 }
 
-fn pages_have_complete_automatic_coverage(pages: &[PageResult]) -> bool {
+fn pages_have_complete_automatic_coverage(pages: &[PageResult], audit_type: AuditType) -> bool {
     !pages.is_empty()
         && pages
             .iter()
-            .all(|page| validate_automatic_verdict_coverage(&page.criteria).is_ok())
+            .all(|page| validate_automatic_verdict_coverage(&page.criteria, audit_type).is_ok())
 }
 
 fn record_site_comparison_evidence(
@@ -575,9 +673,10 @@ pub struct Orchestrator {
 
 /// Events emitted by the audit pipeline for progress tracking.
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum AuditEvent {
     Phase(AuditPhase),
-    Done(Result<AuditResult, String>),
+    Done(Box<Result<AuditResult, String>>),
 }
 
 impl Default for Orchestrator {
@@ -675,7 +774,9 @@ impl Orchestrator {
         use futures::stream::{self, StreamExt};
 
         let bridge = {
-            let mut b = ObscuraBridge::from_env();
+            let mut b = ObscuraBridge::from_env()
+                .with_ephemeral_port()
+                .map_err(|e| format!("failed to allocate an ephemeral CDP port: {e}"))?;
             b.start_server().await?;
             b
         };
@@ -770,7 +871,9 @@ impl Orchestrator {
         on_phase: impl Fn(AuditPhase) + Send + Sync + 'static,
     ) -> Result<HashMap<String, AuditResult>, String> {
         let bridge = {
-            let mut b = ObscuraBridge::from_env();
+            let mut b = ObscuraBridge::from_env()
+                .with_ephemeral_port()
+                .map_err(|e| format!("failed to allocate an ephemeral CDP port: {e}"))?;
             b.start_server().await?;
             b
         };
@@ -879,6 +982,7 @@ async fn audit_discovered_urls(
     config: &CrawlConfig,
     start: std::time::Instant,
 ) -> Result<AuditResult, String> {
+    let audit_type = config.audit_type;
     let discovered_count = urls.len();
     // Cap at max_pages
     let urls: Vec<String> = urls.into_iter().take(config.max_pages).collect();
@@ -913,51 +1017,129 @@ async fn audit_discovered_urls(
         if let Some(audit) = batch_results.remove(page_url) {
             all_pages.extend(audit.pages);
         } else if let Some(error) = failures.get(page_url) {
-            all_pages.push(failed_page_result(page_url, error));
+            all_pages.push(failed_page_result(page_url, error, audit_type));
         } else {
             all_pages.push(failed_page_result(
                 page_url,
                 "audit did not return a result or an error callback",
+                audit_type,
             ));
         }
     }
 
-    // RGAA 12.1/12.2/12.4/12.5 are scoped to a set of pages. Capture their
-    // normalized signals in one Obscura scrape for this exact crawl sample.
-    // This is local browser instrumentation; it does not create Holo requests.
-    let site_context = ObscuraBridge::extract_page_context_batch(
-        ObscuraBridge::from_env().binary_path().to_string(),
-        urls.clone(),
-        1,
-    )
-    .await;
-    let site_contexts = match site_context {
-        Ok(contexts) => contexts,
-        Err(error) => {
-            tracing::warn!(error = %error, "site-level Obscura observation failed; criteria remain unresolved");
-            HashMap::new()
+    // One local scrape for this exact crawl sample. The normalized landmark
+    // subtrees drive transverse detection (all audit types); the same
+    // observations feed the site-level criteria when they are in scope.
+    // This is browser instrumentation only — it creates no Holo request.
+    let site_contexts = {
+        let extraction = ObscuraBridge::extract_page_context_batch(
+            ObscuraBridge::from_env().binary_path().to_string(),
+            urls.clone(),
+            1,
+        )
+        .await;
+        match extraction {
+            Ok(contexts) => contexts,
+            Err(error) => {
+                tracing::warn!(error = %error, "page-context Obscura observation failed; transverse and site-level criteria remain unresolved");
+                HashMap::new()
+            }
         }
     };
-    let page_observations: Vec<site_comparison::PageObservation> = urls
+
+    // #429: a block repeated on more than 80 % of the sample is evaluated once
+    // on the `transverses` page. Its findings live there alone, so the review
+    // queue holds a single decision for the whole sample (R5).
+    let mut page_landmarks = Vec::new();
+    for page_url in &urls {
+        if let Some(value) = site_contexts.get(page_url) {
+            match serde_json::from_value::<transverse::PageTransverseContext>(value.clone()) {
+                Ok(context) => page_landmarks.push(transverse::PageLandmarks {
+                    url: page_url.clone(),
+                    landmarks: context.transverse_landmarks,
+                }),
+                Err(error) => {
+                    tracing::warn!(page_url, error = %error, "invalid transverse landmark context")
+                }
+            }
+        }
+    }
+    let transverse_signatures = transverse::detect_transverse_landmarks(&page_landmarks);
+    if !transverse_signatures.is_empty() {
+        info!(
+            blocks = transverse_signatures.len(),
+            "transverse elements detected on the sample"
+        );
+        transverse::apply_transverse_pages(&mut all_pages, &transverse_signatures, audit_type);
+    }
+
+    // RGAA 12.1/12.2/12.4/12.5 are scoped to a set of pages. A partial audit
+    // has none of these criteria in scope, so it must not emit site-level
+    // verdicts at all (#428).
+    let site_results = if ["12.1", "12.2", "12.4", "12.5"]
         .iter()
-        .filter_map(|page_url| site_contexts.get(page_url))
-        .filter_map(|value| serde_json::from_value(value.clone()).ok())
-        .collect();
-    let failed_pages = urls
-        .iter()
-        .filter(|page_url| {
-            failures.contains_key(*page_url) || !site_contexts.contains_key(*page_url)
-        })
-        .count();
-    let sample_complete = discovered_count < config.max_pages
-        && failed_pages == 0
-        && page_observations.len() == urls.len();
-    let site_results = site_comparison::compare_site(
-        &page_observations,
-        urls.len(),
-        failed_pages,
-        sample_complete,
-    );
+        .any(|id| audit_type.contains(id))
+    {
+        let sampled_observations: Vec<(String, Option<site_comparison::PageObservation>)> = urls
+            .iter()
+            .map(|page_url| {
+                let observation = site_contexts
+                    .get(page_url)
+                    .and_then(|value| serde_json::from_value(value.clone()).ok());
+                (page_url.clone(), observation)
+            })
+            .collect();
+        let page_observations: Vec<site_comparison::PageObservation> = sampled_observations
+            .iter()
+            .filter_map(|(_, observation)| observation.clone())
+            .collect();
+        let failed_pages = urls
+            .iter()
+            .filter(|page_url| {
+                failures.contains_key(*page_url) || !site_contexts.contains_key(*page_url)
+            })
+            .count();
+        let sample_complete = discovered_count < config.max_pages
+            && failed_pages == 0
+            && page_observations.len() == urls.len();
+        let mut results = site_comparison::compare_site(
+            &page_observations,
+            urls.len(),
+            failed_pages,
+            sample_complete,
+        );
+        let (comparable_pages, exclusions) =
+            site_comparison::select_comparable_pages(&sampled_observations, url);
+        let mut comparable_results = site_comparison::compare_site(
+            &comparable_pages,
+            comparable_pages.len(),
+            0,
+            sample_complete,
+        );
+        site_comparison::apply_comparable_set(
+            &mut comparable_results,
+            comparable_pages.len(),
+            &exclusions,
+        );
+        for comparable in comparable_results
+            .into_iter()
+            .filter(|result| matches!(result.criterion_id, "12.2" | "12.5"))
+        {
+            if let Some(result) = results
+                .iter_mut()
+                .find(|result| result.criterion_id == comparable.criterion_id)
+            {
+                *result = comparable;
+            }
+        }
+        results
+    } else {
+        tracing::info!(
+            audit_type = audit_type.as_str(),
+            "site-level criteria out of scope; skipping site comparison"
+        );
+        Vec::new()
+    };
     for site_result in site_results {
         let Some(criterion) = RgaaCriteria::all()
             .iter()
@@ -1013,12 +1195,14 @@ async fn audit_discovered_urls(
         url.to_string(),
         all_pages,
         start.elapsed().as_millis() as u64,
+        audit_type,
     ))
 }
 
-fn failed_page_result(url: &str, error: &str) -> PageResult {
+fn failed_page_result(url: &str, error: &str, audit_type: AuditType) -> PageResult {
     let criteria = RgaaCriteria::all()
         .iter()
+        .filter(|criterion| audit_type.contains(criterion.id))
         .map(|criterion| CriterionResult {
             criterion_id: criterion.id.to_string(),
             title: criterion.title.to_string(),
@@ -1212,21 +1396,21 @@ pub fn aggregate_site_compliance(page_results: &[PageResult]) -> (f64, f64, Stri
         let has_fail_or_error = statuses
             .iter()
             .any(|s| matches!(s, CriterionStatus::Fail | CriterionStatus::Error));
-        let all_pass = statuses.iter().all(|s| matches!(s, CriterionStatus::Pass));
-        let all_na = statuses
+        // Ara's rule (DOCUMENTATION.md), now also applied to the transverses
+        // page: NC if NC anywhere, C if C or NA everywhere with at least one C.
+        // A mixed Pass/NA set is therefore C, not an unresolved criterion.
+        let all_pass_or_na = statuses
             .iter()
-            .all(|s| matches!(s, CriterionStatus::NotApplicable));
-
-        if all_na {
-            continue; // NA excluded from denominator
-        }
+            .all(|s| matches!(s, CriterionStatus::Pass | CriterionStatus::NotApplicable));
+        let at_least_one_pass = statuses.contains(&CriterionStatus::Pass);
 
         if has_fail_or_error {
             non_conforme += 1;
-        } else if all_pass {
+        } else if all_pass_or_na && at_least_one_pass {
             conforme += 1;
         } else {
-            // Mixed Pass/NeedsReview/NotTested → NonTeste (excluded from taux)
+            // All NA (excluded from denominator) or mixed with NeedsReview /
+            // NotTested → NonTeste, also excluded from taux.
             continue;
         }
     }
@@ -1270,11 +1454,20 @@ async fn audit_one(
     agent: Arc<RgaaAgent>,
     tool_ctx: ToolContext,
     url: String,
-    _config: CrawlConfig,
+    config: CrawlConfig,
     on_phase: Arc<dyn Fn(AuditPhase) + Send + Sync>,
 ) -> Result<AuditResult, String> {
+    let audit_type = config.audit_type;
+    // Vérifier le mode LLM avant d'appeler run_automatic_estimates :
+    // si RGAA_LLM_MODE=off, aucune appel modèle ne doit être émis.
+    use rgaa_core::provider::LlmMode;
+    let mode_str = std::env::var("RGAA_LLM_MODE").unwrap_or_else(|_| "managed".to_string());
+    let mode = LlmMode::parse(&mode_str.to_lowercase()).unwrap_or(LlmMode::Managed);
+    if mode == LlmMode::Off {
+        info!(url, "RGAA_LLM_MODE=off: skip model estimates");
+    }
     let start = std::time::Instant::now();
-    info!(url, "Starting audit");
+    info!(url, audit_type = audit_type.as_str(), "Starting audit");
 
     // Extract the bridge Arc and release the parking_lot lock before any .await.
     // parking_lot::MutexGuard is not Send, so holding it across .await would
@@ -1300,13 +1493,21 @@ async fn audit_one(
         .remove(url.as_str())
         .ok_or_else(|| format!("axe-core produced no result for {url}"))?;
     let axe_results = AxeMapper::map(&axe_violations).map_err(|e| e.to_string())?;
-    let mut axe_results = admit_routed_results(axe_results, "axe");
+    let mut axe_results: HashMap<_, _> = admit_routed_results(axe_results, "axe")
+        .into_iter()
+        .filter(|(id, _)| audit_type.contains(id))
+        .collect();
     attach_complete_mechanism_passes(axe_results.values_mut());
 
     // 2. Run gap-fix rules for 10 false negatives
     on_phase(AuditPhase::GapFix);
     info!("Running gap-fix rules");
-    let gap_snippets = routed_gap_fix_snippets();
+    // Only inject snippets for criteria in scope: an out-of-scope snippet is a
+    // plugin call for a criterion this audit is not allowed to evaluate.
+    let gap_snippets: HashMap<_, _> = routed_gap_fix_snippets()
+        .into_iter()
+        .filter(|(id, _)| audit_type.contains(id))
+        .collect();
     // clippy's `--all-targets` (dev-profile) check reports the `&` here as a
     // needless borrow, but the actual `[profile.test]` build (cargo test /
     // nextest, and thus CI) requires it — `gap_snippets` alone fails to
@@ -1324,15 +1525,19 @@ async fn audit_one(
     )
     .await?;
     let gap_js_results = gap_by_url.remove(url.as_str()).unwrap_or_default();
-    let mut gap_results =
-        admit_routed_results(GapFixRules::parse_results(&gap_js_results), "gapfix");
+    let mut gap_results: HashMap<_, _> =
+        admit_routed_results(GapFixRules::parse_results(&gap_js_results), "gapfix")
+            .into_iter()
+            .filter(|(id, _)| audit_type.contains(id))
+            .collect();
     attach_complete_mechanism_passes(gap_results.values_mut());
 
     // Obscura keyboard actions are limited to Tab key-down/up events. The
     // observation is shared by criteria 12.8 and 12.9; no activation key or
     // pointer click is sent.
     let keyboard_is_routed = ["12.8", "12.9"].iter().any(|criterion_id| {
-        criterion_has_routed_mechanism(criterion_id, &mechanism_id("keyboard", criterion_id))
+        audit_type.contains(criterion_id)
+            && criterion_has_routed_mechanism(criterion_id, &mechanism_id("keyboard", criterion_id))
     });
     let keyboard_results = if keyboard_is_routed {
         match bridge.observe_keyboard(&url).await {
@@ -1351,6 +1556,137 @@ async fn audit_one(
             }
             Err(error) => {
                 tracing::warn!(url, error = %error, "Obscura keyboard probe failed; retain static review results");
+                HashMap::new()
+            }
+        }
+    } else {
+        HashMap::new()
+    };
+
+    // 13.1 redirects by script (#265): a hook installed before the page's scripts, then ~6 s
+    // of observation without interaction. Only runs when the plan routes it.
+    let redirect_is_routed = criterion_has_routed_mechanism("13.1", "probe-13-1-script-redirect");
+    let script_hook_results = if redirect_is_routed {
+        match bridge
+            .observe_with_hook(
+                &url,
+                rgaa_rules::script_hooks::REDIRECT_HOOK,
+                rgaa_rules::script_hooks::REDIRECT_READ,
+                std::time::Duration::from_millis(rgaa_rules::script_hooks::REDIRECT_OBSERVATION_MS),
+            )
+            .await
+        {
+            Ok(observation) => rgaa_rules::script_hooks::redirect_results(
+                rgaa_rules::script_hooks::parse_redirect_observation(&observation).as_ref(),
+            ),
+            Err(error) => {
+                tracing::warn!(url, error = %error, "Obscura redirect probe failed; 13.1 keeps its fallback");
+                HashMap::new()
+            }
+        }
+    } else {
+        HashMap::new()
+    };
+
+    // 13.2 popups without user action (#266), same hook infrastructure as 13.1.
+    let popup_is_routed = criterion_has_routed_mechanism("13.2", "probe-13-2-popup-hook");
+    let popup_results = if popup_is_routed {
+        match bridge
+            .observe_with_hook(
+                &url,
+                rgaa_rules::script_hooks::POPUP_HOOK,
+                rgaa_rules::script_hooks::REDIRECT_READ,
+                std::time::Duration::from_millis(rgaa_rules::script_hooks::REDIRECT_OBSERVATION_MS),
+            )
+            .await
+        {
+            Ok(observation) => rgaa_rules::script_hooks::popup_results(
+                rgaa_rules::script_hooks::parse_popup_observation(&observation).as_ref(),
+            ),
+            Err(error) => {
+                tracing::warn!(url, error = %error, "Obscura popup probe failed; 13.2 keeps its fallback");
+                HashMap::new()
+            }
+        }
+    } else {
+        HashMap::new()
+    };
+
+    // Listener inventory (#272): one hooked load covers 12.10, 13.10, 13.11 and 13.12.
+    let listeners_are_routed = ["12.10", "13.10", "13.11", "13.12"]
+        .iter()
+        .any(|criterion_id| {
+            criterion_has_routed_mechanism(
+                criterion_id,
+                &format!(
+                    "probe-{}-listener-inventory",
+                    criterion_id.replace('.', "-")
+                ),
+            )
+        });
+    let listener_results = if listeners_are_routed {
+        match bridge
+            .observe_with_hook(
+                &url,
+                rgaa_rules::script_hooks::LISTENER_HOOK,
+                rgaa_rules::script_hooks::LISTENER_READ,
+                std::time::Duration::from_millis(rgaa_rules::script_hooks::LISTENER_OBSERVATION_MS),
+            )
+            .await
+        {
+            Ok(observation) => rgaa_rules::script_hooks::listener_results(&observation),
+            Err(error) => {
+                tracing::warn!(url, error = %error, "Obscura listener inventory failed; criteria keep their fallback");
+                HashMap::new()
+            }
+        }
+    } else {
+        HashMap::new()
+    };
+
+    // 13.9 portrait/landscape (#268): render at two viewports and compare the visible content.
+    let orientation_is_routed =
+        criterion_has_routed_mechanism("13.9", "probe-13-9-orientation-render");
+    let orientation_results = if orientation_is_routed {
+        match bridge
+            .observe_viewports(
+                &url,
+                rgaa_rules::script_hooks::ORIENTATION_HOOK,
+                rgaa_rules::script_hooks::ORIENTATION_READ,
+                &rgaa_rules::script_hooks::ORIENTATION_VIEWPORTS,
+            )
+            .await
+        {
+            Ok(snapshots) => rgaa_rules::script_hooks::orientation_results(
+                rgaa_rules::script_hooks::parse_orientation_observation(&snapshots).as_ref(),
+            ),
+            Err(error) => {
+                tracing::warn!(url, error = %error, "Obscura orientation probe failed; 13.9 keeps its fallback");
+                HashMap::new()
+            }
+        }
+    } else {
+        HashMap::new()
+    };
+
+    // 13.8 automatic movement by script (#267): DOM mutations without interaction. CSS
+    // animations are not detectable on Obscura 0.2.4 and are left to the existing mechanisms.
+    let motion_is_routed = criterion_has_routed_mechanism("13.8", "probe-13-8-script-motion");
+    let motion_results = if motion_is_routed {
+        match bridge
+            .observe_with_hook(
+                &url,
+                rgaa_rules::script_hooks::MOTION_HOOK,
+                rgaa_rules::script_hooks::MOTION_READ,
+                std::time::Duration::from_millis(rgaa_rules::script_hooks::REDIRECT_OBSERVATION_MS),
+            )
+            .await
+        {
+            Ok(observation) => rgaa_rules::script_hooks::motion_results(
+                rgaa_rules::script_hooks::parse_motion_observation(&observation).as_ref(),
+            ),
+            Err(error) => {
+                tracing::warn!(url, error = %error, "Obscura motion probe failed; 13.8 keeps its fallback");
                 HashMap::new()
             }
         }
@@ -1379,38 +1715,32 @@ async fn audit_one(
         format!("malformed page context for {url}: {e}")
     })?;
 
-    // 4. Request an automatic estimate for every catalog criterion, including
-    // criteria owned by a deterministic engine or a human. The plan grouping
-    // keeps each primary route visible while the estimator still covers every
-    // routed test key, not just unresolved criterion-level leftovers.
+    // 4. Request estimates only for unresolved criteria owned by Holo. Other
+    // engines provide their own evidence; human-owned criteria remain open.
     on_phase(AuditPhase::AgentIaAssiste);
     let prior_results: Vec<CriterionResult> = axe_results
         .values()
         .chain(gap_results.values())
         .chain(keyboard_results.values())
+        .chain(script_hook_results.values())
+        .chain(popup_results.values())
+        .chain(listener_results.values())
+        .chain(orientation_results.values())
+        .chain(motion_results.values())
         .cloned()
         .collect();
-    let mut by_engine: HashMap<PlanEngine, Vec<Criterion>> = HashMap::new();
-    for criterion in RgaaCriteria::all() {
-        if let Some(engine) = EnginePlan::primary(criterion.id) {
-            by_engine.entry(engine).or_default().push(criterion.clone());
-        }
-    }
-    let mut ordered_criteria = Vec::with_capacity(RgaaCriteria::count());
-    for engine in [
-        PlanEngine::AxeCore,
-        PlanEngine::Deterministic,
-        PlanEngine::Holo,
-        PlanEngine::Human,
-    ] {
-        if let Some(criteria) = by_engine.remove(&engine) {
-            info!(engine = ?engine, criteria = criteria.len(), "Queueing automatic estimates");
-            ordered_criteria.extend(criteria);
-        }
-    }
-    let estimate_results = agent
-        .run_automatic_estimates(&ordered_criteria, &page_context, &prior_results)
-        .await;
+    let holo_criteria = select_holo_candidates(audit_type, &prior_results);
+    info!(
+        criteria = holo_criteria.len(),
+        "Queueing Holo automatic estimates"
+    );
+    let estimate_results = if mode == LlmMode::Off {
+        HashMap::new()
+    } else {
+        agent
+            .run_automatic_estimates(&holo_criteria, &page_context, &prior_results)
+            .await
+    };
 
     // Retain the progress event for consumers expecting six ordered phases;
     // this is bookkeeping only and intentionally issues no second Holo call.
@@ -1427,6 +1757,11 @@ async fn audit_one(
         .into_iter()
         .chain(gap_results)
         .chain(keyboard_results)
+        .chain(script_hook_results)
+        .chain(popup_results)
+        .chain(listener_results)
+        .chain(orientation_results)
+        .chain(motion_results)
         .chain(estimate_results);
     Ok(assemble_page_audit(
         url,
@@ -1434,7 +1769,33 @@ async fn audit_one(
         candidates,
         &na_map,
         start.elapsed().as_millis() as u64,
+        audit_type,
     ))
+}
+
+/// Holo may estimate only its own unresolved criterion routes.
+fn select_holo_candidates(
+    audit_type: AuditType,
+    prior_results: &[CriterionResult],
+) -> Vec<Criterion> {
+    let settled: std::collections::HashSet<&str> = prior_results
+        .iter()
+        .filter(|result| {
+            matches!(
+                result.status,
+                CriterionStatus::Pass | CriterionStatus::Fail | CriterionStatus::NotApplicable
+            )
+        })
+        .map(|result| result.criterion_id.as_str())
+        .collect();
+
+    RgaaCriteria::all()
+        .iter()
+        .filter(|criterion| audit_type.contains(criterion.id))
+        .filter(|criterion| EnginePlan::primary(criterion.id) == Some(PlanEngine::Holo))
+        .filter(|criterion| !settled.contains(criterion.id))
+        .cloned()
+        .collect()
 }
 
 #[cfg(test)]
@@ -1508,6 +1869,98 @@ mod routing_tests {
         results.into_values().collect()
     }
 
+    /// #428: a partial audit must not evaluate, count or report criteria
+    /// outside its official 25/50-criterion scope.
+    #[test]
+    fn rapide_audit_only_assembles_its_25_criteria() {
+        // Only the 25 in-scope criteria pass; every other criterion fails.
+        // The audit's rate must reflect the scope, not the 106 candidates.
+        let candidates = complete_prediction_set()
+            .into_iter()
+            .map(|mut result| {
+                let in_scope = rgaa_core::AuditType::Rapide.contains(&result.criterion_id);
+                result.status = if in_scope {
+                    CriterionStatus::Pass
+                } else {
+                    CriterionStatus::Fail
+                };
+                result.verified_status = Some(result.status.clone());
+                (result.criterion_id.clone(), result)
+            })
+            .collect::<Vec<_>>();
+        let audit = assemble_page_audit(
+            "https://example.test".to_owned(),
+            None,
+            candidates,
+            &HashMap::new(),
+            0,
+            rgaa_core::AuditType::Rapide,
+        );
+
+        assert_eq!(audit.audit_type, rgaa_core::AuditType::Rapide);
+        assert_eq!(audit.total_criteria, 25);
+        assert_eq!(audit.pages[0].criteria.len(), 25);
+        assert!(audit.pages[0]
+            .criteria
+            .iter()
+            .all(|c| rgaa_core::AuditType::Rapide.contains(&c.criterion_id)));
+        assert!(validate_automatic_verdict_coverage(
+            &audit.pages[0].criteria,
+            rgaa_core::AuditType::Rapide
+        )
+        .is_ok());
+        // A rapide audit is never a conformity declaration, even at 100 %.
+        assert_eq!(audit.etat_conformite, "audit partiel");
+        assert_eq!(audit.taux_global, 100.0);
+    }
+
+    #[test]
+    fn complementaire_audit_assembles_its_50_criteria_and_complet_all_106() {
+        let candidates = complete_prediction_set()
+            .into_iter()
+            .map(|result| (result.criterion_id.clone(), result))
+            .collect::<Vec<_>>();
+        for (scope, expected) in [
+            (rgaa_core::AuditType::Complementaire, 50),
+            (rgaa_core::AuditType::Complet, 106),
+        ] {
+            let audit = assemble_page_audit(
+                "https://example.test".to_owned(),
+                None,
+                candidates.clone(),
+                &HashMap::new(),
+                0,
+                scope,
+            );
+            assert_eq!(audit.total_criteria, expected);
+            // Site-level criteria are lifted out of the page into `site_criteria`.
+            assert_eq!(
+                audit.pages[0].criteria.len() + audit.site_criteria.len(),
+                expected
+            );
+            // Without a site comparison, 12.1-12.5 are deliberately left unevaluated
+            // (their automatic verdict is cleared), so they are the only gap allowed.
+            let missing = validate_automatic_verdict_coverage(&audit.pages[0].criteria, scope)
+                .err()
+                .map(|error| error.missing_criterion_ids)
+                .unwrap_or_default();
+            assert!(
+                missing
+                    .iter()
+                    .all(|id| rgaa_core::is_site_level_criterion(id)),
+                "{scope:?} scope must be complete on its own criteria, missing {missing:?}"
+            );
+            if scope.allows_conformity_declaration() {
+                assert_ne!(audit.etat_conformite, "audit partiel");
+            } else {
+                assert_eq!(
+                    audit.etat_conformite, "audit partiel",
+                    "{scope:?} must not claim conformance"
+                );
+            }
+        }
+    }
+
     #[test]
     fn only_unique_holo_primary_routes_without_a_deterministic_verdict_are_dispatched() {
         let determined = [deterministic_result(
@@ -1516,7 +1969,7 @@ mod routing_tests {
             "axe-core",
         )];
 
-        let candidates = select_holo_candidates(&determined);
+        let candidates = select_holo_candidates(rgaa_core::AuditType::Complet, &determined);
         let ids: std::collections::HashSet<&str> =
             candidates.iter().map(|criterion| criterion.id).collect();
 
@@ -1528,8 +1981,22 @@ mod routing_tests {
     }
 
     #[test]
+    fn holo_dispatch_respects_the_audit_scope() {
+        let candidates = select_holo_candidates(AuditType::Rapide, &[]);
+
+        assert!(candidates
+            .iter()
+            .all(|criterion| AuditType::Rapide.contains(criterion.id)));
+        assert!(candidates.len() < EnginePlan::owned_by(PlanEngine::Holo).len());
+    }
+
+    #[test]
     fn failed_page_is_retained_with_every_criterion_not_tested() {
-        let page = failed_page_result("https://example.test/forms", "navigation timed out");
+        let page = failed_page_result(
+            "https://example.test/forms",
+            "navigation timed out",
+            rgaa_core::AuditType::Complet,
+        );
 
         assert_eq!(page.url, "https://example.test/forms");
         assert_eq!(page.criteria.len(), 106);
@@ -1545,7 +2012,7 @@ mod routing_tests {
 
     #[test]
     fn automatic_verdict_coverage_requires_every_routed_test_outcome() {
-        let error = validate_automatic_verdict_coverage(&[])
+        let error = validate_automatic_verdict_coverage(&[], rgaa_core::AuditType::Complet)
             .expect_err("an empty page result cannot cover the catalog");
         assert_eq!(error.missing_criterion_ids.len(), RgaaCriteria::count());
         assert!(error.missing_criterion_ids.iter().any(|id| id == "4.2"));
@@ -1554,7 +2021,9 @@ mod routing_tests {
     #[test]
     fn complete_routes_require_deterministic_test_evidence() {
         let mut results = complete_prediction_set();
-        assert!(validate_automatic_verdict_coverage(&results).is_ok());
+        assert!(
+            validate_automatic_verdict_coverage(&results, rgaa_core::AuditType::Complet).is_ok()
+        );
 
         // 4.3 et non 5.7 : 5.7 est sorti de la couverture complète (#371 : aucune règle
         // ne vérifie la cohérence scope/role, en plus du défaut d'infrastructure). 4.3
@@ -1565,7 +2034,7 @@ mod routing_tests {
             .expect("criterion 4.3 exists");
         result.tests[0].source = "agent-estimate".into();
 
-        let error = validate_automatic_verdict_coverage(&results)
+        let error = validate_automatic_verdict_coverage(&results, rgaa_core::AuditType::Complet)
             .expect_err("model estimates alone cannot close a complete route");
         assert_eq!(error.missing_criterion_ids, vec!["4.3"]);
     }
@@ -1580,7 +2049,7 @@ mod routing_tests {
             .expect("criterion 4.3 exists");
         result.status = CriterionStatus::Fail;
 
-        let error = validate_automatic_verdict_coverage(&results)
+        let error = validate_automatic_verdict_coverage(&results, rgaa_core::AuditType::Complet)
             .expect_err("aggregate failure does not identify a test key");
         assert!(error.missing_criterion_ids.iter().any(|id| id == "4.3"));
     }
@@ -1594,7 +2063,7 @@ mod routing_tests {
             .expect("criterion 4.2 exists")
             .automated_verdict = None;
 
-        let error = validate_automatic_verdict_coverage(&results)
+        let error = validate_automatic_verdict_coverage(&results, rgaa_core::AuditType::Complet)
             .expect_err("missing model output must stay incomplete");
         assert_eq!(error.missing_criterion_ids, vec!["4.2"]);
     }
@@ -1668,17 +2137,20 @@ mod routing_tests {
             .expect("criterion 4.2 exists")
             .automated_verdict = None;
 
+        let scope = rgaa_core::AuditType::Complet;
         assert!(pages_have_complete_automatic_coverage(
-            std::slice::from_ref(&complete)
+            std::slice::from_ref(&complete),
+            scope
         ));
-        assert!(pages_have_complete_automatic_coverage(&[
-            complete.clone(),
-            complete.clone()
-        ]));
-        assert!(!pages_have_complete_automatic_coverage(&[
-            complete, incomplete
-        ]));
-        assert!(!pages_have_complete_automatic_coverage(&[]));
+        assert!(pages_have_complete_automatic_coverage(
+            &[complete.clone(), complete.clone()],
+            scope
+        ));
+        assert!(!pages_have_complete_automatic_coverage(
+            &[complete, incomplete],
+            scope
+        ));
+        assert!(!pages_have_complete_automatic_coverage(&[], scope));
     }
 
     #[test]
@@ -1718,7 +2190,9 @@ mod routing_tests {
             rgaa_core::reduce_test_outcomes(&result.tests, &["1".to_string()]),
             Some(CriterionStatus::Fail)
         );
-        assert!(validate_automatic_verdict_coverage(&results).is_ok());
+        assert!(
+            validate_automatic_verdict_coverage(&results, rgaa_core::AuditType::Complet).is_ok()
+        );
     }
 
     #[test]
@@ -1748,7 +2222,7 @@ mod routing_tests {
             .tests
             .iter()
             .any(|outcome| outcome.source == "site-comparison"));
-        let error = validate_automatic_verdict_coverage(&results)
+        let error = validate_automatic_verdict_coverage(&results, rgaa_core::AuditType::Complet)
             .expect_err("an unkeyed site failure cannot be closed by model rows");
         assert!(error.missing_criterion_ids.contains(&"12.4".to_string()));
     }
@@ -1782,7 +2256,9 @@ mod routing_tests {
             .justification
             .as_deref()
             .is_some_and(|text| text.contains("Site-level comparison returned NeedsReview:")));
-        assert!(validate_automatic_verdict_coverage(&results).is_ok());
+        assert!(
+            validate_automatic_verdict_coverage(&results, rgaa_core::AuditType::Complet).is_ok()
+        );
     }
 
     #[test]
@@ -1802,25 +2278,5 @@ mod routing_tests {
         );
         assert!(result.verdict_basis.contains(&VerdictBasis::Deterministic));
         assert_eq!(result.tests.len(), RgaaCatalog::tests("4.2").unwrap().len());
-    }
-
-    fn select_holo_candidates(prior_results: &[CriterionResult]) -> Vec<rgaa_core::Criterion> {
-        let settled: std::collections::HashSet<&str> = prior_results
-            .iter()
-            .filter(|result| {
-                matches!(
-                    result.status,
-                    CriterionStatus::Pass | CriterionStatus::Fail | CriterionStatus::NotApplicable
-                )
-            })
-            .map(|result| result.criterion_id.as_str())
-            .collect();
-
-        RgaaCriteria::all()
-            .iter()
-            .filter(|criterion| EnginePlan::primary(criterion.id) == Some(PlanEngine::Holo))
-            .filter(|criterion| !settled.contains(criterion.id))
-            .cloned()
-            .collect()
     }
 }

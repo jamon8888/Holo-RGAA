@@ -82,6 +82,7 @@ pub struct AuditResponse {
     pub test_evidence_coverage_percent: f64,
     pub verified_compliance_percent: f64,
     pub etat_conformite: String,
+    pub audit_complete: bool,
     /// Scope actually evaluated, echoed from the audit result.
     pub audit_type: AuditType,
     /// Mandatory disclaimer for a partial audit; `null` for a full audit.
@@ -102,6 +103,7 @@ impl From<AuditResult> for AuditResponse {
             test_evidence_coverage_percent: result.test_evidence_coverage_percent,
             verified_compliance_percent: result.verified_compliance_percent,
             etat_conformite: result.etat_conformite,
+            audit_complete: result.audit_complete,
             audit_type: result.audit_type,
             audit_notice: result.audit_type.partial_notice().map(str::to_owned),
             passed: result.passed,
@@ -137,9 +139,8 @@ pub async fn run_audit(
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    // The orchestrator saves through the unscoped Storage seam (it has no
-    // notion of tenants). Re-claim the row for this caller's organization
-    // before returning it, so the summary read below is tenant-scoped too.
+    // Evaluation is storage-free in the API; persist once under the caller's
+    // organization so no intermediate page result enters the legacy tenant.
     state
         .storage
         .save_audit_for_org(auth.org_id, &result)
@@ -580,11 +581,11 @@ pub async fn validate_audit_url(raw: &str) -> Result<(), StatusCode> {
             }
             // `lookup_host` resolves via the system resolver without making
             // a request to the target. Fail closed on any resolution error.
-            let mut addresses = tokio::net::lookup_host((host, port))
+            let addresses = tokio::net::lookup_host((host, port))
                 .await
                 .map_err(|_| StatusCode::BAD_REQUEST)?;
             let mut saw_one = false;
-            while let Some(addr) = addresses.next() {
+            for addr in addresses {
                 saw_one = true;
                 if is_forbidden_ip(addr.ip()) {
                     return Err(StatusCode::BAD_REQUEST);

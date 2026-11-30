@@ -63,31 +63,31 @@ ALTER TABLE archived_audit_bundle_versions ADD COLUMN IF NOT EXISTS archived_at 
 INSERT INTO archived_findings
 SELECT f.*, NOW() FROM findings f
 WHERE NOT EXISTS (
-    SELECT 1 FROM audits a WHERE a.id = f.audit_id OR a.audit_id = f.audit_id
+    SELECT 1 FROM audits a WHERE a.id = f.audit_id
 );
 DELETE FROM findings f
 WHERE NOT EXISTS (
-    SELECT 1 FROM audits a WHERE a.id = f.audit_id OR a.audit_id = f.audit_id
+    SELECT 1 FROM audits a WHERE a.id = f.audit_id
 );
 
 INSERT INTO archived_checkpoints
 SELECT c.*, NOW() FROM checkpoints c
 WHERE NOT EXISTS (
-    SELECT 1 FROM audits a WHERE a.id = c.audit_id OR a.audit_id = c.audit_id
+    SELECT 1 FROM audits a WHERE a.id = c.audit_id
 );
 DELETE FROM checkpoints c
 WHERE NOT EXISTS (
-    SELECT 1 FROM audits a WHERE a.id = c.audit_id OR a.audit_id = c.audit_id
+    SELECT 1 FROM audits a WHERE a.id = c.audit_id
 );
 
 INSERT INTO archived_audit_bundle_versions
 SELECT v.*, NOW() FROM audit_bundle_versions v
 WHERE NOT EXISTS (
-    SELECT 1 FROM audits a WHERE a.id = v.audit_id OR a.audit_id = v.audit_id
+    SELECT 1 FROM audits a WHERE a.id = v.audit_id
 );
 DELETE FROM audit_bundle_versions v
 WHERE NOT EXISTS (
-    SELECT 1 FROM audits a WHERE a.id = v.audit_id OR a.audit_id = v.audit_id
+    SELECT 1 FROM audits a WHERE a.id = v.audit_id
 );
 
 -- Parent ids stay TEXT: bundle audit ids are caller-supplied strings and
@@ -132,3 +132,7 @@ CREATE TABLE IF NOT EXISTS admin_bootstrap (
 );
 INSERT INTO admin_bootstrap (singleton, consumed) VALUES (TRUE, FALSE)
 ON CONFLICT (singleton) DO NOTHING;
+UPDATE admin_bootstrap SET consumed = TRUE
+WHERE singleton = TRUE AND EXISTS (
+    SELECT 1 FROM api_keys WHERE 'admin:*' = ANY(scopes) OR '*' = ANY(scopes)
+);

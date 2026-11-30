@@ -232,12 +232,12 @@ mod tests {
 
     #[test]
     fn truncation_never_splits_a_multibyte_character() {
-        // One 3-byte character per code point: cutting at an arbitrary byte
+        // One 2-byte character per code point: cutting at an arbitrary byte
         // would land inside a character and panic on slicing.
         let input = "é".repeat(10);
         let (short, truncated) = truncate_utf8(&input, 5);
         assert!(truncated);
-        assert_eq!(short, "é".repeat(1));
+        assert_eq!(short, "é".repeat(2));
         assert!(short.len() <= 5);
         assert!(std::str::from_utf8(short.as_bytes()).is_ok());
     }

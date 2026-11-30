@@ -194,6 +194,7 @@ struct IdleRunner;
 impl BatchRunner for IdleRunner {
     async fn run(
         &self,
+        _org_id: uuid::Uuid,
         _urls: Vec<String>,
         _config: CrawlConfig,
         _on_url: rgaa_orchestrator::BatchObserver,

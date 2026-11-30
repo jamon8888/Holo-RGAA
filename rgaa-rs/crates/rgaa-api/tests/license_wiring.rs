@@ -150,6 +150,7 @@ struct IdleRunner;
 impl BatchRunner for IdleRunner {
     async fn run(
         &self,
+        _org_id: uuid::Uuid,
         _urls: Vec<String>,
         _config: CrawlConfig,
         _on_url: rgaa_orchestrator::BatchObserver,
@@ -228,7 +229,7 @@ fn bundle_body() -> Value {
 }
 
 fn batch_body(n: usize) -> Value {
-    let urls: Vec<String> = (0..n).map(|i| format!("https://site{i}.test")).collect();
+    let urls: Vec<String> = (0..n).map(|i| format!("https://example.com/{i}")).collect();
     json!({ "urls": urls })
 }
 

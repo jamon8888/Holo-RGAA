@@ -28,6 +28,7 @@ use tokio::sync::{mpsc::error::TrySendError, Semaphore};
 use rgaa_core::{AuditResult, AuditType, CrawlConfig};
 use rgaa_license::{Feature, LicenseGate};
 use rgaa_orchestrator::Orchestrator;
+use uuid::Uuid;
 
 /// How long a batch stays readable after creation. Batch records hold every
 /// audit summary in the lot, so they are kept bounded by age rather than
@@ -171,13 +172,26 @@ impl BatchRecord {
     /// each other's write. The id, rather than the URL text, is the identity:
     /// a runner that normalises a URL still updates the right slot.
     pub fn record_outcome(&mut self, item_id: usize, outcome: Result<&AuditResult, &str>) {
+        self.record_summary(
+            item_id,
+            outcome.map(|audit| {
+                (
+                    audit.audit_id.as_str(),
+                    audit.taux_global,
+                    audit.etat_conformite.as_str(),
+                )
+            }),
+        );
+    }
+
+    fn record_summary(&mut self, item_id: usize, outcome: Result<(&str, f64, &str), &str>) {
         if let Some(slot) = self.urls.iter_mut().find(|u| u.item_id == item_id) {
             match outcome {
-                Ok(audit) => {
+                Ok((audit_id, taux_global, etat_conformite)) => {
                     slot.state = UrlState::Completed;
-                    slot.audit_id = Some(audit.audit_id.clone());
-                    slot.taux_global = Some(audit.taux_global);
-                    slot.etat_conformite = Some(audit.etat_conformite.clone());
+                    slot.audit_id = Some(audit_id.to_owned());
+                    slot.taux_global = Some(taux_global);
+                    slot.etat_conformite = Some(etat_conformite.to_owned());
                 }
                 Err(e) => {
                     slot.state = UrlState::Failed;
@@ -434,6 +448,7 @@ impl BatchStore for PostgresBatchStore {
 pub trait BatchRunner: Send + Sync {
     async fn run(
         &self,
+        org_id: Uuid,
         urls: Vec<String>,
         config: CrawlConfig,
         on_url: rgaa_orchestrator::BatchObserver,
@@ -457,12 +472,13 @@ impl OrchestratorRunner {
 impl BatchRunner for OrchestratorRunner {
     async fn run(
         &self,
+        org_id: Uuid,
         urls: Vec<String>,
         config: CrawlConfig,
         on_url: rgaa_orchestrator::BatchObserver,
     ) -> Result<(), String> {
         self.orchestrator
-            .run_batch_observed(&urls, &config, on_url)
+            .run_batch_observed_for_org(org_id, &urls, &config, on_url)
             .await
             .map(|_| ())
     }
@@ -827,13 +843,13 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
         .map(|slot| (slot.url.clone(), slot.item_id))
         .collect();
     let batch_id = record.batch_id.clone();
+    let org_id = record.org_id;
     let config = record.config.clone();
     let run_slots = Arc::clone(&service.run_slots);
 
     tokio::spawn(async move {
-        // Global gate: the orchestrator's own semaphore is per batch, so two
-        // batches would otherwise double the intended audit load. A queued
-        // batch stays Pending and readable until a slot frees.
+        // Keep the number of active batches bounded. A queued batch stays
+        // Pending and readable until a slot frees.
         let _slot = run_slots
             .acquire()
             .await
@@ -842,9 +858,9 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
         // The orchestrator's observer is synchronous while a store write is
         // not. Outcomes go over a bounded channel to one writer task instead
         // of a detached write per outcome: a detached write could still be
-        // in flight when the run returns, and an unbounded queue would let a
-        // slow database accumulate one result per URL without a ceiling.
-        type Outcome = (usize, Result<AuditResult, String>);
+        // in flight when the run returns. Queue only the fields used by batch
+        // progress, rather than cloning a full audit for each URL.
+        type Outcome = (usize, Result<(String, f64, String), String>);
         let (tx, mut rx) = tokio::sync::mpsc::channel::<Outcome>(BATCH_RESULT_CHANNEL_CAPACITY);
         let overflow: Arc<Mutex<VecDeque<Outcome>>> = Arc::new(Mutex::new(VecDeque::new()));
         let infrastructure_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
@@ -856,7 +872,13 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
             while let Some((item_id, outcome)) = rx.recv().await {
                 let update = writer_store
                     .update(&writer_batch_id, &move |record: &mut BatchRecord| {
-                        record.record_outcome(item_id, outcome.as_ref().map_err(String::as_str));
+                        record.record_summary(
+                            item_id,
+                            outcome
+                                .as_ref()
+                                .map(|(id, rate, state)| (id.as_str(), *rate, state.as_str()))
+                                .map_err(String::as_str),
+                        );
                     })
                     .await;
                 if let Err(e) = update {
@@ -883,7 +905,18 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
                     }
                     return;
                 };
-                let item = (item_id, outcome.cloned().map_err(str::to_string));
+                let item = (
+                    item_id,
+                    outcome
+                        .map(|audit| {
+                            (
+                                audit.audit_id.clone(),
+                                audit.taux_global,
+                                audit.etat_conformite.clone(),
+                            )
+                        })
+                        .map_err(str::to_string),
+                );
                 match observer_tx.try_send(item) {
                     Ok(()) => {}
                     Err(TrySendError::Full(item)) => {
@@ -904,11 +937,15 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
                     }
                     Err(TrySendError::Closed(_)) => {
                         tracing::warn!(url, "batch writer is gone; outcome dropped");
+                        let mut guard = observer_error.lock().unwrap_or_else(|e| e.into_inner());
+                        if guard.is_none() {
+                            *guard = Some("batch writer stopped before progress was saved".into());
+                        }
                     }
                 }
             });
 
-        let run = service.runner.run(urls, config, observer).await;
+        let run = service.runner.run(org_id, urls, config, observer).await;
 
         // Flush the overflow before closing the channel, then await the
         // writer: every reported outcome is durable before the batch settles.
@@ -923,7 +960,14 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
             }
         }
         drop(tx);
-        let _ = writer.await;
+        if let Err(e) = writer.await {
+            let mut guard = infrastructure_error
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if guard.is_none() {
+                *guard = Some(format!("batch writer stopped: {e}"));
+            }
+        }
 
         let infrastructure_error = infrastructure_error
             .lock()
@@ -937,18 +981,18 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
             }
         };
 
-        // A persistence/queue failure is a batch failure even if every audit
-        // itself succeeded: the results endpoint must never serve an
-        // aggregation built on writes that did not land. An ordinary runner
-        // failure (or missing outcomes) still settles as Completed with the
-        // affected URLs marked Failed.
+        // Store or runner failures make the batch incomplete. Individual URL
+        // failures are already recorded by the observer and can still settle.
         let (reason, state, force) = match infrastructure_error {
             Some(e) => (e, BatchState::Failed, true),
-            None => (
-                run_error.unwrap_or_else(|| "audit produced no result".to_string()),
-                BatchState::Completed,
-                false,
-            ),
+            None => match run_error {
+                Some(e) => (e, BatchState::Failed, true),
+                None => (
+                    "audit produced no result".to_string(),
+                    BatchState::Completed,
+                    false,
+                ),
+            },
         };
         if let Err(e) = service
             .store

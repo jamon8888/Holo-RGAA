@@ -16,7 +16,7 @@ use rgaa_spider::{CrawlSiteArgs, SpiderTool};
 use rgaa_storage::Storage;
 use rig_core::tool::PortableTool;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::sync::Semaphore;
 use tracing::info;
@@ -27,9 +27,10 @@ use rgaa_obscura::ObscuraBridge;
 /// outcome. Shared across every in-flight audit task, hence `Arc`.
 pub type BatchObserver = Arc<dyn Fn(&str, Result<&AuditResult, &str>) + Send + Sync>;
 
-/// At most this many audits run concurrently in a batch — the operating
-/// point #42 locks in (1000-audit batches, 8 concurrent).
+/// At most this many audits run concurrently in this process.
 const MAX_CONCURRENT_AUDITS: usize = 8;
+static AUDIT_SLOTS: LazyLock<Arc<Semaphore>> =
+    LazyLock::new(|| Arc::new(Semaphore::new(MAX_CONCURRENT_AUDITS)));
 
 /// Pipeline stage reported to progress callbacks, in execution order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -358,15 +359,8 @@ pub fn assemble_site_audit(
         })
         .collect();
     let site_criteria = extract_site_criteria(&mut all_pages);
-    let (taux_global, coverage_percent, etat_conformite) =
+    let (taux_global, coverage_percent, measured_state) =
         aggregate_compliance_with_site_criteria(&all_pages, &site_criteria);
-    // A rapid audit is a partial measurement, never a conformance statement —
-    // not even when every criterion in its 25-criterion scope passes.
-    let etat_conformite = if audit_type.allows_conformity_declaration() {
-        etat_conformite
-    } else {
-        "audit partiel".to_string()
-    };
     let audit_metrics = rgaa_report::compute_audit_metrics(&all_pages);
     let all_criteria: Vec<CriterionResult> = all_pages
         .iter()
@@ -387,10 +381,17 @@ pub fn assemble_site_audit(
         .filter(|criterion| criterion.status == CriterionStatus::NotApplicable)
         .count();
     let compliance = calculate_compliance(&all_criteria);
-    let audit_complete = pages_have_complete_automatic_coverage(
+    let audit_complete = audit_scope_is_complete(
         &pages_with_site_criteria(&all_pages, &site_criteria),
         audit_type,
     );
+    let etat_conformite = if !audit_type.allows_conformity_declaration() {
+        "audit partiel".to_string()
+    } else if audit_complete {
+        measured_state
+    } else {
+        "incomplet".to_string()
+    };
 
     info!(
         pass = pass_count,
@@ -561,6 +562,31 @@ fn pages_have_complete_automatic_coverage(pages: &[PageResult], audit_type: Audi
         && pages
             .iter()
             .all(|page| validate_automatic_verdict_coverage(&page.criteria, audit_type).is_ok())
+}
+
+/// True only when the complete RGAA scope has one evidence-backed decision
+/// for every criterion on every page, including human-owned criteria.
+#[must_use]
+pub fn audit_scope_is_complete(pages: &[PageResult], audit_type: AuditType) -> bool {
+    if !audit_type.allows_conformity_declaration()
+        || !pages_have_complete_automatic_coverage(pages, audit_type)
+    {
+        return false;
+    }
+    let expected: Vec<&str> = RgaaCriteria::all()
+        .iter()
+        .filter(|criterion| audit_type.contains(criterion.id))
+        .map(|criterion| criterion.id)
+        .collect();
+    pages.iter().all(|page| {
+        expected.iter().all(|id| {
+            let mut matches = page
+                .criteria
+                .iter()
+                .filter(|result| result.criterion_id == *id);
+            matches.next().is_some_and(criterion_has_decision) && matches.next().is_none()
+        })
+    })
 }
 
 fn record_site_comparison_evidence(
@@ -827,6 +853,33 @@ impl Orchestrator {
         config: &CrawlConfig,
         observer: BatchObserver,
     ) -> Result<HashMap<String, AuditResult>, String> {
+        self.run_batch_observed_scoped(urls, config, observer, None)
+            .await
+    }
+
+    /// Run a batch whose results must be stored in the caller's organization.
+    pub async fn run_batch_observed_for_org(
+        &self,
+        org_id: uuid::Uuid,
+        urls: &[String],
+        config: &CrawlConfig,
+        observer: BatchObserver,
+    ) -> Result<(), String> {
+        if self.storage.is_none() {
+            return Err("tenant-scoped batch requires storage".to_string());
+        }
+        self.run_batch_observed_scoped(urls, config, observer, Some(org_id))
+            .await
+            .map(|_| ())
+    }
+
+    async fn run_batch_observed_scoped(
+        &self,
+        urls: &[String],
+        config: &CrawlConfig,
+        observer: BatchObserver,
+        org_id: Option<uuid::Uuid>,
+    ) -> Result<HashMap<String, AuditResult>, String> {
         use futures::stream::{self, StreamExt};
 
         let bridge = {
@@ -845,10 +898,10 @@ impl Orchestrator {
                 .map_err(|e| format!("failed to create agent: {e}"))?,
         );
 
-        let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_AUDITS));
+        let semaphore = Arc::clone(&AUDIT_SLOTS);
         let storage = self.storage.clone();
 
-        let outcomes = stream::iter(urls.iter().cloned())
+        let mut outcomes = stream::iter(urls.iter().cloned())
             .map(|url| {
                 let agent = Arc::clone(&agent);
                 let tool_ctx = ToolContext::new(BrowserSession::new(bridge.handle()));
@@ -866,9 +919,12 @@ impl Orchestrator {
                         audit_one(agent, tool_ctx, url.clone(), config, Arc::new(|_| {})).await;
 
                     let save = match (&audit_outcome, &storage) {
-                        (Ok(audit), Some(storage)) => {
-                            Some(storage.save_audit(audit).await.map(|_| ()))
-                        }
+                        (Ok(audit), Some(storage)) => Some(match org_id {
+                            Some(org_id) => {
+                                storage.save_audit_for_org(org_id, audit).await.map(|_| ())
+                            }
+                            None => storage.save_audit(audit).await.map(|_| ()),
+                        }),
                         _ => None,
                     };
                     let persist_failed = matches!(save, Some(Err(_)));
@@ -882,19 +938,19 @@ impl Orchestrator {
                     (url, outcome, persist_failed)
                 }
             })
-            .buffer_unordered(MAX_CONCURRENT_AUDITS)
-            .collect::<Vec<_>>()
-            .await;
+            .buffer_unordered(MAX_CONCURRENT_AUDITS);
 
         let mut results = HashMap::new();
         let mut persistence_failures = Vec::new();
-        for (url, outcome, persist_failed) in outcomes {
+        while let Some((url, outcome, persist_failed)) = outcomes.next().await {
             match outcome {
                 Ok(audit) => {
                     if persist_failed {
                         persistence_failures.push(url.clone());
                     }
-                    results.insert(url, audit);
+                    if org_id.is_none() {
+                        results.insert(url, audit);
+                    }
                 }
                 Err(e) => {
                     tracing::warn!(url, error = %e, "audit failed; excluded from batch results");
@@ -958,7 +1014,7 @@ impl Orchestrator {
             .await
             .map_err(|e| format!("failed to create agent: {e}"))?;
 
-        let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_AUDITS));
+        let semaphore = Arc::clone(&AUDIT_SLOTS);
         let on_phase = Arc::new(on_phase);
         let mut handles = Vec::new();
 
@@ -985,9 +1041,10 @@ impl Orchestrator {
 
         if let Some(storage) = &self.storage {
             for (url, audit) in &results {
-                if let Err(e) = storage.save_audit(audit).await {
-                    tracing::warn!(url, error = %e, "failed to save audit to storage");
-                }
+                storage
+                    .save_audit(audit)
+                    .await
+                    .map_err(|e| format!("failed to save audit for {url}: {e}"))?;
             }
         }
 
@@ -1412,14 +1469,11 @@ fn criterion_has_decision(criterion: &CriterionResult) -> bool {
             CriterionStatus::Pass | CriterionStatus::Fail | CriterionStatus::NotApplicable
         )
     };
-    if criterion.verified_status.as_ref().is_some_and(decided)
-        || criterion
-            .review_events
-            .iter()
-            .any(|event| decided(&event.status))
-        || (criterion.source == "manual" && decided(&criterion.status))
-    {
-        return true;
+    if criterion.classification == Classification::Manuel || criterion.review_required {
+        return verified_status_for(criterion).as_ref().is_some_and(decided);
+    }
+    if criterion.review_events.last().is_some() {
+        return verified_status_for(criterion).as_ref().is_some_and(decided);
     }
     match verified_status_for(criterion).unwrap_or(CriterionStatus::NeedsReview) {
         // A failure is an outcome: it cannot establish conformity, but it
@@ -1437,6 +1491,10 @@ fn criterion_has_decision(criterion: &CriterionResult) -> bool {
                             CriterionStatus::Pass | CriterionStatus::NotApplicable
                         )
                         && is_deterministic_source(&outcome.source)
+                        && outcome
+                            .evidence
+                            .as_deref()
+                            .is_some_and(|evidence| !evidence.trim().is_empty())
                 })
             })
         }
@@ -1458,7 +1516,6 @@ pub fn aggregate_site_compliance(page_results: &[PageResult]) -> (f64, f64, Stri
     // Group criterion results by criterion_id across all pages
     let mut criterion_statuses: HashMap<String, Vec<CriterionStatus>> = HashMap::new();
     let mut criterion_raw_statuses: HashMap<String, Vec<CriterionStatus>> = HashMap::new();
-    let mut criterion_classifications: HashMap<String, Classification> = HashMap::new();
     let mut unresolved: HashSet<String> = HashSet::new();
     let mut validated_total = 0;
     let mut validated_executed = 0;
@@ -1476,8 +1533,6 @@ pub fn aggregate_site_compliance(page_results: &[PageResult]) -> (f64, f64, Stri
                 .entry(criterion.criterion_id.clone())
                 .or_default()
                 .push(criterion.status.clone());
-            criterion_classifications
-                .insert(criterion.criterion_id.clone(), criterion.classification);
         }
     }
 
@@ -1486,20 +1541,6 @@ pub fn aggregate_site_compliance(page_results: &[PageResult]) -> (f64, f64, Stri
     let mut non_conforme = 0;
 
     for (criterion_id, statuses) in criterion_statuses {
-        let classification = criterion_classifications
-            .get(&criterion_id)
-            .copied()
-            .unwrap_or(Classification::Manuel);
-
-        // Manuel criteria are decided by a human, never by an automated engine,
-        // so they must not move `taux_global` in either direction: a Fail or a
-        // Pass recorded on one is not machine evidence. Fall back to Manuel when
-        // the classification is unknown so an unmapped criterion cannot silently
-        // inflate or deflate the automated rate.
-        if classification == Classification::Manuel {
-            continue;
-        }
-
         // Count for coverage
         if let Some((_theme, cat)) = RgaaCatalog::by_id(&criterion_id) {
             if matches!(
@@ -1999,7 +2040,7 @@ mod routing_tests {
     #[test]
     fn rapide_audit_only_assembles_its_25_criteria() {
         // Only the 25 in-scope criteria pass; every other criterion fails.
-        // The audit's rate must reflect the scope, not the 106 candidates.
+        // Model estimates are not verified even when all in-scope rows predict Pass.
         let candidates = complete_prediction_set()
             .into_iter()
             .map(|mut result| {
@@ -2036,7 +2077,8 @@ mod routing_tests {
         .is_ok());
         // A rapide audit is never a conformity declaration, even at 100 %.
         assert_eq!(audit.etat_conformite, "audit partiel");
-        assert_eq!(audit.taux_global, 100.0);
+        assert_eq!(audit.overall_compliance, 0.0);
+        assert_eq!(audit.taux_global, 0.0);
     }
 
     #[test]
@@ -2304,8 +2346,8 @@ mod routing_tests {
         incomplete
             .criteria
             .iter_mut()
-            .find(|result| result.criterion_id == "4.2")
-            .expect("criterion 4.2 exists")
+            .find(|result| result.criterion_id == "4.3")
+            .expect("criterion 4.3 exists")
             .automated_verdict = None;
 
         let scope = rgaa_core::AuditType::Complet;
@@ -2466,6 +2508,7 @@ mod routing_tests {
             author: "auditor".into(),
             reviewed_at: "2026-11-30T09:00:00Z".into(),
             reason: "field is labelled".into(),
+            evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:test")],
         });
         mark_deterministically_not_applicable(&mut reviewed);
         assert_eq!(reviewed.status, CriterionStatus::Pass);
@@ -2513,17 +2556,8 @@ mod routing_tests {
             result.tests.clear();
         }
 
-        let error = validate_automatic_verdict_coverage(&results, AuditType::Complet)
-            .expect_err("complete prediction set still has one missing prediction elsewhere");
-        for id in [manual.id, human, unsupported] {
-            assert!(
-                !error
-                    .missing_criterion_ids
-                    .iter()
-                    .any(|missing| missing == id),
-                "{id} is routed to human review and needs no automatic evidence"
-            );
-        }
+        validate_automatic_verdict_coverage(&results, AuditType::Complet)
+            .expect("human-owned routes need no automatic evidence");
     }
 
     #[test]
@@ -2557,12 +2591,26 @@ mod routing_tests {
         let mut reviewed =
             deterministic_result("1.2", CriterionStatus::NeedsReview, "agent-estimate");
         reviewed.verified_status = Some(CriterionStatus::Pass);
+        reviewed.review_required = true;
+        reviewed.review_events.push(rgaa_core::ReviewEvent {
+            status: CriterionStatus::Pass,
+            author: "auditor".into(),
+            reviewed_at: "2026-11-30T09:00:00Z".into(),
+            reason: "test performed".into(),
+            evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:review")],
+        });
         reviewed.automated_verdict = Some(rgaa_core::AutomatedVerdict::Fail);
         let mut pages = vec![PageResult {
             url: "https://example.test".into(),
             title: None,
             criteria: vec![
-                deterministic_result("1.1", CriterionStatus::Pass, "axe-core"),
+                {
+                    let mut result = deterministic_result("1.1", CriterionStatus::Pass, "axe-core");
+                    result
+                        .evidence
+                        .push(rgaa_core::EvidenceRef::new("test", "sha256:pass"));
+                    result
+                },
                 reviewed,
             ],
             compliance_rate: 100.0,
@@ -2580,7 +2628,7 @@ mod routing_tests {
                         test_key: key.clone(),
                         status: CriterionStatus::Pass,
                         source: "axe-core".into(),
-                        evidence: None,
+                        evidence: Some("sha256:test".into()),
                     })
                     .collect()
             })
@@ -2599,11 +2647,13 @@ mod routing_tests {
 
     #[test]
     fn unresolved_review_keeps_a_site_incomplete_at_one_hundred_percent() {
+        let mut automatic = deterministic_result("1.1", CriterionStatus::Pass, "axe-core");
+        automatic.evidence = vec![rgaa_core::EvidenceRef::new("test", "sha256:pass")];
         let pages = vec![PageResult {
             url: "https://example.test".into(),
             title: None,
             criteria: vec![
-                deterministic_result("1.1", CriterionStatus::Pass, "axe-core"),
+                automatic,
                 deterministic_result("1.2", CriterionStatus::NeedsReview, "agent-estimate"),
             ],
             compliance_rate: 100.0,
@@ -2615,5 +2665,32 @@ mod routing_tests {
             state, "incomplet",
             "an unresolved 1.2 blocks the legal state"
         );
+    }
+
+    #[test]
+    fn human_reviewed_failure_counts_in_global_rate() {
+        let mut automatic = deterministic_result("1.1", CriterionStatus::Pass, "axe-core");
+        automatic.evidence = vec![rgaa_core::EvidenceRef::new("dom", "sha256:auto")];
+        let mut manual = deterministic_result("1.2", CriterionStatus::Fail, "manual");
+        manual.classification = Classification::Manuel;
+        manual.review_required = true;
+        manual.review_events.push(rgaa_core::ReviewEvent {
+            status: CriterionStatus::Fail,
+            author: "auditor".into(),
+            reviewed_at: "2026-11-30T09:00:00Z".into(),
+            reason: "alternative missing".into(),
+            evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:manual")],
+        });
+        let page = PageResult {
+            url: "https://example.test".into(),
+            title: None,
+            criteria: vec![automatic, manual],
+            compliance_rate: 0.0,
+            crawl_depth: 0,
+        };
+        let pages = [page];
+        let (rate, _, _) = aggregate_site_compliance(&pages);
+        assert_eq!(rate, 50.0);
+        assert!(!audit_scope_is_complete(&pages, AuditType::Complet));
     }
 }

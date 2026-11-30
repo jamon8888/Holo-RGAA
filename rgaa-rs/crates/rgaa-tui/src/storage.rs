@@ -179,10 +179,10 @@ mod tests {
 
     /// A database of its own per test, so the suite never touches
     /// `~/.rgaa/audits.db`.
-    fn temp_db() -> std::path::PathBuf {
-        std::env::temp_dir()
-            .join("rgaa-tui-tests")
-            .join(format!("{}.db", uuid::Uuid::new_v4()))
+    fn temp_db() -> (tempfile::TempDir, std::path::PathBuf) {
+        let directory = tempfile::tempdir().expect("private temporary directory");
+        let path = directory.path().join("audits.db");
+        (directory, path)
     }
 
     /// A stored audit holds every crawled URL, page titles and the full
@@ -194,7 +194,7 @@ mod tests {
     fn the_database_and_its_directory_are_owner_only() {
         use std::os::unix::fs::PermissionsExt;
 
-        let path = temp_db();
+        let (_directory, path) = temp_db();
         let _storage = Storage::new(&path).expect("open");
 
         let dir_mode = std::fs::metadata(path.parent().expect("parent"))
@@ -243,7 +243,7 @@ mod tests {
 
     #[test]
     fn saved_audits_round_trip() {
-        let path = temp_db();
+        let (_directory, path) = temp_db();
         let storage = Storage::new(&path).expect("open database");
 
         let first = storage
@@ -272,7 +272,7 @@ mod tests {
 
     #[test]
     fn list_honours_the_limit_and_delete_reports_a_miss() {
-        let path = temp_db();
+        let (_directory, path) = temp_db();
         let storage = Storage::new(&path).expect("open database");
         for i in 0..3 {
             storage

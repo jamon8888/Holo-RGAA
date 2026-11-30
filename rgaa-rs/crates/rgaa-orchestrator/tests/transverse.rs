@@ -295,7 +295,7 @@ fn site_rate_includes_the_transverse_page_and_accepts_pass_plus_na() {
             tests: vec![],
             automated_verdict: None,
             verdict_basis: vec![],
-            evidence: vec![],
+            evidence: vec![rgaa_core::EvidenceRef::new("test", "sha256:fixture")],
             confidence_calibration_version: None,
             review_required: false,
             review_reason: None,

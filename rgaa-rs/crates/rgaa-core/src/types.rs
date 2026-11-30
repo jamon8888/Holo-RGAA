@@ -65,6 +65,9 @@ pub struct ReviewEvent {
     pub reviewed_at: String,
     /// Reason supporting the reviewed status.
     pub reason: String,
+    /// Evidence the reviewer used for this decision.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<crate::EvidenceRef>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -527,6 +530,7 @@ mod tests {
             author: "auditrice".into(),
             reviewed_at: "2026-10-07T10:00:00Z".into(),
             reason: "alternative absente".into(),
+            evidence: vec![crate::EvidenceRef::new("dom", "sha256:test")],
         }];
         let decoded: CriterionResult = serde_json::from_str(&serde_json::to_string(&result)?)?;
         assert_eq!(decoded, result);

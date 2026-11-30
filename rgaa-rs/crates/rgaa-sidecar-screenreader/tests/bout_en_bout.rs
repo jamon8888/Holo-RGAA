@@ -54,6 +54,7 @@ fn parametres(dossier: &Path) -> Value {
         ],
         "options": {
             "environnement": ENVIRONNEMENT,
+            "dossier_artefacts": dossier.join("artefacts").to_str().expect("chemin UTF-8"),
             "horodatage_simule": [
                 "2026-11-22T09:14:00.500Z",
                 "2026-11-22T09:14:02.481Z"
@@ -118,8 +119,9 @@ async fn le_binaire_livree_la_preuve_71_avant_apres_via_le_client_sidecar() {
         artefact.sha256,
         rgaa_analysis::sha256_hex(JOURNAL_PAROLE_ATTENDUE.as_bytes())
     );
-    let ecrit = std::env::temp_dir()
-        .join("rgaa-screenreader")
+    let ecrit = dossier
+        .path()
+        .join("artefacts")
         .join(format!("{}.jsonl", artefact.sha256));
     assert!(ecrit.is_file(), "l'artefact doit être matérialisé");
 }

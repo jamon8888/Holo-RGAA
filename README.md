@@ -364,7 +364,21 @@ cp .env.example .env
 | `RGAA_TACTICAL_RPM` / `RGAA_REASONING_RPM` | Requests per minute per tier | No (10 / 20) |
 | `RGAA_OBSCURA_BIN` | Path to Obscura browser binary | Yes |
 | `DATABASE_URL` | PostgreSQL connection string | No (for storage) |
+| `RGAA_BOOTSTRAP_SECRET` | One-time admin API secret; required to issue the first admin key on a fresh installation | Yes for API bootstrap |
+| `RGAA_API_CORS_ORIGINS` | Comma-separated browser origins allowed to call the API | No (none by default) |
+| `RGAA_BATCH_MAX_CONCURRENT_BATCHES` | Maximum batch fan-outs; individual audits also share a process-wide limit of eight | No (default 1) |
 | `RUST_LOG` | Logging level (`info`, `debug`, `trace`) | No |
+
+The API migrates existing audits and keys into a fixed legacy organization.
+Start it with `DATABASE_URL` and a private `RGAA_BOOTSTRAP_SECRET`, then use that
+secret as a Bearer token on `POST /v1/admin/organizations` (`{"name":"Acme"}`)
+and `POST /v1/admin/organizations/:org_id/keys`
+(`{"name":"owner","scopes":["admin:*","audit:write"]}`). The key is returned
+once; store it securely. Issuing the first admin key permanently disables the
+bootstrap secret. `GET /v1/admin/organizations` lists organizations and
+`DELETE /v1/admin/keys/:key_id` revokes a key. Audit keys need `audit:write`;
+all audit reads and writes are scoped to their organization. A full audit stays
+`incomplet` until every criterion has a supported decision and evidence.
 
 Legacy `HOLO3_API_KEY`, `HOLO3_BASE_URL` and `HOLO3_MODEL` remain available
 for migration. With no explicit provider and no `MYIA_API_KEY`, they select the

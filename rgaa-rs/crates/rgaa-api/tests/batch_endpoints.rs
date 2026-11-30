@@ -57,6 +57,7 @@ struct ScriptedRunner {
 impl BatchRunner for ScriptedRunner {
     async fn run(
         &self,
+        _org_id: uuid::Uuid,
         urls: Vec<String>,
         _config: CrawlConfig,
         on_url: rgaa_orchestrator::BatchObserver,
@@ -216,6 +217,7 @@ struct GatedRunner {
 impl BatchRunner for GatedRunner {
     async fn run(
         &self,
+        _org_id: uuid::Uuid,
         _urls: Vec<String>,
         _config: CrawlConfig,
         _on_url: rgaa_orchestrator::BatchObserver,
@@ -423,12 +425,11 @@ async fn a_run_that_fails_before_fan_out_settles_the_batch_instead_of_hanging() 
         .expect("create json");
     let id = body["batch_id"].as_str().expect("batch_id").to_string();
 
-    let done = poll_until(addr, &id, |b| b["state"] == "completed").await;
+    let done = poll_until(addr, &id, |b| b["state"] == "failed").await;
     assert_eq!(done["failed"], 1);
     assert_eq!(done["urls"][0]["error"], "obscura server failed to start");
 
-    let aggregated: Value = results(addr, &id).await.json().await.expect("results json");
-    assert!(aggregated["taux_global_moyen"].is_null());
+    assert_eq!(results(addr, &id).await.status(), 409);
 }
 
 #[tokio::test(flavor = "multi_thread")]

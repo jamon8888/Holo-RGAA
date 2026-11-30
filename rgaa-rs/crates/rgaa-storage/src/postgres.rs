@@ -143,18 +143,8 @@ impl Storage for PostgresStorage {
             audit.audit_id.clone()
         };
 
-        let existing: Option<(Uuid,)> = sqlx::query_as("SELECT org_id FROM audits WHERE id = $1")
-            .bind(&id)
-            .fetch_optional(&self.pool)
-            .await?;
-        if let Some((owner,)) = existing {
-            if owner != org_id {
-                return Err(StorageError::NotFound(id));
-            }
-        }
-
         let data = serde_json::to_value(audit)?;
-        sqlx::query(
+        let written = sqlx::query(
             r#"
             INSERT INTO audits (id, url, data, taux_global, etat_conformite, org_id, created_at, updated_at)
             VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
@@ -164,6 +154,7 @@ impl Storage for PostgresStorage {
                 taux_global = EXCLUDED.taux_global,
                 etat_conformite = EXCLUDED.etat_conformite,
                 updated_at = NOW()
+            WHERE audits.org_id = EXCLUDED.org_id
             "#,
         )
         .bind(&id)
@@ -174,6 +165,10 @@ impl Storage for PostgresStorage {
         .bind(org_id)
         .execute(&self.pool)
         .await?;
+
+        if written.rows_affected() == 0 {
+            return Err(StorageError::NotFound(id));
+        }
 
         Ok(id)
     }
@@ -289,15 +284,11 @@ impl Storage for PostgresStorage {
         } else {
             0.0
         };
-        let etat_conformite = if taux_global >= 100.0 {
-            "totale"
-        } else if taux_global >= 50.0 {
-            "partielle"
-        } else {
-            "non conforme"
-        };
+        // A bundle's `audit_complete` covers automatic verdicts only. The
+        // server has not verified every human decision and its evidence.
+        let etat_conformite = "incomplet";
 
-        sqlx::query(
+        let written = sqlx::query(
             r#"
             INSERT INTO audits (id, url, data, taux_global, etat_conformite, schema_version, audit_id, config, org_id, created_at, updated_at)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NOW())
@@ -310,6 +301,7 @@ impl Storage for PostgresStorage {
                 schema_version = EXCLUDED.schema_version,
                 config = EXCLUDED.config,
                 updated_at = NOW()
+            WHERE audits.org_id = EXCLUDED.org_id
             "#,
         )
         .bind(&bundle.audit_id)
@@ -323,6 +315,9 @@ impl Storage for PostgresStorage {
         .bind(org_id)
         .execute(&mut *tx)
         .await?;
+        if written.rows_affected() == 0 {
+            return Err(StorageError::NotFound(bundle.audit_id.clone()));
+        }
 
         let finding_ids: Vec<String> = bundle.findings.iter().map(|f| f.id.clone()).collect();
         for finding in &bundle.findings {

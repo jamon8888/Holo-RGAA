@@ -1,9 +1,23 @@
 use rgaa_core::{
     AuditResult, AuditType, Classification, CriterionResult, CriterionStatus, PageResult,
-    RgaaCriteria,
+    ReviewEvent, RgaaCriteria,
 };
 
 fn mock_criterion_result(criterion_id: &str, status: CriterionStatus) -> CriterionResult {
+    let classification = RgaaCriteria::all()
+        .iter()
+        .find(|c| c.id == criterion_id)
+        .map(|c| c.classification)
+        .unwrap_or(Classification::Deterministe);
+    let decided = matches!(
+        status,
+        CriterionStatus::Pass | CriterionStatus::Fail | CriterionStatus::NotApplicable
+    );
+    let evidence = if decided {
+        vec![rgaa_core::EvidenceRef::new("test", "sha256:fixture")]
+    } else {
+        Vec::new()
+    };
     CriterionResult {
         criterion_id: criterion_id.to_string(),
         title: RgaaCriteria::all()
@@ -11,12 +25,8 @@ fn mock_criterion_result(criterion_id: &str, status: CriterionStatus) -> Criteri
             .find(|c| c.id == criterion_id)
             .map(|c| c.title.clone())
             .unwrap_or_else(|| "Unknown".to_string()),
-        classification: RgaaCriteria::all()
-            .iter()
-            .find(|c| c.id == criterion_id)
-            .map(|c| c.classification)
-            .unwrap_or(Classification::Deterministe),
-        status,
+        classification,
+        status: status.clone(),
         violations: vec![],
         confidence: None,
         raw_confidence: None,
@@ -27,12 +37,22 @@ fn mock_criterion_result(criterion_id: &str, status: CriterionStatus) -> Criteri
         tests: vec![],
         automated_verdict: None,
         verdict_basis: Vec::new(),
-        evidence: Vec::new(),
+        evidence: evidence.clone(),
         confidence_calibration_version: None,
         review_required: false,
         review_reason: None,
         verified_status: None,
-        review_events: Vec::new(),
+        review_events: if classification == Classification::Manuel && decided {
+            vec![ReviewEvent {
+                status,
+                author: "auditor".into(),
+                reviewed_at: "2026-11-30T10:00:00Z".into(),
+                reason: "fixture reviewed by hand".into(),
+                evidence,
+            }]
+        } else {
+            Vec::new()
+        },
     }
 }
 
@@ -973,8 +993,7 @@ mod integration_test {
         }
 
         #[test]
-        fn site_aggregation_manuel_criteria_excluded() {
-            // Manuel criteria should be excluded from taux calculation
+        fn site_aggregation_includes_reviewed_manual_criteria() {
             let page1_criteria = vec![
                 mock_criterion_result("1.1", CriterionStatus::Pass), // Deterministe
                 mock_criterion_result("7.5", CriterionStatus::Fail), // Manuel
@@ -991,8 +1010,8 @@ mod integration_test {
 
             let (taux_global, _coverage, etat) = aggregate_site_compliance(&pages);
 
-            // 7.5 is Manuel (excluded), 1.1 is Pass on both -> 100%
-            assert_eq!(taux_global, 100.0);
+            // The reviewed manual failure counts alongside the proven pass.
+            assert_eq!(taux_global, 50.0);
             assert_eq!(
                 etat, "incomplet",
                 "a criterion without proof or a human decision keeps the state incomplete"

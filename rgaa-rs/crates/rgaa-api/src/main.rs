@@ -64,7 +64,9 @@ async fn main() -> anyhow::Result<()> {
 
     let storage: Arc<dyn rgaa_storage::Storage> =
         Arc::new(PostgresStorage::new(&database_url).await?);
-    let orchestrator = Arc::new(Orchestrator::with_storage(storage.clone()));
+    // API requests persist through tenant-scoped storage after evaluation.
+    let orchestrator = Arc::new(Orchestrator::new());
+    let batch_orchestrator = Arc::new(Orchestrator::with_storage(storage.clone()));
 
     // Licence (#87): quota enforced (a server counter is not user-editable,
     // unlike the CLI's). Never fails at startup; invalid tokens are reported
@@ -85,10 +87,11 @@ async fn main() -> anyhow::Result<()> {
     // would hand clients a batch id that stops resolving after a deploy.
     let batches = BatchService::new(
         Arc::new(PostgresBatchStore::new(storage.pool().clone())),
-        Arc::new(OrchestratorRunner::new(orchestrator.clone())),
+        Arc::new(OrchestratorRunner::new(batch_orchestrator)),
         system_clock(),
         license.clone(),
     );
+    batches.reconcile_stale().await?;
 
     let state = AppState {
         orchestrator,

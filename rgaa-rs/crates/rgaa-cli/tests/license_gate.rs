@@ -100,6 +100,7 @@ fn free_byok_is_admitted_full_audit_but_not_remediation_or_igt() {
 
 #[test]
 fn report_is_gated_with_the_audit_not_with_remediation() {
+    // The gate classifies the command before the required input file is read.
     let report = AuditCommand::Report(ReportArgs {
         common: CommonArgs {
             config: None,

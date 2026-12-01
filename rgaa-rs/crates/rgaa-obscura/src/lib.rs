@@ -3613,7 +3613,8 @@ mod tests {
             "landmarks must include table carriers: {landmarks}"
         );
         assert!(
-            script.contains("document.querySelectorAll('table, [role=\"table\"], [role=\"grid\"]')"),
+            script
+                .contains("document.querySelectorAll('table, [role=\"table\"], [role=\"grid\"]')"),
             "detailed table capture is missing"
         );
         assert_eq!(script.matches("const tables =").count(), 1);

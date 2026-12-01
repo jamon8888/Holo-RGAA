@@ -2501,10 +2501,6 @@ impl ObscuraBridge {
     // detector must see an observed table before it may close 5.1–5.8 as NA.
     const landmarks = Array.from(document.querySelectorAll('header, nav, main, aside, footer, table, [role="table"], [role="banner"], [role="navigation"], [role="main"], [role="complementary"], [role="contentinfo"]'))
       .map(el => ({ tag: el.tagName.toLowerCase(), role: el.getAttribute('role'), label: el.getAttribute('aria-label') }));
-    // Explicit absence evidence for the 5.x applicability gate: a missing
-    // field is never read as "no tables" by the orchestrator.
-    const tables = Array.from(document.querySelectorAll('table, [role="table"]'))
-      .map(el => ({ tag: el.tagName.toLowerCase(), role: el.getAttribute('role'), label: el.getAttribute('aria-label') }));
     // #429 — normalized subtree descriptions for the three transverse
     // landmarks. Only tag, role, aria-label and direct text survive: volatile
     // ids, generated classes and interaction state are excluded, so the same
@@ -3617,11 +3613,10 @@ mod tests {
             "landmarks must include table carriers: {landmarks}"
         );
         assert!(
-            script.contains(
-                "const tables = Array.from(document.querySelectorAll('table, [role=\"table\"]'))"
-            ),
-            "explicit table capture is missing"
+            script.contains("document.querySelectorAll('table, [role=\"table\"], [role=\"grid\"]')"),
+            "detailed table capture is missing"
         );
+        assert_eq!(script.matches("const tables =").count(), 1);
         assert!(
             script.contains("headings, landmarks, tables, transverse_landmarks"),
             "tables must be serialized into the page context"

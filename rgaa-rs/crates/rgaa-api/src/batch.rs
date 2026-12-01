@@ -12,7 +12,7 @@
 
 use async_trait::async_trait;
 use axum::{
-    extract::{Path, State},
+    extract::{Extension, Path, State},
     http::{HeaderName, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -21,12 +21,14 @@ use axum::{
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use tokio::sync::Semaphore;
 
 use rgaa_core::{AuditResult, AuditType, CrawlConfig};
 use rgaa_license::{Feature, LicenseGate};
 use rgaa_orchestrator::Orchestrator;
+use uuid::Uuid;
 
 /// How long a batch stays readable after creation. Batch records hold every
 /// audit summary in the lot, so they are kept bounded by age rather than
@@ -37,6 +39,12 @@ pub const BATCH_TTL_HOURS: i64 = 24;
 /// documented operating point (#42: 1000-audit batches) — a request for
 /// more would be accepted and then never finish inside its own TTL.
 pub const MAX_BATCH_URLS: usize = 1000;
+
+/// Upper bound on outcomes waiting for the store writer. One result is
+/// emitted per submitted URL, so this retains even a full batch during a
+/// temporary store stall.
+pub const BATCH_RESULT_CHANNEL_CAPACITY: usize = MAX_BATCH_URLS;
+const BATCH_RUNNER_LEASE: ChronoDuration = ChronoDuration::seconds(90);
 
 /// Supplies "now". Injected rather than calling [`Utc::now`] directly so
 /// expiry can be tested by moving the clock instead of sleeping 24 hours.
@@ -61,6 +69,10 @@ pub enum UrlState {
 pub enum BatchState {
     Running,
     Completed,
+    /// The batch could not be settled reliably — a store write failed, the
+    /// result queue saturated, or a restart stranded it. `Failed` is never
+    /// mistaken for a successful aggregation by the results endpoint.
+    Failed,
 }
 
 /// One URL's slot in a batch. `audit_id` is the handle into the ordinary
@@ -68,6 +80,11 @@ pub enum BatchState {
 /// existing endpoints without the batch record duplicating it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UrlProgress {
+    /// Stable identity assigned from the URL's position in the submitted
+    /// list. Outcomes are recorded against this, never against a URL string
+    /// that a runner might normalise or repeat.
+    #[serde(default)]
+    pub item_id: usize,
     pub url: String,
     pub state: UrlState,
     pub audit_id: Option<String>,
@@ -83,11 +100,24 @@ pub struct UrlProgress {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BatchRecord {
     pub batch_id: String,
+    /// Owner of the batch. Defaulted for records written before tenancy;
+    /// every request through the real router overwrites it with the
+    /// authenticated caller's organization.
+    #[serde(default = "rgaa_storage::legacy_org_id")]
+    pub org_id: uuid::Uuid,
     pub state: BatchState,
     pub created_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
     pub config: CrawlConfig,
     pub urls: Vec<UrlProgress>,
+    /// Set when the batch itself could not be settled (persistence failure,
+    /// saturated result queue, restart reconciliation). Absent on healthy
+    /// batches, including legacy records written before this field existed.
+    #[serde(default)]
+    pub error: Option<String>,
+    /// Refreshed while a runner is alive so a rolling restart preserves it.
+    #[serde(default)]
+    pub runner_lease_until: Option<DateTime<Utc>>,
 }
 
 impl BatchRecord {
@@ -103,13 +133,16 @@ impl BatchRecord {
     ) -> Self {
         Self {
             batch_id,
+            org_id: rgaa_storage::legacy_org_id(),
             state: BatchState::Running,
             created_at: now,
             expires_at: now + ChronoDuration::hours(BATCH_TTL_HOURS),
             config,
             urls: urls
                 .into_iter()
-                .map(|url| UrlProgress {
+                .enumerate()
+                .map(|(item_id, url)| UrlProgress {
+                    item_id,
                     url,
                     state: UrlState::Pending,
                     audit_id: None,
@@ -118,6 +151,8 @@ impl BatchRecord {
                     error: None,
                 })
                 .collect(),
+            error: None,
+            runner_lease_until: None,
         }
     }
 
@@ -126,24 +161,32 @@ impl BatchRecord {
         now >= self.expires_at
     }
 
-    fn completed_count(&self) -> usize {
-        self.urls
-            .iter()
-            .filter(|u| u.state != UrlState::Pending)
-            .count()
+    /// Records one item's outcome against its stable `item_id`. Applied inside
+    /// the store's update so two audits finishing at the same time cannot lose
+    /// each other's write. The id, rather than the URL text, is the identity:
+    /// a runner that normalises a URL still updates the right slot. Batch
+    /// settlement happens only after the runner returns.
+    pub fn record_outcome(&mut self, item_id: usize, outcome: Result<&AuditResult, &str>) {
+        self.record_summary(
+            item_id,
+            outcome.map(|audit| {
+                (
+                    audit.audit_id.as_str(),
+                    audit.taux_global,
+                    audit.etat_conformite.as_str(),
+                )
+            }),
+        );
     }
 
-    /// Records one URL's outcome and promotes the batch to `Completed` once
-    /// nothing is pending. Applied inside the store's update so two audits
-    /// finishing at the same time cannot lose each other's write.
-    pub fn record_outcome(&mut self, url: &str, outcome: Result<&AuditResult, &str>) {
-        if let Some(slot) = self.urls.iter_mut().find(|u| u.url == url) {
+    fn record_summary(&mut self, item_id: usize, outcome: Result<(&str, f64, &str), &str>) {
+        if let Some(slot) = self.urls.iter_mut().find(|u| u.item_id == item_id) {
             match outcome {
-                Ok(audit) => {
+                Ok((audit_id, taux_global, etat_conformite)) => {
                     slot.state = UrlState::Completed;
-                    slot.audit_id = Some(audit.audit_id.clone());
-                    slot.taux_global = Some(audit.taux_global);
-                    slot.etat_conformite = Some(audit.etat_conformite.clone());
+                    slot.audit_id = Some(audit_id.to_owned());
+                    slot.taux_global = Some(taux_global);
+                    slot.etat_conformite = Some(etat_conformite.to_owned());
                 }
                 Err(e) => {
                     slot.state = UrlState::Failed;
@@ -151,16 +194,15 @@ impl BatchRecord {
                 }
             }
         }
-        if self.completed_count() == self.urls.len() {
-            self.state = BatchState::Completed;
-        }
     }
 
-    /// Marks every still-pending URL failed. Needed because the orchestrator
-    /// can fail before it ever reaches the per-URL fan-out (no browser, bad
-    /// agent config): without this the batch would sit in `Running` until it
-    /// expired, with no way for a client to tell it from a slow audit.
-    fn fail_pending(&mut self, error: &str) {
+    /// Marks every still-pending URL failed and settles the batch. Needed
+    /// because the orchestrator can fail before it ever reaches the per-URL
+    /// fan-out (no browser, bad agent config): without this the batch would
+    /// sit in `Running` until it expired, with no way for a client to tell it
+    /// from a slow audit. Infrastructure failures pass `BatchState::Failed`;
+    /// ordinary run failures pass `BatchState::Completed`.
+    fn fail_pending_as(&mut self, error: &str, state: BatchState) {
         for slot in self
             .urls
             .iter_mut()
@@ -169,7 +211,21 @@ impl BatchRecord {
             slot.state = UrlState::Failed;
             slot.error = Some(error.to_string());
         }
-        self.state = BatchState::Completed;
+        self.state = state;
+        self.error = Some(error.to_string());
+        self.runner_lease_until = None;
+    }
+
+    /// Reconciliation after a restart: a batch left `Running` has no live
+    /// task behind it, so it must never be polled as if it were still working.
+    fn reconcile_after_restart(&mut self, error: &str, now: DateTime<Utc>) -> bool {
+        if self.state != BatchState::Running
+            || self.runner_lease_until.is_some_and(|lease| lease > now)
+        {
+            return false;
+        }
+        self.fail_pending_as(error, BatchState::Failed);
+        true
     }
 }
 
@@ -205,6 +261,9 @@ pub trait BatchStore: Send + Sync {
         batch_id: &str,
         mutate: &(dyn for<'r> Fn(&'r mut BatchRecord) + Send + Sync),
     ) -> Result<(), BatchStoreError>;
+    /// All batches still marked `Running`. Used once at startup to settle
+    /// batches whose detached task died with the previous process.
+    async fn list_active(&self) -> Result<Vec<BatchRecord>, BatchStoreError>;
     /// Drops records whose `expires_at` has passed. Reclaims storage; it is
     /// not what enforces expiry — [`BatchRecord::is_expired`] is, on every
     /// read, so a batch is unreadable at T+24h whether or not a purge ran.
@@ -258,6 +317,15 @@ impl BatchStore for InMemoryBatchStore {
         }
     }
 
+    async fn list_active(&self) -> Result<Vec<BatchRecord>, BatchStoreError> {
+        Ok(self
+            .lock()
+            .values()
+            .filter(|r| r.state == BatchState::Running)
+            .cloned()
+            .collect())
+    }
+
     async fn purge_expired(&self, now: DateTime<Utc>) -> Result<u64, BatchStoreError> {
         let mut records = self.lock();
         let before = records.len();
@@ -291,11 +359,12 @@ impl BatchStore for PostgresBatchStore {
     async fn insert(&self, record: &BatchRecord) -> Result<(), BatchStoreError> {
         let json = serde_json::to_value(record).map_err(store_err)?;
         sqlx::query(
-            "INSERT INTO audit_batches (batch_id, record, created_at, expires_at) \
-             VALUES ($1, $2, $3, $4)",
+            "INSERT INTO audit_batches (batch_id, record, org_id, created_at, expires_at) \
+             VALUES ($1, $2, $3, $4, $5)",
         )
         .bind(&record.batch_id)
         .bind(json)
+        .bind(record.org_id)
         .bind(record.created_at)
         .bind(record.expires_at)
         .execute(&self.pool)
@@ -345,6 +414,18 @@ impl BatchStore for PostgresBatchStore {
         Ok(())
     }
 
+    async fn list_active(&self) -> Result<Vec<BatchRecord>, BatchStoreError> {
+        // Query the JSONB document, not a gossip column: `state` lives only
+        // inside `record`, and adding a synchronised column would need a
+        // migration every time the record shape changed.
+        let rows: Vec<(sqlx::types::Json<BatchRecord>,)> =
+            sqlx::query_as("SELECT record FROM audit_batches WHERE record->>'state' = 'running'")
+                .fetch_all(&self.pool)
+                .await
+                .map_err(store_err)?;
+        Ok(rows.into_iter().map(|(r,)| r.0).collect())
+    }
+
     async fn purge_expired(&self, now: DateTime<Utc>) -> Result<u64, BatchStoreError> {
         let result = sqlx::query("DELETE FROM audit_batches WHERE expires_at <= $1")
             .bind(now)
@@ -362,6 +443,7 @@ impl BatchStore for PostgresBatchStore {
 pub trait BatchRunner: Send + Sync {
     async fn run(
         &self,
+        org_id: Uuid,
         urls: Vec<String>,
         config: CrawlConfig,
         on_url: rgaa_orchestrator::BatchObserver,
@@ -385,12 +467,13 @@ impl OrchestratorRunner {
 impl BatchRunner for OrchestratorRunner {
     async fn run(
         &self,
+        org_id: Uuid,
         urls: Vec<String>,
         config: CrawlConfig,
         on_url: rgaa_orchestrator::BatchObserver,
     ) -> Result<(), String> {
         self.orchestrator
-            .run_batch_observed(&urls, &config, on_url)
+            .run_batch_observed_for_org(org_id, &urls, &config, on_url)
             .await
             .map(|_| ())
     }
@@ -406,6 +489,12 @@ pub struct BatchService {
     /// Meters `POST /v1/batches` at one unit per URL (#87). The route-level
     /// licence layer only checks access, because it cannot see the body.
     license: Arc<LicenseGate>,
+    /// One permit = one whole batch fan-out. The orchestrator creates a fresh
+    /// semaphore per batch, so without this shared gate two concurrent
+    /// batches would each get the full audit budget and double the global
+    /// load. Holding a permit for the batch's lifetime keeps total in-flight
+    /// audits at the pipeline's own bound.
+    run_slots: Arc<Semaphore>,
 }
 
 impl BatchService {
@@ -424,6 +513,13 @@ impl BatchService {
             runner,
             clock,
             license,
+            run_slots: Arc::new(Semaphore::new(
+                std::env::var("RGAA_BATCH_MAX_CONCURRENT_BATCHES")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .filter(|&v| v > 0 && v <= Semaphore::MAX_PERMITS)
+                    .unwrap_or(1),
+            )),
         }
     }
 
@@ -432,6 +528,15 @@ impl BatchService {
     #[must_use]
     pub fn with_license(mut self, license: Arc<LicenseGate>) -> Self {
         self.license = license;
+        self
+    }
+
+    /// Overrides the number of simultaneous batch fan-outs. Primarily for
+    /// tests that need to observe the gate; production uses the env-driven
+    /// default of one, which keeps total audits within the pipeline bound.
+    #[must_use]
+    pub fn with_concurrent_batches(mut self, slots: usize) -> Self {
+        self.run_slots = Arc::new(Semaphore::new(slots.clamp(1, Semaphore::MAX_PERMITS)));
         self
     }
 
@@ -445,7 +550,7 @@ impl BatchService {
     /// has not run yet (or died) would keep serving a batch past its
     /// advertised `expires_at`, and the 24h guarantee would then depend on
     /// the sweeper's liveness instead of on the record itself.
-    async fn load_live(&self, batch_id: &str) -> Result<BatchRecord, StatusCode> {
+    async fn load_live(&self, batch_id: &str, org_id: Uuid) -> Result<BatchRecord, StatusCode> {
         let record = self
             .store
             .load(batch_id)
@@ -456,12 +561,63 @@ impl BatchService {
             })?
             .ok_or(StatusCode::NOT_FOUND)?;
 
+        if record.org_id != org_id {
+            return Err(StatusCode::NOT_FOUND);
+        }
         if record.is_expired(self.now()) {
             // 410, not 404: the id was valid and the client's own poll loop
             // should stop rather than retry a batch that will never return.
             return Err(StatusCode::GONE);
         }
         Ok(record)
+    }
+
+    /// Settles batches left `Running` by a previous process. Their detached
+    /// tasks died with it, so no outcome will ever arrive; leaving them
+    /// `Running` makes clients poll until the 24h TTL instead of seeing a
+    /// definitive failure. Call this once at startup, before serving traffic.
+    /// A live batch can only exist after this returns, so reconciliation
+    /// cannot race an in-flight audit of this process.
+    pub async fn reconcile_stale(&self) -> Result<usize, BatchStoreError> {
+        const REASON: &str = "server restarted before the batch finished";
+        let now = self.now();
+        let mut reconciled = 0;
+        let mut failures = Vec::new();
+        for record in self.store.list_active().await? {
+            if record.is_expired(now) || record.runner_lease_until.is_some_and(|lease| lease > now)
+            {
+                continue;
+            }
+            let batch_id = record.batch_id.clone();
+            let did_reconcile = std::sync::atomic::AtomicBool::new(false);
+            match self
+                .store
+                .update(&batch_id, &|r| {
+                    did_reconcile.store(
+                        r.reconcile_after_restart(REASON, now),
+                        std::sync::atomic::Ordering::Relaxed,
+                    );
+                })
+                .await
+            {
+                Ok(()) => {
+                    reconciled +=
+                        usize::from(did_reconcile.load(std::sync::atomic::Ordering::Relaxed));
+                }
+                Err(e) => {
+                    tracing::error!(batch_id, error = %e, "failed to reconcile stale batch");
+                    failures.push(format!("{batch_id}: {e}"));
+                }
+            }
+        }
+        if !failures.is_empty() {
+            return Err(BatchStoreError(format!(
+                "failed to reconcile {} stale batches: {}",
+                failures.len(),
+                failures.join(", ")
+            )));
+        }
+        Ok(reconciled)
     }
 }
 
@@ -493,6 +649,9 @@ pub struct BatchStatusResponse {
     pub completed: usize,
     pub failed: usize,
     pub pending: usize,
+    /// Present when the batch infrastructure failed (store write, saturated
+    /// queue, restart reconciliation), as opposed to individual audit errors.
+    pub error: Option<String>,
     pub urls: Vec<UrlProgress>,
 }
 
@@ -506,6 +665,7 @@ pub struct BatchResultsResponse {
     /// Mean `taux_global` over the URLs that produced a result. `None` when
     /// every URL failed — an average of nothing is not zero conformity.
     pub taux_global_moyen: Option<f64>,
+    pub error: Option<String>,
     pub urls: Vec<UrlProgress>,
 }
 
@@ -523,6 +683,24 @@ fn bad_request(message: &str) -> (StatusCode, Json<ErrorBody>) {
             error: message.to_string(),
         }),
     )
+}
+
+/// First repeated URL in submission order, so the client is told which entry
+/// to remove instead of just "there is a duplicate somewhere".
+fn first_duplicate(urls: &[String]) -> Option<&str> {
+    let mut seen = HashSet::with_capacity(urls.len());
+    urls.iter()
+        .find(|url| !seen.insert(url.as_str()))
+        .map(String::as_str)
+}
+
+/// Organization of the caller, or the legacy organization when the batch
+/// router is served standalone (as the state-machine tests do). Through the
+/// real app the `AuthContext` is always present.
+fn batch_org(auth: &Option<Extension<crate::routes::AuthContext>>) -> uuid::Uuid {
+    auth.as_ref()
+        .map(|Extension(ctx)| ctx.org_id)
+        .unwrap_or_else(rgaa_storage::legacy_org_id)
 }
 
 /// Licence headers computed by a handler that metered its own request.
@@ -564,14 +742,31 @@ pub async fn restore_handler_license_headers(
 
 pub async fn create_batch(
     State(service): State<BatchService>,
+    auth: Option<Extension<crate::routes::AuthContext>>,
     Json(payload): Json<CreateBatchRequest>,
 ) -> Response {
+    // URL validation runs on the wired (authenticated) router. Serving this
+    // router standalone is a test seam for the state machine, not a public
+    // listener, so it needs neither auth nor DNS-based SSRF checks.
     if payload.urls.is_empty() {
         return bad_request("urls must not be empty").into_response();
     }
     if payload.urls.len() > MAX_BATCH_URLS {
         return bad_request(&format!("at most {MAX_BATCH_URLS} urls per batch")).into_response();
     }
+    if let Some(duplicate) = first_duplicate(&payload.urls) {
+        return bad_request(&format!("duplicate url: {duplicate}")).into_response();
+    }
+    if auth.is_some() {
+        for url in &payload.urls {
+            if crate::routes::validate_audit_url(url).await.is_err() {
+                return bad_request("url is not an allowed audit target").into_response();
+            }
+        }
+    }
+    // Two identical URLs would compete for one slot: the second outcome
+    // would overwrite the first and the batch could never tell them apart.
+    // Refuse the whole request rather than silently dropping half the work.
 
     // One unit per URL, all or nothing: a batch the quota cannot cover is
     // refused whole and consumes nothing, rather than half-run. Checked after
@@ -610,12 +805,14 @@ pub async fn create_batch(
     if let Some(audit_type) = payload.audit_type {
         config.audit_type = audit_type;
     }
-    let record = BatchRecord::new(
+    let mut record = BatchRecord::new(
         uuid::Uuid::new_v4().to_string(),
         payload.urls.clone(),
         config,
         now,
     );
+    record.org_id = batch_org(&auth);
+    record.runner_lease_until = Some(now + BATCH_RUNNER_LEASE);
 
     // Units admitted above stay consumed if the insert fails (documented in
     // docs/plugin-integration.md): usage is never refunded, so a reported
@@ -654,45 +851,149 @@ pub async fn create_batch(
 /// store) after the HTTP response has been sent.
 fn spawn_batch(service: BatchService, record: BatchRecord) {
     let urls: Vec<String> = record.urls.iter().map(|u| u.url.clone()).collect();
+    // Identity is captured once, from the submitted list. The observer can
+    // only hand back a URL string; looking it up here binds it to the slot
+    // allocated at creation, so a normalised or repeated URL cannot write
+    // into the wrong item.
+    let item_ids: HashMap<String, usize> = record
+        .urls
+        .iter()
+        .map(|slot| (slot.url.clone(), slot.item_id))
+        .collect();
     let batch_id = record.batch_id.clone();
+    let org_id = record.org_id;
     let config = record.config.clone();
+    let run_slots = Arc::clone(&service.run_slots);
+    let lease_store = Arc::clone(&service.store);
+    let lease_batch_id = batch_id.clone();
+    let lease_clock = Arc::clone(&service.clock);
 
     tokio::spawn(async move {
-        // The orchestrator's observer is synchronous while a store write is
-        // not. Outcomes go over a channel to one writer task instead of a
-        // detached write per outcome: a detached write can still be in
-        // flight when the run returns, which would let the results endpoint
-        // see a batch that is "finished" but missing its last URLs.
-        let (tx, mut rx) =
-            tokio::sync::mpsc::unbounded_channel::<(String, Result<AuditResult, String>)>();
-
-        let writer_store = Arc::clone(&service.store);
-        let writer_batch_id = batch_id.clone();
-        let writer = tokio::spawn(async move {
-            while let Some((url, outcome)) = rx.recv().await {
-                let update = writer_store
-                    .update(&writer_batch_id, &move |record: &mut BatchRecord| {
-                        record.record_outcome(&url, outcome.as_ref().map_err(String::as_str));
+        let heartbeat = tokio::spawn(async move {
+            let heartbeat_period = std::time::Duration::from_secs(30);
+            let mut interval = tokio::time::interval_at(
+                tokio::time::Instant::now() + heartbeat_period,
+                heartbeat_period,
+            );
+            loop {
+                interval.tick().await;
+                if let Err(error) = lease_store
+                    .update(&lease_batch_id, &|record| {
+                        record.runner_lease_until = Some(lease_clock() + BATCH_RUNNER_LEASE);
                     })
-                    .await;
-                if let Err(e) = update {
-                    tracing::error!(batch_id = writer_batch_id, error = %e, "failed to record batch progress");
+                    .await
+                {
+                    tracing::warn!(batch_id = lease_batch_id, error = %error, "failed to renew batch runner lease");
                 }
             }
         });
 
+        // Keep the number of active batches bounded. A queued batch stays
+        // Pending and readable until a slot frees.
+        let _slot = run_slots
+            .acquire()
+            .await
+            .expect("batch run slots are never closed");
+
+        // The orchestrator's observer is synchronous while a store write is
+        // not. Outcomes go over a bounded channel to one writer task instead
+        // of a detached write per outcome: a detached write could still be
+        // in flight when the run returns. Queue only the fields used by batch
+        // progress, rather than cloning a full audit for each URL.
+        type Outcome = (usize, Result<(String, f64, String), String>);
+        let channel_capacity = urls.len().clamp(1, BATCH_RESULT_CHANNEL_CAPACITY);
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Outcome>(channel_capacity);
+        let infrastructure_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+
+        let writer_store = Arc::clone(&service.store);
+        let writer_batch_id = batch_id.clone();
+        let writer_error = Arc::clone(&infrastructure_error);
+        let writer = tokio::spawn(async move {
+            while let Some((item_id, outcome)) = rx.recv().await {
+                let update = writer_store
+                    .update(&writer_batch_id, &move |record: &mut BatchRecord| {
+                        record.record_summary(
+                            item_id,
+                            outcome
+                                .as_ref()
+                                .map(|(id, rate, state)| (id.as_str(), *rate, state.as_str()))
+                                .map_err(String::as_str),
+                        );
+                    })
+                    .await;
+                if let Err(e) = update {
+                    tracing::error!(batch_id = writer_batch_id, error = %e, "failed to record batch progress");
+                    let mut guard = writer_error.lock().unwrap_or_else(|e| e.into_inner());
+                    if guard.is_none() {
+                        *guard = Some(format!("failed to persist batch progress: {e}"));
+                    }
+                }
+            }
+        });
+
+        let observer_items = item_ids;
+        let observer_tx = tx.clone();
+        let observer_error = Arc::clone(&infrastructure_error);
         let observer: rgaa_orchestrator::BatchObserver =
             Arc::new(move |url: &str, outcome: Result<&AuditResult, &str>| {
-                let _ = tx.send((url.to_string(), outcome.cloned().map_err(str::to_string)));
+                let Some(&item_id) = observer_items.get(url) else {
+                    tracing::warn!(url, "batch runner reported an unknown url");
+                    let mut guard = observer_error.lock().unwrap_or_else(|e| e.into_inner());
+                    if guard.is_none() {
+                        *guard = Some(format!("batch runner reported an unknown url: {url}"));
+                    }
+                    return;
+                };
+                let item = (
+                    item_id,
+                    outcome
+                        .map(|audit| {
+                            (
+                                audit.audit_id.clone(),
+                                audit.taux_global,
+                                audit.etat_conformite.clone(),
+                            )
+                        })
+                        .map_err(str::to_string),
+                );
+                match observer_tx.try_send(item) {
+                    Ok(()) => {}
+                    Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                        let mut guard = observer_error.lock().unwrap_or_else(|e| e.into_inner());
+                        if guard.is_none() {
+                            *guard = Some(
+                                "batch runner reported more outcomes than submitted URLs"
+                                    .to_string(),
+                            );
+                        }
+                    }
+                    Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+                        tracing::warn!(url, "batch writer is gone; outcome dropped");
+                        let mut guard = observer_error.lock().unwrap_or_else(|e| e.into_inner());
+                        if guard.is_none() {
+                            *guard = Some("batch writer stopped before progress was saved".into());
+                        }
+                    }
+                }
             });
 
-        let run = service.runner.run(urls, config, observer).await;
+        let run = service.runner.run(org_id, urls, config, observer).await;
 
-        // Dropping the last sender ends the writer loop; awaiting it means
-        // every reported outcome is durable before the batch is settled.
-        let _ = writer.await;
+        drop(tx);
+        if let Err(e) = writer.await {
+            let mut guard = infrastructure_error
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if guard.is_none() {
+                *guard = Some(format!("batch writer stopped: {e}"));
+            }
+        }
 
-        let failure = match run {
+        let infrastructure_error = infrastructure_error
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let run_error = match run {
             Ok(()) => None,
             Err(e) => {
                 tracing::error!(batch_id, error = %e, "batch run failed");
@@ -700,26 +1001,53 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
             }
         };
 
-        // Covers both a run that never reached the fan-out and a run that
-        // returned without reporting some URL: either way the batch must
-        // not be left `Running` until it expires.
-        let reason = failure.unwrap_or_else(|| "audit produced no result".to_string());
-        let _ = service
-            .store
-            .update(&batch_id, &move |record: &mut BatchRecord| {
-                if record.state != BatchState::Completed {
-                    record.fail_pending(&reason);
+        // Store or runner failures make the batch incomplete. Individual URL
+        // failures are already recorded by the observer and can still settle.
+        let (reason, state, force) = match infrastructure_error {
+            Some(e) => (e, BatchState::Failed, true),
+            None => match run_error {
+                Some(e) => (e, BatchState::Failed, true),
+                None => (
+                    "audit produced no result".to_string(),
+                    BatchState::Completed,
+                    false,
+                ),
+            },
+        };
+        heartbeat.abort();
+        for attempt in 0..3 {
+            match service
+                .store
+                .update(&batch_id, &|record: &mut BatchRecord| {
+                    if force || record.state != BatchState::Completed {
+                        record.fail_pending_as(&reason, state);
+                        if !force {
+                            record.error = None;
+                        }
+                    }
+                    record.runner_lease_until = None;
+                })
+                .await
+            {
+                Ok(()) => break,
+                Err(error) => {
+                    tracing::warn!(batch_id, attempt = attempt + 1, error = %error, "failed to settle batch");
+                    if attempt < 2 {
+                        tokio::time::sleep(std::time::Duration::from_millis(100 * (attempt + 1)))
+                            .await;
+                    }
                 }
-            })
-            .await;
+            }
+        }
     });
 }
 
 pub async fn get_batch_status(
     State(service): State<BatchService>,
+    auth: Option<Extension<crate::routes::AuthContext>>,
     Path(batch_id): Path<String>,
 ) -> Result<Json<BatchStatusResponse>, StatusCode> {
-    let record = service.load_live(&batch_id).await?;
+    let record = service.load_live(&batch_id, batch_org(&auth)).await?;
 
     let completed = count_state(&record, UrlState::Completed);
     let failed = count_state(&record, UrlState::Failed);
@@ -734,20 +1062,23 @@ pub async fn get_batch_status(
         completed,
         failed,
         pending,
+        error: record.error,
         urls: record.urls,
     }))
 }
 
 pub async fn get_batch_results(
     State(service): State<BatchService>,
+    auth: Option<Extension<crate::routes::AuthContext>>,
     Path(batch_id): Path<String>,
 ) -> Result<Json<BatchResultsResponse>, StatusCode> {
-    let record = service.load_live(&batch_id).await?;
+    let record = service.load_live(&batch_id, batch_org(&auth)).await?;
 
     if record.state != BatchState::Completed {
         // 409, not an empty 200: these are the *final* aggregated results,
         // and a partial average silently read as final is the failure mode
-        // worth refusing. Progress lives on the status endpoint.
+        // worth refusing. Progress lives on the status endpoint. A `Failed`
+        // batch stays refused forever — no aggregation can be trusted.
         return Err(StatusCode::CONFLICT);
     }
 
@@ -765,6 +1096,7 @@ pub async fn get_batch_results(
         audited: count_state(&record, UrlState::Completed),
         failed: count_state(&record, UrlState::Failed),
         taux_global_moyen,
+        error: record.error,
         urls: record.urls,
     }))
 }
@@ -808,19 +1140,89 @@ mod tests {
     }
 
     #[test]
-    fn a_batch_completes_only_once_every_url_has_an_outcome() {
+    fn per_url_outcomes_do_not_settle_the_batch() {
         let mut record = record_at(Utc::now());
-        record.record_outcome("https://a.test", Err("boom"));
+        record.record_outcome(0, Err("boom"));
         assert_eq!(record.state, BatchState::Running);
-        record.record_outcome("https://b.test", Err("boom"));
-        assert_eq!(record.state, BatchState::Completed);
+        record.record_outcome(1, Err("boom"));
+        assert_eq!(record.state, BatchState::Running);
+        assert!(record.urls.iter().all(|url| url.state == UrlState::Failed));
+    }
+
+    #[test]
+    fn outcomes_are_recorded_against_item_identity_not_url_text() {
+        let mut record = record_at(Utc::now());
+        // Deliberately out of order: the second item lands first.
+        record.record_outcome(1, Err("second failed"));
+        assert_eq!(record.urls[0].state, UrlState::Pending);
+        assert_eq!(record.urls[1].state, UrlState::Failed);
+        assert_eq!(record.urls[1].error.as_deref(), Some("second failed"));
+        record.record_outcome(0, Err("first failed"));
+        assert_eq!(record.state, BatchState::Running);
+    }
+
+    #[test]
+    fn duplicate_urls_are_detected_in_submission_order() {
+        let urls = vec![
+            "https://a.test".to_string(),
+            "https://b.test".to_string(),
+            "https://a.test".to_string(),
+        ];
+        assert_eq!(first_duplicate(&urls), Some("https://a.test"));
+        assert_eq!(first_duplicate(&urls[..2]), None);
     }
 
     #[test]
     fn a_runner_failure_before_fan_out_fails_the_pending_urls() {
         let mut record = record_at(Utc::now());
-        record.fail_pending("no browser");
+        record.fail_pending_as("no browser", BatchState::Completed);
         assert_eq!(record.state, BatchState::Completed);
         assert!(record.urls.iter().all(|u| u.state == UrlState::Failed));
+    }
+
+    #[test]
+    fn restart_reconciliation_settles_a_stale_running_batch_as_failed() {
+        let now = Utc::now();
+        let mut record = record_at(now);
+        record.runner_lease_until = Some(now - ChronoDuration::seconds(1));
+        record.record_outcome(0, Err("already settled"));
+        assert!(record.reconcile_after_restart("server restarted", now));
+        assert_eq!(record.state, BatchState::Failed);
+        assert_eq!(record.error.as_deref(), Some("server restarted"));
+        assert_eq!(record.urls[0].error.as_deref(), Some("already settled"));
+        assert_eq!(record.urls[1].error.as_deref(), Some("server restarted"));
+        // Idempotent: a second pass leaves the record alone.
+        assert!(!record.reconcile_after_restart("server restarted", now));
+    }
+
+    #[test]
+    fn restart_reconciliation_preserves_a_batch_with_a_live_runner_lease() {
+        let now = Utc::now();
+        let mut record = record_at(now);
+        record.runner_lease_until = Some(now + ChronoDuration::seconds(30));
+        assert!(!record.reconcile_after_restart("server restarted", now));
+        assert_eq!(record.state, BatchState::Running);
+    }
+
+    #[test]
+    fn records_written_before_item_ids_and_error_exist_still_deserialize() {
+        let legacy = serde_json::json!({
+            "batch_id": "old",
+            "state": "completed",
+            "created_at": "2026-01-01T00:00:00Z",
+            "expires_at": "2026-01-02T00:00:00Z",
+            "config": CrawlConfig::default(),
+            "urls": [{
+                "url": "https://a.test",
+                "state": "completed",
+                "audit_id": "a",
+                "taux_global": 80.0,
+                "etat_conformite": "partielle",
+                "error": null
+            }]
+        });
+        let record: BatchRecord = serde_json::from_value(legacy).expect("legacy record");
+        assert_eq!(record.urls[0].item_id, 0);
+        assert!(record.error.is_none());
     }
 }

@@ -22,7 +22,7 @@ use rgaa_orchestrator::Orchestrator;
 use rgaa_storage::Storage;
 
 use crate::batch::BatchService;
-use crate::routes::{ApiKeyValidator, StorageApiKeys};
+use crate::routes::{admin_auth, audit_auth, ApiKeyValidator, StorageApiKeys};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -38,12 +38,27 @@ pub struct AppState {
 /// hold a server worker forever — the timeout surfaces as a marked error
 /// (408) instead. Configurable via `RGAA_API_REQUEST_TIMEOUT_SECS`.
 /// Default raised to 600s (10min) to accommodate multi-criterion LLM evaluation.
+/// Ceiling for the outbound audit call. Without it an operator (or a typo in
+/// a deployment manifest) could set the timeout to hours and let a single
+/// audit hold a server worker indefinitely. Bundled with the URL guard, this
+/// bounds both *where* and *how long* the server will reach out.
+pub const MAX_REQUEST_TIMEOUT_SECS: u64 = 600;
+pub const DEFAULT_REQUEST_TIMEOUT_SECS: u64 = 600;
+
+/// Parses and clamps the request timeout. Kept pure so the cap is testable.
+#[must_use]
+pub fn request_timeout_secs(raw: Option<&str>) -> u64 {
+    raw.and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(DEFAULT_REQUEST_TIMEOUT_SECS)
+        .clamp(1, MAX_REQUEST_TIMEOUT_SECS)
+}
+
 fn request_timeout() -> Duration {
-    let secs = std::env::var("RGAA_API_REQUEST_TIMEOUT_SECS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(600);
-    Duration::from_secs(secs)
+    Duration::from_secs(request_timeout_secs(
+        std::env::var("RGAA_API_REQUEST_TIMEOUT_SECS")
+            .ok()
+            .as_deref(),
+    ))
 }
 
 /// Maximum audits in flight at once, matching the pipeline's own operating
@@ -224,6 +239,8 @@ pub fn build_app_with_api_keys(
     };
 
     let license_layer = LicenseLayerState::new(license.clone(), classify_route);
+    let audit_auth = audit_auth(api_keys.clone());
+    let admin_auth = admin_auth(api_keys.clone());
 
     let public_routes = Router::new()
         .route("/health", get(routes::health))
@@ -254,7 +271,7 @@ pub fn build_app_with_api_keys(
             enforce,
         ))
         .route_layer(middleware::from_fn_with_state(
-            api_keys.clone(),
+            audit_auth.clone(),
             routes::auth_middleware,
         ));
 
@@ -263,15 +280,18 @@ pub fn build_app_with_api_keys(
     // meaningful even while audits are shed) and `/criteria` is a cheap
     // static lookup.
     //
-    // DEPRECATED, and deliberately NOT licence-checked (#87): these routes
-    // predate API keys and are unauthenticated, so there is no account to
-    // meter against, and gating them now would break existing callers
-    // without notice. Use `POST /v1/audit-bundles` / `POST /v1/batches`.
-    // Gating or removing them is a separate, announced change.
+    // DEPRECATED and deliberately NOT licence-checked (#87), but no longer
+    // anonymous: an open `/audit` let anyone spend LLM budget and read any
+    // result by id. It now shares the same Bearer gate and tenant context as
+    // `/v1` so existing callers keep working with their key.
+    // Use `POST /v1/audit-bundles` / `POST /v1/batches` for new callers.
     let legacy_routes = Router::new()
         .route("/audit", post(routes::run_audit))
         .route("/audit/:id", get(routes::get_audit));
-    let legacy_routes = apply_resilience(legacy_routes, max_concurrent_audits(), request_timeout());
+    let legacy_routes =
+        apply_resilience(legacy_routes, max_concurrent_audits(), request_timeout()).route_layer(
+            middleware::from_fn_with_state(audit_auth.clone(), routes::auth_middleware),
+        );
 
     // Same Bearer-key gate as `/v1/audit-bundles`: a batch fans out up to
     // `MAX_BATCH_URLS` full audits from one unauthenticated POST, which is
@@ -289,7 +309,28 @@ pub fn build_app_with_api_keys(
         .route_layer(middleware::from_fn_with_state(license_layer, enforce))
         .route_layer(middleware::from_fn(batch::restore_handler_license_headers))
         .route_layer(middleware::from_fn_with_state(
-            api_keys,
+            audit_auth,
+            routes::auth_middleware,
+        ));
+
+    // Organization and key management. No licence metering: these calls do
+    // not run audits, and an unlicensed installation must still be able to
+    // create its first admin key and organizations.
+    let admin_routes = Router::new()
+        .route(
+            "/v1/admin/organizations",
+            post(routes::create_organization).get(routes::list_organizations),
+        )
+        .route(
+            "/v1/admin/organizations/:org_id/keys",
+            post(routes::issue_api_key),
+        )
+        .route(
+            "/v1/admin/keys/:key_id",
+            axum::routing::delete(routes::revoke_api_key),
+        )
+        .route_layer(middleware::from_fn_with_state(
+            admin_auth,
             routes::auth_middleware,
         ));
 
@@ -297,6 +338,7 @@ pub fn build_app_with_api_keys(
         .merge(public_routes)
         .merge(protected_routes)
         .merge(legacy_routes)
+        .merge(admin_routes)
         // `with_state` before merging the batch routes, not after: those
         // carry their own `BatchService` state and are already
         // `Router<()>`, so merging them into a router still generic over
@@ -309,7 +351,21 @@ pub fn build_app_with_api_keys(
 
 #[cfg(test)]
 mod cors_tests {
-    use super::{parse_cors_origins, CorsConfigError};
+    use super::{
+        parse_cors_origins, request_timeout_secs, CorsConfigError, MAX_REQUEST_TIMEOUT_SECS,
+    };
+
+    #[test]
+    fn request_timeout_is_bounded_and_defaults_safely() {
+        assert_eq!(request_timeout_secs(None), 600);
+        assert_eq!(request_timeout_secs(Some("garbage")), 600);
+        assert_eq!(request_timeout_secs(Some("30")), 30);
+        assert_eq!(
+            request_timeout_secs(Some("999999")),
+            MAX_REQUEST_TIMEOUT_SECS
+        );
+        assert_eq!(request_timeout_secs(Some("0")), 1);
+    }
 
     #[test]
     fn absent_or_empty_means_no_origins() {

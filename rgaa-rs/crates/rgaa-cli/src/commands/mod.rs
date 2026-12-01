@@ -28,9 +28,6 @@ pub struct CommonArgs {
     /// Output format (json, markdown, sarif, junit).
     #[clap(long)]
     pub format: Option<String>,
-    /// Audit ID for operations that require it.
-    #[clap(long)]
-    pub audit_id: Option<String>,
     /// Path to a JSON-lines file for verbose, queryable audit-progress logs
     /// (phase transitions, per-page pass/fail/NA counts, errors). Defaults to
     /// `logs/rgaa-audit-<unix-timestamp>.jsonl` when unset. Tail it live with

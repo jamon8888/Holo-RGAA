@@ -17,7 +17,6 @@ Or use the pre-built binary from the [release page](https://github.com/jamon8888
 | `--config <PATH>` | Path to config file (default: `.rgaa/config.yaml`) |
 | `--output <PATH>` | Write output to file instead of stdout |
 | `--format <FORMAT>` | Output format: `json`, `markdown`, `sarif`, `junit` |
-| `--audit-id <ID>` | Audit ID for operations requiring stored results |
 
 ## Commands
 
@@ -57,7 +56,7 @@ rgaa audit analyze --url https://example.test --output results.json
 **Exit Codes:**
 
 - `0`: Audit completed successfully
-- `1`: Policy failure (non-compliant)
+- `1`: Audit ran but is incomplete (some criteria undecided); a report is still written
 - `2`: Invalid input
 - `3`: Execution error (network, browser, etc.)
 
@@ -124,6 +123,9 @@ rgaa audit report [OPTIONS]
 | `--input <BUNDLE>` | Path to audit bundle JSON file |
 | `--format <FORMAT>` | Report format: `json`, `markdown`, `sarif`, `junit`, `html` |
 | `--output <PATH>` | Write output to file |
+
+`--input` is required. Reports are rendered from a local bundle; there is no
+storage-backed `--audit-id` loader.
 
 **Examples:**
 
@@ -242,6 +244,6 @@ startup; variables already set in the real environment win. See
 | Exit Code | Type | Description |
 |-----------|------|-------------|
 | `0` | Success | Operation completed successfully |
-| `1` | Policy Failure | Compliance check failed |
+| `1` | Policy Failure / Incomplete Audit | Compliance check failed, or `audit analyze` produced a partial result (report still written) |
 | `2` | Invalid Input | User-provided parameters are invalid |
 | `3` | Execution Error | System-level failure |

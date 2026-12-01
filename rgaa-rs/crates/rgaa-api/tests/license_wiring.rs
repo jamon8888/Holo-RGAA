@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use tower::ServiceExt;
 
 use rgaa_api::batch::{system_clock, BatchRunner, BatchService, InMemoryBatchStore};
-use rgaa_api::routes::ApiKeyValidator;
+use rgaa_api::routes::{ApiKeyValidator, AuthContext};
 use rgaa_api::{apply_resilience, build_app_with_api_keys, classify_route, AppState};
 use rgaa_core::{AuditBundle, AuditConfig, AuditResult, CrawlConfig};
 use rgaa_license::middleware::{enforce, Classification, LicenseLayerState};
@@ -42,8 +42,18 @@ struct Keys;
 
 #[async_trait::async_trait]
 impl ApiKeyValidator for Keys {
-    async fn is_valid(&self, key: &str) -> bool {
-        key == KEY
+    async fn authenticate(&self, key: &str, required_scope: &str) -> Option<AuthContext> {
+        let scopes = match key {
+            KEY => vec!["audit:write".to_string()],
+            "admin-test-key" => vec!["admin:*".to_string()],
+            _ => return None,
+        };
+        let context = AuthContext {
+            org_id: rgaa_storage::legacy_org_id(),
+            key_id: uuid::Uuid::nil(),
+            scopes,
+        };
+        context.has_scope(required_scope).then_some(context)
     }
 }
 
@@ -90,6 +100,49 @@ impl Storage for StubStorage {
     ) -> Result<Option<AuditBundle>, StorageError> {
         Ok(None)
     }
+    async fn save_audit_for_org(
+        &self,
+        _org_id: uuid::Uuid,
+        audit: &AuditResult,
+    ) -> Result<String, StorageError> {
+        Ok(audit.audit_id.clone())
+    }
+    async fn get_audit_for_org(
+        &self,
+        _org_id: uuid::Uuid,
+        _id: &str,
+    ) -> Result<Option<AuditResult>, StorageError> {
+        Ok(None)
+    }
+    async fn list_audits_for_org(
+        &self,
+        _org_id: uuid::Uuid,
+        _limit: usize,
+        _offset: usize,
+    ) -> Result<Vec<AuditSummary>, StorageError> {
+        Ok(vec![])
+    }
+    async fn delete_audit_for_org(
+        &self,
+        _org_id: uuid::Uuid,
+        _id: &str,
+    ) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn put_bundle_for_org(
+        &self,
+        _org_id: uuid::Uuid,
+        _bundle: &AuditBundle,
+    ) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn get_bundle_for_org(
+        &self,
+        _org_id: uuid::Uuid,
+        _audit_id: &str,
+    ) -> Result<Option<AuditBundle>, StorageError> {
+        Ok(None)
+    }
 }
 
 /// Accepts a batch and audits nothing: the batch state machine is covered
@@ -100,6 +153,7 @@ struct IdleRunner;
 impl BatchRunner for IdleRunner {
     async fn run(
         &self,
+        _org_id: uuid::Uuid,
         _urls: Vec<String>,
         _config: CrawlConfig,
         _on_url: rgaa_orchestrator::BatchObserver,
@@ -178,7 +232,7 @@ fn bundle_body() -> Value {
 }
 
 fn batch_body(n: usize) -> Value {
-    let urls: Vec<String> = (0..n).map(|i| format!("https://site{i}.test")).collect();
+    let urls: Vec<String> = (0..n).map(|i| format!("https://8.8.8.8/{i}")).collect();
     json!({ "urls": urls })
 }
 
@@ -232,6 +286,31 @@ async fn invalid_licence_refuses_v1_with_401() {
     let r = send(&app, Method::GET, "/v1/audit-bundles", Some(KEY), None).await;
     assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(json_body(r).await["code"], "license_invalid");
+}
+
+#[tokio::test]
+async fn assembled_router_rejects_keys_with_the_wrong_scope() {
+    let app = app(Arc::new(LicenseGate::unrestricted()));
+
+    let admin = send(
+        &app,
+        Method::POST,
+        "/v1/admin/organizations",
+        Some(KEY),
+        Some(json!({ "name": "must-not-reach-handler" })),
+    )
+    .await;
+    assert_eq!(admin.status(), StatusCode::UNAUTHORIZED);
+
+    let audit = send(
+        &app,
+        Method::POST,
+        "/v1/audit-bundles",
+        Some("admin-test-key"),
+        Some(bundle_body()),
+    )
+    .await;
+    assert_eq!(audit.status(), StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]

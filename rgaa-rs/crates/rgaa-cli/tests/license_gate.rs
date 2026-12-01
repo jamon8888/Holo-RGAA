@@ -100,16 +100,15 @@ fn free_byok_is_admitted_full_audit_but_not_remediation_or_igt() {
 
 #[test]
 fn report_is_gated_with_the_audit_not_with_remediation() {
+    // The gate classifies the command before the required input file is read.
     let report = AuditCommand::Report(ReportArgs {
         common: CommonArgs {
             config: None,
             output: None,
             format: None,
-            audit_id: None,
             log_file: None,
         },
-        input: None,
-        audit_id: None,
+        input: "bundle.json".into(),
     });
     assert_eq!(feature_for(&report), Feature::FullAudit);
 }
@@ -216,7 +215,6 @@ async fn dispatch_refuses_before_running_the_command() {
             config: None,
             output: None,
             format: None,
-            audit_id: None,
             log_file: None,
         },
         issues: "/nonexistent/issues.json".into(),

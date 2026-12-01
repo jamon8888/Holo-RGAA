@@ -2,7 +2,7 @@
 
 **Référence :** checkout `rgaa-rs` après raccordement du routage et des sondes, 5 octobre 2026. Le registre `engine_plan.json` reste la source unique des moteurs principaux.
 
-**Légende de couverture :** les 106 critères sont affectés à un moteur (13 axe-core, 53 déterministes, 32 Holo, 8 humains). Les 23 anciens « non testés » ont maintenant une sonde ou une comparaison raccordée, mais ces contrôles sont explicitement **partiels** : leur sortie peut être `Fail` ou `NeedsReview`, jamais un `Pass` de conformité. Les 8 critères humains restent manuels. Le raccordement ne certifie pas les 258 tests RGAA.
+**Légende de couverture :** les 106 critères sont affectés à un moteur principal (13 axe-core, 53 déterministes, 32 Holo, 8 humains). Ce n’est pas la classification `automatable` du catalogue utilisée par `RgaaCriteria` : celle-ci compte 45 `FullyAutomatable`, 45 `PartiallyAutomatable` et 16 `NotAutomatable`. Les 23 anciens « non testés » ont maintenant une sonde ou une comparaison raccordée, mais ces contrôles sont explicitement **partiels** : leur sortie peut être `Fail` ou `NeedsReview`, jamais un `Pass` de conformité. Les 8 critères humains restent manuels. Le raccordement ne certifie pas les 258 tests RGAA.
 
 ## Vue de bout en bout
 

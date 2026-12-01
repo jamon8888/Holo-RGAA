@@ -2,12 +2,28 @@ pub mod postgres;
 pub mod repository;
 
 pub use postgres::PostgresStorage;
-pub use repository::{hash_api_key, AuditRow, CriterionResultRow, FindingRow, Repository};
+pub use repository::{
+    compute_bundle_hash, hash_api_key, ApiKeyRow, AuditRow, CriterionResultRow, FindingRow,
+    OrganizationRow, Repository,
+};
 
 use async_trait::async_trait;
 use rgaa_core::{AuditBundle, AuditResult};
 use serde_json::Value;
 use sqlx::PgPool;
+use uuid::Uuid;
+
+/// Owner of every pre-tenancy row and of unscoped writers (orchestrator,
+/// CLI, MCP). Mirrored by `003_tenancy.sql`, which gives every `org_id`
+/// column this value as its default. A literal UUID is an identifier, not a
+/// secret, so it is safe to keep in code.
+pub const LEGACY_ORG_ID: &str = "00000000-0000-0000-0000-000000000001";
+
+/// Parsed form of [`LEGACY_ORG_ID`]. Fails only on a programmer error.
+#[must_use]
+pub fn legacy_org_id() -> Uuid {
+    Uuid::parse_str(LEGACY_ORG_ID).expect("LEGACY_ORG_ID is a valid UUID")
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
@@ -43,6 +59,69 @@ pub trait Storage: Send + Sync {
         &self,
         audit_id: &str,
     ) -> Result<Option<AuditBundle>, StorageError>;
+
+    /// Saves the audit under `org_id`, refusing to overwrite another
+    /// organization's audit with the same id.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError::NotFound`] if that id belongs to another
+    /// organization, or a serialization/database error if the write fails.
+    async fn save_audit_for_org(
+        &self,
+        org_id: Uuid,
+        audit: &AuditResult,
+    ) -> Result<String, StorageError>;
+    /// Gets an audit only when it belongs to `org_id`.
+    ///
+    /// Returns `Ok(None)` for a missing audit or one owned by another
+    /// organization. A database or decoding failure is returned as an error.
+    async fn get_audit_for_org(
+        &self,
+        org_id: Uuid,
+        id: &str,
+    ) -> Result<Option<AuditResult>, StorageError>;
+    /// Lists only audits owned by `org_id`, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns a database error if the query fails.
+    async fn list_audits_for_org(
+        &self,
+        org_id: Uuid,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<AuditSummary>, StorageError>;
+    /// Deletes only when the row belongs to `org_id`. A missing or foreign
+    /// row is reported as [`StorageError::NotFound`] so callers can answer
+    /// 404 without revealing that the id exists in another organization.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError::NotFound`] for a missing or foreign-owned row,
+    /// or a database error if the delete fails.
+    async fn delete_audit_for_org(&self, org_id: Uuid, id: &str) -> Result<(), StorageError>;
+    /// Stores a bundle only under `org_id`; it cannot take over another
+    /// organization's audit id.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError::NotFound`] for a foreign-owned audit id, or a
+    /// serialization/database error if the write fails.
+    async fn put_bundle_for_org(
+        &self,
+        org_id: Uuid,
+        bundle: &AuditBundle,
+    ) -> Result<(), StorageError>;
+    /// Gets a bundle only when its audit belongs to `org_id`.
+    ///
+    /// Returns `Ok(None)` for a missing or foreign-owned audit. A database or
+    /// decoding failure is returned as an error.
+    async fn get_bundle_for_org(
+        &self,
+        org_id: Uuid,
+        audit_id: &str,
+    ) -> Result<Option<AuditBundle>, StorageError>;
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -58,6 +137,14 @@ pub struct AuditSummary {
 mod tests {
     use super::*;
     use sqlx::PgPool;
+
+    #[test]
+    fn legacy_org_id_is_a_stable_valid_uuid() {
+        assert_eq!(
+            legacy_org_id().to_string(),
+            "00000000-0000-0000-0000-000000000001"
+        );
+    }
 
     #[tokio::test]
     #[ignore = "requires database"]

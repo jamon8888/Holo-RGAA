@@ -240,15 +240,57 @@ fn is_model_source(source: &str) -> bool {
         || source.contains("estimate")
 }
 
-/// Resolve an explicit verified status, or a conclusive legacy non-model status.
-/// Model-derived legacy Pass/Fail values are never treated as verified.
+/// Resolve an explicit verified status, the latest human review, or a
+/// conclusive legacy non-model status. Model-derived legacy Pass/Fail values
+/// are never treated as verified.
 #[must_use]
 pub fn verified_status_for(criterion: &CriterionResult) -> Option<CriterionStatus> {
-    if let Some(status) = &criterion.verified_status {
-        return Some(status.clone());
+    // Older audits carry the decision only in the review history: the last
+    // human decision is the verified state, while `automated_verdict` stays
+    // untouched on the criterion.
+    if let Some(event) = criterion.review_events.last() {
+        return (matches!(
+            event.status,
+            CriterionStatus::Pass | CriterionStatus::Fail | CriterionStatus::NotApplicable
+        ) && !event.author.trim().is_empty()
+            && !event.reviewed_at.trim().is_empty()
+            && !event.reason.trim().is_empty()
+            && event
+                .evidence
+                .iter()
+                .chain(&criterion.evidence)
+                .any(|evidence| {
+                    !evidence.kind.trim().is_empty() && !evidence.hash.trim().is_empty()
+                }))
+        .then(|| event.status.clone());
+    }
+    if criterion.classification == rgaa_core::Classification::Manuel || criterion.review_required {
+        return None;
+    }
+    let has_proof = criterion
+        .evidence
+        .iter()
+        .any(|evidence| !evidence.kind.trim().is_empty() && !evidence.hash.trim().is_empty())
+        || !criterion.violations.is_empty()
+        || criterion.tests.iter().any(|test| {
+            !is_model_source(&test.source)
+                && test
+                    .evidence
+                    .as_deref()
+                    .is_some_and(|value| !value.trim().is_empty())
+        });
+    if !has_proof {
+        return None;
     }
     if is_model_source(&criterion.source) {
         return None;
+    }
+    if let Some(status) = &criterion.verified_status {
+        return matches!(
+            status,
+            CriterionStatus::Pass | CriterionStatus::Fail | CriterionStatus::NotApplicable
+        )
+        .then(|| status.clone());
     }
     matches!(
         criterion.status,
@@ -403,13 +445,13 @@ pub fn compute_metrics(criteria: &[CriterionResult], referentiel: &Referentiel) 
     let mut non_testes = 0;
     let mut validated_total = 0;
     let mut validated_executed = 0;
-    let mut audit_incomplet = false;
+    let mut audit_incomplet = criteria.is_empty();
     let mut par_critere_raw: HashMap<&str, Vec<CriterionStatus>> = HashMap::new();
     let mut par_critere_verified: HashMap<&str, Vec<CriterionStatus>> = HashMap::new();
 
     for criterion in criteria {
-        let verified = verified_status_for(criterion).unwrap_or(CriterionStatus::NeedsReview);
-        if criterion.status == CriterionStatus::NotTested {
+        let verified = verified_status_for(criterion);
+        if verified.is_none() {
             audit_incomplet = true;
         }
         par_critere_raw
@@ -419,7 +461,7 @@ pub fn compute_metrics(criteria: &[CriterionResult], referentiel: &Referentiel) 
         par_critere_verified
             .entry(criterion.criterion_id.as_str())
             .or_default()
-            .push(verified);
+            .push(verified.unwrap_or(CriterionStatus::NeedsReview));
     }
     for (id, raw_statuses) in &par_critere_raw {
         let verified_statuses = par_critere_verified
@@ -465,8 +507,8 @@ pub fn compute_metrics(criteria: &[CriterionResult], referentiel: &Referentiel) 
     let new_metrics = compute_audit_metrics(&one_page);
     let etat_conformite = if !referentiel.taux_juridique {
         String::new()
-    } else if referentiel.retrograde_si_non_teste && audit_incomplet {
-        "non conforme".to_string()
+    } else if audit_incomplet {
+        "incomplet".to_string()
     } else if taux_global >= referentiel.seuil_total {
         "totale".to_string()
     } else if taux_global >= referentiel.seuil_partiel {
@@ -493,14 +535,14 @@ pub fn compute_metrics(criteria: &[CriterionResult], referentiel: &Referentiel) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rgaa_core::{AutomatedVerdict, Classification, TestOutcome};
+    use rgaa_core::{AutomatedVerdict, Classification, ReviewEvent, TestOutcome};
 
     fn result(id: &str, status: CriterionStatus) -> CriterionResult {
         CriterionResult {
             criterion_id: id.into(),
             title: "test".into(),
             classification: Classification::Deterministe,
-            status,
+            status: status.clone(),
             violations: Vec::new(),
             confidence: None,
             raw_confidence: None,
@@ -511,7 +553,12 @@ mod tests {
             tests: vec![],
             automated_verdict: None,
             verdict_basis: Vec::new(),
-            evidence: Vec::new(),
+            evidence: matches!(
+                status,
+                CriterionStatus::Pass | CriterionStatus::Fail | CriterionStatus::NotApplicable
+            )
+            .then(|| vec![rgaa_core::EvidenceRef::new("test", "sha256:fixture")])
+            .unwrap_or_default(),
             confidence_calibration_version: None,
             review_required: false,
             review_reason: None,
@@ -636,6 +683,13 @@ mod tests {
         let mut reviewed = result("1.2", CriterionStatus::NeedsReview);
         reviewed.source = "agent-estimate".into();
         reviewed.verified_status = Some(CriterionStatus::Pass);
+        reviewed.review_events.push(ReviewEvent {
+            status: CriterionStatus::Pass,
+            author: "auditor".into(),
+            reviewed_at: "2026-11-30T10:00:00Z".into(),
+            reason: "checked by hand".into(),
+            evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:reviewed")],
+        });
         let mut legacy_deterministic = result("1.3", CriterionStatus::Pass);
         legacy_deterministic.source = "axe-core".into();
         let mut legacy_failure = result("1.4", CriterionStatus::Fail);
@@ -655,6 +709,71 @@ mod tests {
         assert_eq!(verified_status_for(&legacy_model), None);
         legacy_model.source = "agent-error".into();
         assert_eq!(verified_status_for(&legacy_model), None);
+    }
+
+    /// Audits saved before `verified_status` existed still carry the human
+    /// decision in `review_events`; the latest event is the verified state,
+    /// and the original automatic verdict is never rewritten by the review.
+    #[test]
+    fn latest_human_review_is_the_verified_status_of_legacy_audits() {
+        let mut criterion = result("1.1", CriterionStatus::NeedsReview);
+        criterion.source = "agent-estimate".into();
+        criterion.automated_verdict = Some(AutomatedVerdict::Fail);
+        criterion.review_events.push(ReviewEvent {
+            status: CriterionStatus::Pass,
+            author: "auditor".into(),
+            reviewed_at: "2026-11-30T09:00:00Z".into(),
+            reason: "alternative checked by hand".into(),
+            evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:first")],
+        });
+        assert_eq!(verified_status_for(&criterion), Some(CriterionStatus::Pass));
+
+        criterion.review_events.push(ReviewEvent {
+            status: CriterionStatus::Fail,
+            author: "auditor".into(),
+            reviewed_at: "2026-11-30T10:00:00Z".into(),
+            reason: "alternative is not relevant".into(),
+            evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:second")],
+        });
+        assert_eq!(verified_status_for(&criterion), Some(CriterionStatus::Fail));
+        assert_eq!(criterion.automated_verdict, Some(AutomatedVerdict::Fail));
+    }
+
+    #[test]
+    fn unproved_or_invalid_decisions_never_become_verified() {
+        let mut criterion = result("1.1", CriterionStatus::Pass);
+        criterion.evidence.clear();
+        assert_eq!(verified_status_for(&criterion), None);
+
+        criterion.evidence.push(rgaa_core::EvidenceRef::new("", ""));
+        assert_eq!(verified_status_for(&criterion), None);
+
+        criterion.evidence = vec![rgaa_core::EvidenceRef::new("dom", "sha256:proof")];
+        criterion.source = "agent-estimate".into();
+        criterion.verified_status = Some(CriterionStatus::Pass);
+        assert_eq!(verified_status_for(&criterion), None);
+
+        criterion.review_events.push(ReviewEvent {
+            status: CriterionStatus::NeedsReview,
+            author: "auditor".into(),
+            reviewed_at: "2026-11-30T10:00:00Z".into(),
+            reason: "pending".into(),
+            evidence: criterion.evidence.clone(),
+        });
+        assert_eq!(verified_status_for(&criterion), None);
+    }
+
+    #[test]
+    fn model_test_evidence_cannot_verify_a_non_model_criterion() {
+        let mut criterion = result("1.1", CriterionStatus::Pass);
+        criterion.evidence.clear();
+        criterion.tests.push(TestOutcome {
+            test_key: "1".into(),
+            status: CriterionStatus::Pass,
+            source: "agent-estimate".into(),
+            evidence: Some("model-supplied pointer".into()),
+        });
+        assert_eq!(verified_status_for(&criterion), None);
     }
 
     #[test]
@@ -680,7 +799,7 @@ mod tests {
         let fr = compute_metrics(&criteria, &RGAA_41);
         assert_eq!(fr.taux_global, 100.0);
         assert!(fr.audit_incomplet);
-        assert_eq!(fr.etat_conformite, "non conforme");
+        assert_eq!(fr.etat_conformite, "incomplet");
 
         let ue = compute_metrics(&criteria, &UE);
         assert!(ue.audit_incomplet);
@@ -694,8 +813,8 @@ mod tests {
             result("1.2", CriterionStatus::NeedsReview),
         ];
         let m = compute_metrics(&criteria, &RGAA_41);
-        assert!(!m.audit_incomplet);
-        assert_eq!(m.etat_conformite, "totale");
+        assert!(m.audit_incomplet);
+        assert_eq!(m.etat_conformite, "incomplet");
     }
 
     /// #435 : une page en `Error` réduit le critère en `NonTeste`, jamais en
@@ -730,7 +849,7 @@ mod tests {
         let m = compute_metrics(&[], &RGAA_41);
         assert_eq!(m.taux_global, 0.0);
         assert_eq!(m.coverage_percent, 0.0);
-        assert_eq!(m.etat_conformite, "non conforme");
+        assert_eq!(m.etat_conformite, "incomplet");
     }
 
     #[test]

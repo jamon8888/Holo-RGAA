@@ -2497,7 +2497,9 @@ impl ObscuraBridge {
     const lang = document.documentElement.lang;
     const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6'))
       .map(h => ({ level: parseInt(h.tagName[1]), text: h.textContent.trim() }));
-    const landmarks = Array.from(document.querySelectorAll('header, nav, main, aside, footer, [role="banner"], [role="navigation"], [role="main"], [role="complementary"], [role="contentinfo"]'))
+    // `table` and `role=table` are part of the landmark capture: the na
+    // detector must see an observed table before it may close 5.1–5.8 as NA.
+    const landmarks = Array.from(document.querySelectorAll('header, nav, main, aside, footer, table, [role="table"], [role="banner"], [role="navigation"], [role="main"], [role="complementary"], [role="contentinfo"]'))
       .map(el => ({ tag: el.tagName.toLowerCase(), role: el.getAttribute('role'), label: el.getAttribute('aria-label') }));
     // #429 — normalized subtree descriptions for the three transverse
     // landmarks. Only tag, role, aria-label and direct text survive: volatile
@@ -2708,7 +2710,7 @@ impl ObscuraBridge {
         titre_liste:'', titre_section:'', extrait:a.text, cible:a.href, titre_cible:null })),
       cadres:[], champs:[], boutons:[], tableaux:[], formulaires:[], alternatives:[], versions:[] };
     return JSON.stringify({ title, lang, dir:document.documentElement.dir || 'ltr', dpr:window.devicePixelRatio || 1,
-      headings, landmarks, transverse_landmarks, images, iframes, media, links, navigation, forms, tables,
+      headings, landmarks, tables, transverse_landmarks, images, iframes, media, links, navigation, forms,
       navigation_systems, navigation_positions, sitemap_access, search_access, nodes,
       texts:cssTexts, components, images_for_plugins:imageNodes, elements:colorElements,
       documents:[{nodes:colorElements}], page });
@@ -3595,6 +3597,33 @@ mod tests {
         }
     }
 
+    /// Les critères 5.1–5.8 ne peuvent être déclarés non applicables que sur
+    /// une observation explicite : la sonde doit donc capturer les tableaux
+    /// dans `landmarks` *et* dans un champ `tables` (absence prouvée, et non
+    /// champ manquant).
+    #[test]
+    fn page_context_script_captures_tables_for_5_x_applicability() {
+        let script = ObscuraBridge::build_page_context_script();
+        let landmarks = script
+            .lines()
+            .find(|line| line.contains("const landmarks = Array.from(document.querySelectorAll"))
+            .expect("landmark query exists");
+        assert!(
+            landmarks.contains("table") && landmarks.contains("[role=\"table\"]"),
+            "landmarks must include table carriers: {landmarks}"
+        );
+        assert!(
+            script
+                .contains("document.querySelectorAll('table, [role=\"table\"], [role=\"grid\"]')"),
+            "detailed table capture is missing"
+        );
+        assert_eq!(script.matches("const tables =").count(), 1);
+        assert!(
+            script.contains("headings, landmarks, tables, transverse_landmarks"),
+            "tables must be serialized into the page context"
+        );
+    }
+
     /// #429 : la sonde doit décrire les trois points de repère transverses et
     /// les inclure dans le contexte sérialisé, sinon l'orchestrateur n'a aucun
     /// sous-arbre à normaliser et ne peut détecter aucun bloc répété.
@@ -3603,7 +3632,7 @@ mod tests {
         let script = ObscuraBridge::build_page_context_script();
         assert!(script.contains(r#"querySelectorAll('table, [role="table"], [role="grid"]')"#));
         assert!(
-            script.contains("forms, tables,"),
+            script.contains("headings, landmarks, tables, transverse_landmarks"),
             "tables must reach the returned context"
         );
         for field in [

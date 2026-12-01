@@ -332,11 +332,9 @@ fn assert_cli_report_does_not_claim_conformance(audit: &AuditResult) {
             config: None,
             output: Some(output.clone()),
             format: Some("html".to_owned()),
-            audit_id: None,
             log_file: None,
         },
-        input: Some(input),
-        audit_id: None,
+        input,
     })
     .expect("CLI report renderer should succeed");
     assert_eq!(exit, 0);
@@ -422,6 +420,9 @@ async fn four_page_mock_audit_keeps_predictions_evidence_and_human_review_separa
             let original_prediction = human_review.automated_verdict;
             let original_raw_confidence = human_review.raw_confidence;
             let original_calibrated_confidence = human_review.confidence;
+            human_review
+                .evidence
+                .push(rgaa_core::EvidenceRef::new("dom", "sha256:manual-review"));
             apply_review(
                 human_review,
                 CriterionStatus::Fail,

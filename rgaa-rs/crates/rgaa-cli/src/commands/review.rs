@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use chrono::{DateTime, SecondsFormat, Utc};
 use clap::ValueEnum;
 use rgaa_core::{
-    AuditResult, CriterionResult, CriterionStatus, ReviewEvent, RgaaCriteria, TRANSVERSE_PAGE_URL,
-    TRANSVERSE_REFERENCE_SOURCE,
+    AuditResult, CriterionResult, CriterionStatus, EvidenceRef, ReviewEvent, RgaaCriteria,
+    TRANSVERSE_PAGE_URL, TRANSVERSE_REFERENCE_SOURCE,
 };
 
 use crate::commands::CommonArgs;
@@ -55,6 +55,9 @@ pub struct ReviewArgs {
     /// Reason for the human decision.
     #[clap(long)]
     pub reason: String,
+    /// Evidence used by the reviewer, as KIND:HASH (for example dom:sha256:abc).
+    #[clap(long, value_name = "KIND:HASH")]
+    pub evidence: Option<String>,
     /// Exact page URL when the criterion occurs on multiple pages.
     #[clap(long)]
     pub url: Option<String>,
@@ -67,6 +70,8 @@ pub enum ReviewError {
     EmptyAuthor,
     #[error("review reason must not be empty")]
     EmptyReason,
+    #[error("review evidence must include a kind and hash")]
+    EmptyEvidence,
     #[error("only pass, fail, and not_applicable can be reviewed")]
     UnsupportedStatus,
 }
@@ -93,6 +98,13 @@ pub fn apply_review(
     if reason.is_empty() {
         return Err(ReviewError::EmptyReason);
     }
+    if !result
+        .evidence
+        .iter()
+        .any(|evidence| !evidence.kind.trim().is_empty() && !evidence.hash.trim().is_empty())
+    {
+        return Err(ReviewError::EmptyEvidence);
+    }
 
     result.verified_status = Some(status.clone());
     result.status = status.clone();
@@ -101,6 +113,7 @@ pub fn apply_review(
         author: author.to_owned(),
         reviewed_at: reviewed_at.to_rfc3339_opts(SecondsFormat::Secs, true),
         reason: reason.to_owned(),
+        evidence: result.evidence.clone(),
     });
     Ok(())
 }
@@ -122,6 +135,21 @@ pub fn run(args: ReviewArgs) -> Result<i32, CliError> {
     })?;
     let mut audit: AuditResult = serde_json::from_str(&raw)
         .map_err(|error| CliError::invalid_input(format!("invalid audit JSON: {error}")))?;
+    let evidence = args
+        .evidence
+        .as_deref()
+        .map(|raw| {
+            let (kind, hash) = raw
+                .split_once(':')
+                .ok_or_else(|| CliError::invalid_input("evidence must be KIND:HASH".to_string()))?;
+            if kind.trim().is_empty() || hash.trim().is_empty() {
+                return Err(CliError::invalid_input(
+                    "evidence must be KIND:HASH".to_string(),
+                ));
+            }
+            Ok(EvidenceRef::new(kind.trim(), hash.trim()))
+        })
+        .transpose()?;
 
     match locate_criterion(&audit, &args.criterion, args.url.as_deref())? {
         ReviewTarget::Page(page_index, criterion_index) => {
@@ -136,21 +164,31 @@ pub fn run(args: ReviewArgs) -> Result<i32, CliError> {
                      utilisez --url {TRANSVERSE_PAGE_URL} pour la décision nominative unique"
                 )));
             }
+            let result = &mut audit.pages[page_index].criteria[criterion_index];
+            if let Some(evidence) = &evidence {
+                result.evidence.push(evidence.clone());
+            }
             apply_review(
-                &mut audit.pages[page_index].criteria[criterion_index],
+                result,
                 args.status.into(),
                 &args.author,
                 Utc::now(),
                 &args.reason,
             )
         }
-        ReviewTarget::Site(criterion_index) => apply_review(
-            &mut audit.site_criteria[criterion_index],
-            args.status.into(),
-            &args.author,
-            Utc::now(),
-            &args.reason,
-        ),
+        ReviewTarget::Site(criterion_index) => {
+            let result = &mut audit.site_criteria[criterion_index];
+            if let Some(evidence) = &evidence {
+                result.evidence.push(evidence.clone());
+            }
+            apply_review(
+                result,
+                args.status.into(),
+                &args.author,
+                Utc::now(),
+                &args.reason,
+            )
+        }
     }
     .map_err(|error| CliError::invalid_input(error.to_string()))?;
     refresh_status_aggregates(&mut audit);
@@ -199,11 +237,24 @@ fn refresh_status_aggregates(audit: &mut AuditResult) {
     let metrics = rgaa_report::compute_metrics(&all_criteria, &rgaa_report::RGAA_41);
     audit.taux_global = metrics.taux_global;
     audit.coverage_percent = metrics.coverage_percent;
-    audit.etat_conformite = metrics.etat_conformite;
-    audit.verified_compliance_percent = rgaa_report::compute_audit_metrics(
-        &rgaa_core::pages_with_site_criteria(&audit.pages, &audit.site_criteria),
-    )
-    .verified_compliance_percent;
+    let scoped_pages = rgaa_core::pages_with_site_criteria(&audit.pages, &audit.site_criteria);
+    audit.verified_compliance_percent =
+        rgaa_report::compute_audit_metrics(&scoped_pages).verified_compliance_percent;
+    let (_, _, legal_state) = rgaa_orchestrator::pipeline::aggregate_compliance_with_site_criteria(
+        &audit.pages,
+        &audit.site_criteria,
+    );
+    audit.audit_complete =
+        rgaa_orchestrator::pipeline::audit_scope_is_complete(&scoped_pages, audit.audit_type);
+    audit.etat_conformite = if audit.audit_type.allows_conformity_declaration() {
+        if audit.audit_complete {
+            legal_state
+        } else {
+            "incomplet".to_string()
+        }
+    } else {
+        "audit partiel".to_string()
+    };
 }
 
 enum ReviewTarget {

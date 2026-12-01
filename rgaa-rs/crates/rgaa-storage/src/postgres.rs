@@ -7,7 +7,8 @@ use sqlx::Executor;
 use std::time::Duration;
 use uuid::Uuid;
 
-use crate::{AuditSummary, Storage, StorageError};
+use crate::repository::compute_bundle_hash;
+use crate::{legacy_org_id, AuditSummary, Storage, StorageError};
 
 /// Max simultaneous connections in the pool. Sized for the batch operating
 /// point (#42: 8 concurrent audits) plus headroom for `save_audit_log` and
@@ -71,45 +72,14 @@ const MAX_LIST_PAGE_SIZE: usize = 200;
 
 #[async_trait]
 impl Storage for PostgresStorage {
+    // Unscoped callers (orchestrator, CLI, MCP) keep their old behaviour:
+    // they read and write the legacy organization, not every organization.
     async fn save_audit(&self, audit: &AuditResult) -> Result<String, StorageError> {
-        let id = if audit.audit_id.is_empty() {
-            Uuid::new_v4().to_string()
-        } else {
-            audit.audit_id.clone()
-        };
-
-        let data = serde_json::to_value(audit)?;
-
-        sqlx::query(
-            r#"
-            INSERT INTO audits (id, url, data, taux_global, etat_conformite, created_at)
-            VALUES ($1, $2, $3, $4, $5, NOW())
-            ON CONFLICT (id) DO UPDATE SET
-                url = EXCLUDED.url,
-                data = EXCLUDED.data,
-                taux_global = EXCLUDED.taux_global,
-                etat_conformite = EXCLUDED.etat_conformite
-            "#,
-        )
-        .bind(&id)
-        .bind(&audit.url)
-        .bind(data)
-        .bind(audit.taux_global)
-        .bind(&audit.etat_conformite)
-        .execute(&self.pool)
-        .await?;
-
-        Ok(id)
+        self.save_audit_for_org(legacy_org_id(), audit).await
     }
 
     async fn get_audit(&self, id: &str) -> Result<Option<AuditResult>, StorageError> {
-        let row: Option<(sqlx::types::Json<AuditResult>,)> =
-            sqlx::query_as(r#"SELECT data FROM audits WHERE id = $1"#)
-                .bind(id)
-                .fetch_optional(&self.pool)
-                .await?;
-
-        Ok(row.map(|(data,)| data.0))
+        self.get_audit_for_org(legacy_org_id(), id).await
     }
 
     async fn list_audits(
@@ -117,41 +87,12 @@ impl Storage for PostgresStorage {
         limit: usize,
         offset: usize,
     ) -> Result<Vec<AuditSummary>, StorageError> {
-        // 0 is a legitimate "give me nothing" request (e.g. a pagination
-        // probe), not a lower bound to round up to 1 — only cap the upper
-        // end.
-        let limit = limit.min(MAX_LIST_PAGE_SIZE);
-        let rows: Vec<AuditSummaryDbRow> = sqlx::query_as(
-            r#"
-            SELECT id, url, taux_global, etat_conformite, created_at
-            FROM audits
-            ORDER BY created_at DESC
-            LIMIT $1 OFFSET $2
-            "#,
-        )
-        .bind(limit as i64)
-        .bind(offset as i64)
-        .fetch_all(&self.pool)
-        .await?;
-
-        Ok(rows
-            .into_iter()
-            .map(|r| AuditSummary {
-                id: r.id,
-                url: r.url,
-                taux_global: r.taux_global,
-                etat_conformite: r.etat_conformite,
-                created_at: r.created_at,
-            })
-            .collect())
+        self.list_audits_for_org(legacy_org_id(), limit, offset)
+            .await
     }
 
     async fn delete_audit(&self, id: &str) -> Result<(), StorageError> {
-        sqlx::query(r#"DELETE FROM audits WHERE id = $1"#)
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
-        Ok(())
+        self.delete_audit_for_org(legacy_org_id(), id).await
     }
 
     async fn save_audit_log(
@@ -181,9 +122,160 @@ impl Storage for PostgresStorage {
     }
 
     async fn put_bundle(&self, bundle: &AuditBundle) -> Result<(), StorageError> {
+        self.put_bundle_for_org(legacy_org_id(), bundle).await
+    }
+
+    async fn get_bundle_by_audit_id(
+        &self,
+        audit_id: &str,
+    ) -> Result<Option<AuditBundle>, StorageError> {
+        self.get_bundle_for_org(legacy_org_id(), audit_id).await
+    }
+
+    async fn save_audit_for_org(
+        &self,
+        org_id: Uuid,
+        audit: &AuditResult,
+    ) -> Result<String, StorageError> {
+        let id = if audit.audit_id.is_empty() {
+            Uuid::new_v4().to_string()
+        } else {
+            audit.audit_id.clone()
+        };
+
+        let data = serde_json::to_value(audit)?;
+        let written = sqlx::query(
+            r#"
+            INSERT INTO audits (id, url, data, taux_global, etat_conformite, org_id, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
+            ON CONFLICT (id) DO UPDATE SET
+                url = EXCLUDED.url,
+                data = EXCLUDED.data,
+                taux_global = EXCLUDED.taux_global,
+                etat_conformite = EXCLUDED.etat_conformite,
+                updated_at = NOW()
+            WHERE audits.org_id = EXCLUDED.org_id
+            "#,
+        )
+        .bind(&id)
+        .bind(&audit.url)
+        .bind(data)
+        .bind(audit.taux_global)
+        .bind(&audit.etat_conformite)
+        .bind(org_id)
+        .execute(&self.pool)
+        .await?;
+
+        if written.rows_affected() == 0 {
+            return Err(StorageError::NotFound(id));
+        }
+
+        Ok(id)
+    }
+
+    async fn get_audit_for_org(
+        &self,
+        org_id: Uuid,
+        id: &str,
+    ) -> Result<Option<AuditResult>, StorageError> {
+        let row: Option<(sqlx::types::Json<AuditResult>,)> =
+            sqlx::query_as("SELECT data FROM audits WHERE id = $1 AND org_id = $2")
+                .bind(id)
+                .bind(org_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(row.map(|(data,)| data.0))
+    }
+
+    async fn list_audits_for_org(
+        &self,
+        org_id: Uuid,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<AuditSummary>, StorageError> {
+        let limit = limit.min(MAX_LIST_PAGE_SIZE);
+        let rows: Vec<AuditSummaryDbRow> = sqlx::query_as(
+            r#"
+            SELECT id, url, taux_global, etat_conformite, created_at
+            FROM audits
+            WHERE org_id = $1
+            ORDER BY created_at DESC
+            LIMIT $2 OFFSET $3
+            "#,
+        )
+        .bind(org_id)
+        .bind(limit as i64)
+        .bind(offset as i64)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|r| AuditSummary {
+                id: r.id,
+                url: r.url,
+                taux_global: r.taux_global,
+                etat_conformite: r.etat_conformite,
+                created_at: r.created_at,
+            })
+            .collect())
+    }
+
+    async fn delete_audit_for_org(&self, org_id: Uuid, id: &str) -> Result<(), StorageError> {
+        let mut tx = self.pool.begin().await?;
+        let owner: Option<(Uuid,)> =
+            sqlx::query_as("SELECT org_id FROM audits WHERE id = $1 AND org_id = $2 FOR UPDATE")
+                .bind(id)
+                .bind(org_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if owner.is_none() {
+            return Err(StorageError::NotFound(id.to_string()));
+        }
+        // FKs would cascade the children, but doing it explicitly keeps the
+        // delete a single auditable transaction and also covers rows written
+        // before the FK existed.
+        for statement in [
+            "DELETE FROM findings WHERE audit_id = $1 AND org_id = $2",
+            "DELETE FROM checkpoints WHERE audit_id = $1 AND org_id = $2",
+            "DELETE FROM audit_bundle_versions WHERE audit_id = $1 AND org_id = $2",
+            "DELETE FROM audit_logs WHERE audit_id = $1 AND org_id = $2",
+        ] {
+            sqlx::query(statement)
+                .bind(id)
+                .bind(org_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        sqlx::query("DELETE FROM audits WHERE id = $1 AND org_id = $2")
+            .bind(id)
+            .bind(org_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn put_bundle_for_org(
+        &self,
+        org_id: Uuid,
+        bundle: &AuditBundle,
+    ) -> Result<(), StorageError> {
         let mut tx = self.pool.begin().await?;
 
-        // Upsert audit bundle - compute taux_global from findings
+        // Refuse to let another organization take over an existing audit id.
+        // Reporting it as NotFound keeps the id's owner private.
+        let owner: Option<(Uuid,)> =
+            sqlx::query_as("SELECT org_id FROM audits WHERE id = $1 FOR UPDATE")
+                .bind(&bundle.audit_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if let Some((owner,)) = owner {
+            if owner != org_id {
+                return Err(StorageError::NotFound(bundle.audit_id.clone()));
+            }
+        }
+
         let passed = bundle.summary.passed;
         let failed = bundle.summary.failed;
         let total_checked = passed + failed;
@@ -192,18 +284,14 @@ impl Storage for PostgresStorage {
         } else {
             0.0
         };
-        let etat_conformite = if taux_global >= 100.0 {
-            "totale"
-        } else if taux_global >= 50.0 {
-            "partielle"
-        } else {
-            "non conforme"
-        };
+        // A bundle's `audit_complete` covers automatic verdicts only. The
+        // server has not verified every human decision and its evidence.
+        let etat_conformite = "incomplet";
 
-        sqlx::query(
+        let written = sqlx::query(
             r#"
-            INSERT INTO audits (id, url, data, taux_global, etat_conformite, schema_version, audit_id, config, created_at, updated_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
+            INSERT INTO audits (id, url, data, taux_global, etat_conformite, schema_version, audit_id, config, org_id, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NOW())
             ON CONFLICT (id) DO UPDATE SET
                 url = EXCLUDED.url,
                 data = EXCLUDED.data,
@@ -213,6 +301,7 @@ impl Storage for PostgresStorage {
                 schema_version = EXCLUDED.schema_version,
                 config = EXCLUDED.config,
                 updated_at = NOW()
+            WHERE audits.org_id = EXCLUDED.org_id
             "#,
         )
         .bind(&bundle.audit_id)
@@ -223,15 +312,19 @@ impl Storage for PostgresStorage {
         .bind(&bundle.schema_version)
         .bind(&bundle.audit_id)
         .bind(serde_json::to_value(&bundle.config)?)
+        .bind(org_id)
         .execute(&mut *tx)
         .await?;
+        if written.rows_affected() == 0 {
+            return Err(StorageError::NotFound(bundle.audit_id.clone()));
+        }
 
-        // Store findings
+        let finding_ids: Vec<String> = bundle.findings.iter().map(|f| f.id.clone()).collect();
         for finding in &bundle.findings {
             sqlx::query(
                 r#"
-                INSERT INTO findings (id, audit_id, finding_id, rule, criterion_id, url, target, component_path, status, severity, fingerprint, evidence_kind, evidence_hash, source, details, created_at)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW())
+                INSERT INTO findings (id, audit_id, finding_id, rule, criterion_id, url, target, component_path, status, severity, fingerprint, evidence_kind, evidence_hash, source, details, org_id, created_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW())
                 ON CONFLICT (audit_id, finding_id) DO UPDATE SET
                     rule = EXCLUDED.rule,
                     criterion_id = EXCLUDED.criterion_id,
@@ -262,16 +355,32 @@ impl Storage for PostgresStorage {
             .bind(finding.evidence.iter().map(|e| e.hash.clone()).collect::<Vec<_>>())
             .bind(&finding.source)
             .bind(serde_json::to_value(&finding.details)?)
+            .bind(org_id)
             .execute(&mut *tx)
             .await?;
         }
+        // A replacement bundle is authoritative: children absent from it must
+        // not survive as stale evidence. Done in the same transaction as the
+        // upsert so a partial write can never be observed.
+        sqlx::query(
+            "DELETE FROM findings WHERE audit_id = $1 AND org_id = $2 AND NOT (finding_id = ANY($3))",
+        )
+        .bind(&bundle.audit_id)
+        .bind(org_id)
+        .bind(&finding_ids)
+        .execute(&mut *tx)
+        .await?;
 
-        // Store checkpoints
+        let checkpoint_ids: Vec<String> = bundle
+            .checkpoints
+            .iter()
+            .map(|c| c.checkpoint_id.clone())
+            .collect();
         for checkpoint in &bundle.checkpoints {
             sqlx::query(
                 r#"
-                INSERT INTO checkpoints (id, audit_id, checkpoint_id, criterion_id, status, evidence, summary, created_at)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+                INSERT INTO checkpoints (id, audit_id, checkpoint_id, criterion_id, status, evidence, summary, org_id, created_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
                 ON CONFLICT (audit_id, checkpoint_id) DO UPDATE SET
                     criterion_id = EXCLUDED.criterion_id,
                     status = EXCLUDED.status,
@@ -286,23 +395,34 @@ impl Storage for PostgresStorage {
             .bind(format!("{:?}", checkpoint.status))
             .bind(serde_json::to_value(&checkpoint.evidence)?)
             .bind(&checkpoint.summary)
+            .bind(org_id)
             .execute(&mut *tx)
             .await?;
         }
+        sqlx::query(
+            "DELETE FROM checkpoints WHERE audit_id = $1 AND org_id = $2 AND NOT (checkpoint_id = ANY($3))",
+        )
+        .bind(&bundle.audit_id)
+        .bind(org_id)
+        .bind(&checkpoint_ids)
+        .execute(&mut *tx)
+        .await?;
 
-        // Record bundle version
+        // Bundle versions are history, not children to prune: each upload
+        // appends one, keyed by (audit_id, version).
         let _version = sqlx::query_scalar::<_, i32>(
             r#"
-            INSERT INTO audit_bundle_versions (id, audit_id, version, bundle_hash, schema_version, uploaded_at)
-            VALUES ($1, $2, COALESCE((SELECT MAX(version) FROM audit_bundle_versions WHERE audit_id = $2), 0) + 1, $3, $4, NOW())
+            INSERT INTO audit_bundle_versions (id, audit_id, version, bundle_hash, schema_version, org_id, uploaded_at)
+            VALUES ($1, $2, COALESCE((SELECT MAX(version) FROM audit_bundle_versions WHERE audit_id = $2 AND org_id = $5), 0) + 1, $3, $4, $5, NOW())
             ON CONFLICT (audit_id, version) DO NOTHING
             RETURNING version
             "#,
         )
         .bind(Uuid::new_v4())
         .bind(&bundle.audit_id)
-        .bind(compute_bundle_hash(bundle))
+        .bind(compute_bundle_hash(bundle)?)
         .bind(&bundle.schema_version)
+        .bind(org_id)
         .fetch_optional(&mut *tx)
         .await?;
 
@@ -310,43 +430,24 @@ impl Storage for PostgresStorage {
         Ok(())
     }
 
-    async fn get_bundle_by_audit_id(
+    async fn get_bundle_for_org(
         &self,
+        org_id: Uuid,
         audit_id: &str,
     ) -> Result<Option<AuditBundle>, StorageError> {
         let row: Option<(Value,)> = sqlx::query_as(
             r#"
-            SELECT data FROM audits WHERE audit_id = $1 ORDER BY updated_at DESC LIMIT 1
+            SELECT data FROM audits
+            WHERE audit_id = $1 AND org_id = $2
+            ORDER BY updated_at DESC LIMIT 1
             "#,
         )
         .bind(audit_id)
+        .bind(org_id)
         .fetch_optional(&self.pool)
         .await?;
 
-        Ok(row.map(|(data,)| serde_json::from_value(data).unwrap()))
+        row.map(|(data,)| serde_json::from_value(data).map_err(StorageError::from))
+            .transpose()
     }
-}
-
-fn compute_bundle_hash(bundle: &AuditBundle) -> String {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
-
-    let mut hasher = DefaultHasher::new();
-    bundle.audit_id.hash(&mut hasher);
-    bundle.url.hash(&mut hasher);
-    bundle.schema_version.hash(&mut hasher);
-    for f in &bundle.findings {
-        f.id.hash(&mut hasher);
-        f.rule.hash(&mut hasher);
-        let status_str = match &f.status {
-            rgaa_core::CriterionStatus::Pass => "Pass",
-            rgaa_core::CriterionStatus::Fail => "Fail",
-            rgaa_core::CriterionStatus::NotApplicable => "NotApplicable",
-            rgaa_core::CriterionStatus::Error => "Error",
-            rgaa_core::CriterionStatus::NeedsReview => "NeedsReview",
-            rgaa_core::CriterionStatus::NotTested => "NotTested",
-        };
-        status_str.hash(&mut hasher);
-    }
-    format!("{:x}", hasher.finish())
 }

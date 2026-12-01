@@ -60,6 +60,9 @@ pub fn etat_fr(etat_conformite: &str) -> &'static str {
     match etat_conformite {
         "totale" => "totalement conforme",
         "partielle" => "partiellement conforme",
+        // An unresolved site is not a non-conformity verdict: its rate is a
+        // measurement that has not yet become a legal declaration.
+        "incomplet" => "audit incomplet",
         _ => "non conforme",
     }
 }
@@ -195,6 +198,16 @@ mod tests {
         );
         assert_eq!(mention_fr(49.9, false), "Accessibilité : non conforme");
         assert_eq!(mention_fr(100.0, true), "Accessibilité : non conforme");
+    }
+
+    /// An incomplete audit must not be rendered as a non-conformity verdict:
+    /// nothing has been decided yet, so the declaration says so explicitly.
+    #[test]
+    fn incomplete_site_is_not_labelled_non_conforming() {
+        assert_eq!(etat_fr("incomplet"), "audit incomplet");
+        assert_eq!(etat_fr("totale"), "totalement conforme");
+        assert_eq!(etat_fr("partielle"), "partiellement conforme");
+        assert_eq!(etat_fr("non conforme"), "non conforme");
     }
 
     #[test]

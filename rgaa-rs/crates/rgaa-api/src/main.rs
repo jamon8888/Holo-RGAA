@@ -22,6 +22,9 @@ ENVIRONMENT:
     LISTEN_ADDR      Address to bind the HTTP server on (default: 0.0.0.0:3000)
     RGAA_LICENSE_KEY Licence token (else ~/.config/rgaa/license.toml; none = Free tier)
     RGAA_UPGRADE_URL URL returned in 402 responses as `upgrade_url`
+    RGAA_BOOTSTRAP_SECRET One-shot admin secret, accepted only until the first
+                     admin key is issued; unset disables bootstrap (no default)
+    RGAA_API_REQUEST_TIMEOUT_SECS Outbound audit deadline, capped at 600s
 
 Runs until stopped (Ctrl-C or SIGTERM); does not exit on its own once serving.";
 
@@ -61,7 +64,9 @@ async fn main() -> anyhow::Result<()> {
 
     let storage: Arc<dyn rgaa_storage::Storage> =
         Arc::new(PostgresStorage::new(&database_url).await?);
-    let orchestrator = Arc::new(Orchestrator::with_storage(storage.clone()));
+    // API requests persist through tenant-scoped storage after evaluation.
+    let orchestrator = Arc::new(Orchestrator::new());
+    let batch_orchestrator = Arc::new(Orchestrator::with_storage(storage.clone()));
 
     // Licence (#87): quota enforced (a server counter is not user-editable,
     // unlike the CLI's). Never fails at startup; invalid tokens are reported
@@ -82,10 +87,21 @@ async fn main() -> anyhow::Result<()> {
     // would hand clients a batch id that stops resolving after a deploy.
     let batches = BatchService::new(
         Arc::new(PostgresBatchStore::new(storage.pool().clone())),
-        Arc::new(OrchestratorRunner::new(orchestrator.clone())),
+        Arc::new(OrchestratorRunner::new(batch_orchestrator)),
         system_clock(),
         license.clone(),
     );
+    batches.reconcile_stale().await?;
+    let reconciler = batches.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+        loop {
+            interval.tick().await;
+            if let Err(error) = reconciler.reconcile_stale().await {
+                tracing::error!(error = %error, "batch reconciliation failed");
+            }
+        }
+    });
 
     let state = AppState {
         orchestrator,

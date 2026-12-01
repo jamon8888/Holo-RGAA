@@ -8134,6 +8134,7 @@ dependencies = [
  "rgaa-obscura",
  "rgaa-orchestrator",
  "rgaa-remediation",
+ "rgaa-spider",
  "rgaa-storage",
  "serde",
  "serde_json",
@@ -8146,6 +8147,7 @@ dependencies = [
  "tower-http 0.5.2",
  "tracing",
  "tracing-subscriber",
+ "url",
  "uuid",
 ]
 
@@ -8477,6 +8479,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]

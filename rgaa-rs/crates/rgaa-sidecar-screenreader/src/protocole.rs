@@ -46,6 +46,7 @@ pub struct Configuration {
     pub environnement: Option<String>,
     pub nvda_detecte: Option<bool>,
     pub source: String,
+    pub dossier_artefacts: Option<std::path::PathBuf>,
 }
 
 impl Default for Configuration {
@@ -55,6 +56,7 @@ impl Default for Configuration {
             environnement: None,
             nvda_detecte: None,
             source: "speech-logger".into(),
+            dossier_artefacts: None,
         }
     }
 }
@@ -88,6 +90,13 @@ impl Configuration {
         }
         if let Some(source) = texte_optionnel(options, "source") {
             self.source = source;
+        }
+        if let Some(directory) = options
+            .get("dossier_artefacts")
+            .and_then(Value::as_str)
+            .filter(|directory| !directory.trim().is_empty())
+        {
+            self.dossier_artefacts = Some(directory.into());
         }
         if let Some(detecte) = options.get("nvda_detecte").and_then(Value::as_bool) {
             self.nvda_detecte = Some(detecte);
@@ -419,7 +428,11 @@ impl<H: Horloge> Analyseur<H> {
 
     fn ecrire_artefact(&self, articulation: &str) -> Result<(), Erreur> {
         let sha256 = rgaa_analysis::sha256_hex(articulation.as_bytes());
-        let dossier = std::env::temp_dir().join("rgaa-screenreader");
+        let dossier = self
+            .configuration
+            .dossier_artefacts
+            .clone()
+            .unwrap_or_else(|| std::env::temp_dir().join("rgaa-screenreader"));
         fs::create_dir_all(&dossier)
             .map_err(|erreur| Erreur::ArtefactNonEcrit(erreur.to_string()))?;
         let chemin = dossier.join(format!("{sha256}.jsonl"));
@@ -457,6 +470,17 @@ mod tests {
             Some("NVDA 2026.3.1 + Firefox 141.0")
         );
         assert_eq!(configuration.nvda_detecte, Some(false));
+    }
+
+    #[test]
+    fn le_chemin_dartefacts_preserve_les_espaces_fournis() {
+        let configuration = Configuration::depuis_options(&json!({
+            "dossier_artefacts": " /tmp/artifacts "
+        }));
+        assert_eq!(
+            configuration.dossier_artefacts,
+            Some(std::path::PathBuf::from(" /tmp/artifacts "))
+        );
     }
 
     #[test]

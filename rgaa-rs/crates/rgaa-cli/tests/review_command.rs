@@ -105,7 +105,6 @@ fn args(input: &Path, criterion: &str, status: ReviewStatus) -> ReviewArgs {
             config: None,
             output: None,
             format: None,
-            audit_id: None,
             log_file: None,
         },
         input: input.to_path_buf(),
@@ -113,6 +112,7 @@ fn args(input: &Path, criterion: &str, status: ReviewStatus) -> ReviewArgs {
         status,
         author: "reviewer".to_owned(),
         reason: "verified against the source page".to_owned(),
+        evidence: None,
         url: None,
     }
 }
@@ -152,6 +152,7 @@ fn applying_review_preserves_prediction_confidence_and_evidence() {
             author: "reviewer".to_owned(),
             reviewed_at: "2026-10-07T12:34:56Z".to_owned(),
             reason: "missing description".to_owned(),
+            evidence: evidence.clone(),
         }]
     );
 }
@@ -201,6 +202,17 @@ fn apply_review_rejects_empty_author_reason_and_unsupported_status() {
             "reason"
         ),
         Err(ReviewError::UnsupportedStatus)
+    );
+    result.evidence.clear();
+    assert_eq!(
+        apply_review(
+            &mut result,
+            CriterionStatus::Pass,
+            "reviewer",
+            when,
+            "reason"
+        ),
+        Err(ReviewError::EmptyEvidence)
     );
     assert!(result.review_events.is_empty());
     assert_eq!(result.verified_status, None);
@@ -383,7 +395,7 @@ fn command_refreshes_status_aggregates_without_changing_automatic_coverage() {
     );
     assert_eq!(reviewed.automatic_verdict_coverage_percent, 73.0);
     assert_eq!(reviewed.test_evidence_coverage_percent, 64.0);
-    assert_eq!(reviewed.audit_complete, original.audit_complete);
+    assert!(!reviewed.audit_complete);
     assert_eq!(reviewed.total_criteria, original.total_criteria);
     assert_eq!(
         reviewed.pages[0].criteria[0].automated_verdict,

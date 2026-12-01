@@ -232,6 +232,8 @@ Un statut « Couvert » ne veut pas dire « testé critère par critère » : vo
 
 **État après raccordement :** 75 critères disposent des mécanismes décrits dans l’audit initial ; les 23 critères ci-dessous disposent maintenant d’une sonde partielle ou d’une comparaison site raccordée. Ces 23 résultats restent `Fail` ou `NeedsReview` : aucun mécanisme incomplet ne peut les passer. Les 8 critères humains restent manuels (4.2, 4.4, 4.6, 7.5, 11.12, 13.1, 13.4, 13.7). Moteurs principaux : axe-core 13 · déterministe 53 · Holo 32 · humain 8.
 
+Cette répartition décrit le **moteur principal qui tranche**, pas l’étiquette `automatable` du catalogue. La classification exposée par `RgaaCriteria` (`automatable_criteres.json`, source autoritative) est **45 FullyAutomatable · 45 PartiallyAutomatable · 16 NotAutomatable** sur 106 : un critère `Deterministe` peut être tranché par une sonde partielle, et un critère `IaAssiste` peut utiliser une preuve axe. Les 16 critères `NotAutomatable` ne deviennent pas conformes par automatisation ; le drapeau `audit_complete` reste faux tant que le contrôle de complétude n’est pas franchi.
+
 ## 5. Historique : ce qui a déjà été fait (PR mergées)
 
 | PR | Apport |

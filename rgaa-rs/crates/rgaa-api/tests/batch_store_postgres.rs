@@ -75,16 +75,32 @@ async fn batch_state_survives_a_round_trip_through_postgres() {
     let first = audit("https://a.test");
     store
         .update(&batch_id, &move |r: &mut BatchRecord| {
-            r.record_outcome("https://a.test", Ok(&first));
+            r.record_outcome(0, Ok(&first));
         })
         .await
         .expect("update first");
     store
         .update(&batch_id, &|r: &mut BatchRecord| {
-            r.record_outcome("https://b.test", Err("navigation timed out"));
+            r.record_outcome(1, Err("navigation timed out"));
         })
         .await
         .expect("update second");
+
+    let progress = store
+        .load(&batch_id)
+        .await
+        .expect("load progress")
+        .expect("batch still readable");
+    assert_eq!(progress.state, BatchState::Running);
+
+    // Settlement is a separate write after the runner returns.
+    store
+        .update(&batch_id, &|r: &mut BatchRecord| {
+            r.state = BatchState::Completed;
+            r.runner_lease_until = None;
+        })
+        .await
+        .expect("settle batch");
 
     let settled = store
         .load(&batch_id)

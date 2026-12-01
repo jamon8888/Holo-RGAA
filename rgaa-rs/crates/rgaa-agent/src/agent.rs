@@ -372,12 +372,12 @@ impl RgaaAgent {
         let params = config.params;
         let extra_body = params.extra_body_without_response_format();
         let build_agent = |model: &str| {
-            let mut builder = client
-                .agent(model)
-                // Without these the provider's own defaults applied and two
-                // runs of the same bake-off were not comparable (#193).
-                .temperature(params.temperature)
-                .max_tokens(u64::from(params.max_tokens));
+            let mut builder = client.agent(model);
+            // Temperature and top_p are alternative sampling controls.
+            if params.top_p.is_none() {
+                builder = builder.temperature(params.temperature);
+            }
+            builder = builder.max_tokens(u64::from(params.max_tokens));
             if !extra_body.is_empty() {
                 builder = builder.additional_params(serde_json::Value::Object(extra_body.clone()));
             }
@@ -398,10 +398,11 @@ impl RgaaAgent {
                 .build()
         };
         let build_automatic_agent = |model: &str| {
-            let mut builder = client
-                .agent(model)
-                .temperature(params.temperature)
-                .max_tokens(u64::from(params.max_tokens));
+            let mut builder = client.agent(model);
+            if params.top_p.is_none() {
+                builder = builder.temperature(params.temperature);
+            }
+            builder = builder.max_tokens(u64::from(params.max_tokens));
             if !extra_body.is_empty() {
                 builder = builder.additional_params(serde_json::Value::Object(extra_body.clone()));
             }

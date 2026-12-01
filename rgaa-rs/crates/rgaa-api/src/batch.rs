@@ -161,11 +161,11 @@ impl BatchRecord {
         now >= self.expires_at
     }
 
-    /// Records one item's outcome against its stable `item_id` and promotes
-    /// the batch to `Completed` once nothing is pending. Applied inside the
-    /// store's update so two audits finishing at the same time cannot lose
+    /// Records one item's outcome against its stable `item_id`. Applied inside
+    /// the store's update so two audits finishing at the same time cannot lose
     /// each other's write. The id, rather than the URL text, is the identity:
-    /// a runner that normalises a URL still updates the right slot.
+    /// a runner that normalises a URL still updates the right slot. Batch
+    /// settlement happens only after the runner returns.
     pub fn record_outcome(&mut self, item_id: usize, outcome: Result<&AuditResult, &str>) {
         self.record_summary(
             item_id,

@@ -86,6 +86,22 @@ async fn batch_state_survives_a_round_trip_through_postgres() {
         .await
         .expect("update second");
 
+    let progress = store
+        .load(&batch_id)
+        .await
+        .expect("load progress")
+        .expect("batch still readable");
+    assert_eq!(progress.state, BatchState::Running);
+
+    // Settlement is a separate write after the runner returns.
+    store
+        .update(&batch_id, &|r: &mut BatchRecord| {
+            r.state = BatchState::Completed;
+            r.runner_lease_until = None;
+        })
+        .await
+        .expect("settle batch");
+
     let settled = store
         .load(&batch_id)
         .await

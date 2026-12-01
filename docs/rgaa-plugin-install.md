@@ -46,16 +46,27 @@ claude plugin install rgaa-accessibility@holo-rgaa
 claude plugin marketplace add ./
 claude plugin install rgaa-accessibility@holo-rgaa
 
-# Or let the installer do it (also removes a stale ~/.claude/plugins/rgaa-audit)
+# Or let the installer do it
 ./install.sh
 ```
 
-If you installed before this change, remove the old copy — otherwise Claude Code
-loads two manifests for the same tools:
+`install.sh` sets up both Claude apps it finds:
 
-```bash
-rm -rf ~/.claude/plugins/rgaa-audit
-```
+| App | What the installer does | Where |
+|---|---|---|
+| Claude Code (`claude` on `PATH`) | `claude plugin marketplace add` (this checkout, or `jamon8888/Holo-RGAA` under `curl \| bash`), then `claude plugin install rgaa-accessibility@holo-rgaa --scope user`. The plugin's `.mcp.json` starts `rgaa-mcp`; if the plugin cannot install, `rgaa-mcp` alone is registered with `claude mcp add --scope user`. | `~/.claude/` |
+| Claude Desktop (config folder present) | Merges an `rgaa-mcp` entry, with the absolute binary path, into `claude_desktop_config.json`; other servers and settings are kept, and a `.bak-rgaa` copy is written first. Restart Desktop afterwards. | macOS `~/Library/Application Support/Claude/`, Linux `~/.config/Claude/`, Windows `%APPDATA%\Claude\` |
+
+It also creates `~/.config/rgaa/.env` (mode 0600) from `.env.example` when
+absent. `rgaa-cli`, `rgaa` and `rgaa-mcp` read it after any `.env` in the
+working directory, without overriding variables already set: that is how a
+server Claude Desktop starts, with no project directory, finds its LLM
+provider and key. Put them there.
+
+Earlier installers symlinked the plugin into `~/.claude/plugins/` and wrote
+`~/.claude/mcp.json`; Claude Code reads neither. The installer now removes the
+link (and the stale `rgaa-audit` copy) and `--uninstall` undoes everything
+above, Desktop entry included.
 
 Check it loaded with `claude plugin details rgaa-accessibility`, or `/plugin`
 inside Claude Code: `rgaa-accessibility` should be listed, with the
@@ -88,6 +99,10 @@ untouched.
 
 ### 4. Configure environment
 
+Set the LLM route in `~/.config/rgaa/.env` (or a project `.env`); every
+variable is documented in `.env.example`. Measured settings for Mistral Large 4
+are in [llm-providers-measured.md](llm-providers-measured.md).
+
 ```bash
 # Required for MyIA-assisted evaluation and remediation
 export MYIA_API_KEY="your-myia-api-key"
@@ -102,9 +117,14 @@ export DATABASE_URL="postgres://localhost/rgaa"
 
 ### 5. Activate your licence
 
-Without a licence, rgaa runs on the **Free** tier (static lint only). Full
-audits (`analyze`), guided tests (`igt`) and remediation (`verify`,
-`report`, `review`, `policy`) need **Professional** or **Team**:
+Without a licence, rgaa runs on the **Free** tier: static lint, plus full
+audits (`analyze`) and their reports (`report`) when you bring your own model
+key (`RGAA_LLM_MODE=byok`, the default once a provider key is set). This BYOK
+allowance applies to local runs only (CLI, TUI, MCP stdio); the hosted HTTP
+servers run on the instance's key and keep requiring a licence. Guided tests
+(`igt`), remediation (`verify`, `review`, `policy`), batch and the instance's
+managed model gateway (`RGAA_LLM_MODE=managed`) need **Professional** or
+**Team**:
 
 ```bash
 rgaa licence activate <key>          # or: --file path/to/key.txt
@@ -162,6 +182,13 @@ server actually registers — call them exactly as written:
 
 `audit_url` returns a summary only. For per-criterion detail, call `analyze`
 on the URLs it reports in `sampled_page_urls`.
+
+Known limit (measured 2026-11-30): the stdio server is wired to
+`NoOpStorageService`, so `get_audit_result` always returns `null` and the
+per-criterion statuses of an `audit_url` run cannot be read back over MCP.
+`analyze` returns only deterministic findings (axe-core and gap-fix failures,
+with selector and HTML). For the full 106-criterion grid of a page, run the
+same engine through `rgaa-cli audit analyze --urls-file pages.txt --format json`.
 
 #### HTTP transport
 

@@ -21,9 +21,12 @@ PLUGIN_DIR="${HOME}/.claude/plugins/rgaa-accessibility"
 # Installs before the plugin trees were deduplicated put the old `rgaa-audit`
 # copy here. Both would then load, with two manifests for the same tools.
 LEGACY_PLUGIN_DIR="${HOME}/.claude/plugins/rgaa-audit"
-CANON_PLUGIN_SUBDIR="rgaa-rs/plugins/rgaa-consultant"
 CONFIG_DIR=".rgaa"
+# Pre-2026-12 installs wrote this file; Claude Code never read it. Kept so
+# uninstall can clean it up.
 MCP_CONFIG="${HOME}/.claude/mcp.json"
+CLAUDE_MARKETPLACE="holo-rgaa"
+CLAUDE_PLUGIN_ID="rgaa-accessibility@${CLAUDE_MARKETPLACE}"
 CODEX_HOME_DIR="${CODEX_HOME:-${HOME}/.codex}"
 CODEX_MARKETPLACE_DIR="${HOME}/.local/share/holo-rgaa-codex"
 CODEX_MARKETPLACE_NAME="holo-rgaa-codex"
@@ -311,7 +314,17 @@ build_from_source() {
 
     # Build only the 4 shipped bins (workspace also carries dev-only crates).
     info "Building rgaa-rs (this may take a few minutes)..."
-    (cd "${repo_dir}/rgaa-rs" && cargo build --release -p rgaa-tui -p rgaa-cli -p rgaa-api -p rgaa-mcp)
+    # The release profile links with fat LTO; four of those links in parallel
+    # were OOM-killed on a 32 GB box. Default to one job per ~8 GB available.
+    local jobs="${CARGO_BUILD_JOBS:-}"
+    if [[ -z "$jobs" && -r /proc/meminfo ]]; then
+        local avail_kb
+        avail_kb=$(awk '/MemAvailable/ {print $2}' /proc/meminfo)
+        jobs=$(( avail_kb / (8 * 1024 * 1024) ))
+        (( jobs < 1 )) && jobs=1
+        info "Building with ${jobs} parallel job(s) (set CARGO_BUILD_JOBS to override)"
+    fi
+    (cd "${repo_dir}/rgaa-rs" && CARGO_BUILD_JOBS="${jobs:-}" cargo build --release -p rgaa-tui -p rgaa-cli -p rgaa-api -p rgaa-mcp)
 
     # Install binaries
     mkdir -p "$INSTALL_DIR"
@@ -347,122 +360,152 @@ build_from_source() {
 # ── Claude Code plugin setup ──────────────────────────────────────────────────
 
 install_plugin() {
-    local script_dir
-    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    # Installs before this one dropped a symlink or a copy under
+    # ~/.claude/plugins/. Claude Code never loaded plugins from there (it loads
+    # them from marketplaces), so remove both leftovers.
+    local dir
+    for dir in "$PLUGIN_DIR" "$LEGACY_PLUGIN_DIR"; do
+        if [[ -L "$dir" ]]; then
+            rm -f "$dir" && info "Removed unused plugin link: ${dir}"
+        elif [[ -d "$dir" ]]; then
+            rm -rf "$dir" && info "Removed unused plugin copy: ${dir}"
+        fi
+    done
+
+    install_claude_code
+    install_claude_desktop
+}
+
+# Claude Code: register this repository as a plugin marketplace, install the
+# plugin at user scope (its .mcp.json brings rgaa-mcp along), and fall back to
+# a user-scope MCP registration when the plugin cannot be installed.
+install_claude_code() {
+    if ! check_dep claude; then
+        warn "Claude Code CLI not found; skipping Claude Code setup."
+        warn "  After installing it: claude plugin marketplace add ${REPO}"
+        warn "                       claude plugin install ${CLAUDE_PLUGIN_ID} --scope user"
+        return 0
+    fi
 
     info "Installing Claude Code plugin..."
-
-    # Remove old plugin if exists
-    if [[ -L "$PLUGIN_DIR" ]]; then
-        rm "$PLUGIN_DIR"
-    elif [[ -d "$PLUGIN_DIR" ]]; then
-        warn "Removing existing plugin directory"
-        rm -rf "$PLUGIN_DIR"
+    local script_dir marketplace_src
+    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    # A checkout installs what it holds; `curl | bash` installs from GitHub.
+    if [[ -f "${script_dir}/.claude-plugin/marketplace.json" ]]; then
+        marketplace_src="$script_dir"
+    else
+        marketplace_src="$REPO"
     fi
 
-    # Drop a pre-dedup install of the same plugin, so Claude Code does not load
-    # the stale `rgaa-audit` copy alongside the canonical one.
-    if [[ -L "$LEGACY_PLUGIN_DIR" ]]; then
-        rm "$LEGACY_PLUGIN_DIR" && info "Removed superseded plugin: ${LEGACY_PLUGIN_DIR}"
-    elif [[ -d "$LEGACY_PLUGIN_DIR" ]]; then
-        rm -rf "$LEGACY_PLUGIN_DIR" && info "Removed superseded plugin: ${LEGACY_PLUGIN_DIR}"
+    if claude plugin marketplace add "$marketplace_src" >/dev/null 2>&1 \
+        || claude plugin marketplace update "$CLAUDE_MARKETPLACE" >/dev/null 2>&1; then
+        ok "Marketplace ${CLAUDE_MARKETPLACE} registered (${marketplace_src})"
+    else
+        warn "Could not register the ${CLAUDE_MARKETPLACE} marketplace from ${marketplace_src}."
     fi
 
-    # Find the canonical plugin directory. `claude-plugin/` is a deprecated
-    # pointer in this repository and no longer holds a manifest; it stays in the
-    # search only so an older tag, fetched below, still installs something.
-    local plugin_source=""
-    if [[ -d "${script_dir}/${CANON_PLUGIN_SUBDIR}" ]]; then
-        plugin_source="${script_dir}/${CANON_PLUGIN_SUBDIR}"
-    elif [[ -d "$CANON_PLUGIN_SUBDIR" ]]; then
-        plugin_source="$(pwd)/${CANON_PLUGIN_SUBDIR}"
-    elif [[ -d "${script_dir}/.claude-plugin" ]]; then
-        plugin_source="${script_dir}"
-    elif [[ -f "${script_dir}/claude-plugin/.claude-plugin/plugin.json" ]]; then
-        plugin_source="${script_dir}/claude-plugin"
-    fi
-
-    local fetched_root=""
-    if [[ -z "$plugin_source" ]]; then
-        info "Fetching plugin from GitHub (${PLUGIN_REF})..."
-        local plugtmp
-        plugtmp=$(mktemp -d)
-        if ! curl -fSL -o "${plugtmp}/repo.tar.gz" \
-            "https://codeload.github.com/${REPO}/tar.gz/${PLUGIN_REF}"; then
-            warn "plugin download failed; continuing without plugin."
-            return
-        fi
-        tar -xzf "${plugtmp}/repo.tar.gz" -C "$plugtmp"
-        fetched_root="$(find "$plugtmp" -maxdepth 1 -mindepth 1 -type d -name "Holo-RGAA-*" | head -1)"
-        if [[ -z "$fetched_root" ]]; then
-            warn "plugin not in tarball; continuing without plugin."
-            return
-        fi
-        if [[ -d "${fetched_root}/${CANON_PLUGIN_SUBDIR}" ]]; then
-            plugin_source="${fetched_root}/${CANON_PLUGIN_SUBDIR}"
-        elif [[ -f "${fetched_root}/claude-plugin/.claude-plugin/plugin.json" ]]; then
-            # A tag from before the dedup: its claude-plugin/ is still a plugin.
-            plugin_source="${fetched_root}/claude-plugin"
+    if claude plugin install "$CLAUDE_PLUGIN_ID" --scope user >/dev/null 2>&1 \
+        || claude plugin list 2>/dev/null | grep -q "$CLAUDE_PLUGIN_ID"; then
+        ok "Claude Code plugin installed: ${CLAUDE_PLUGIN_ID} (user scope)"
+        # The plugin declares rgaa-mcp itself; a second user-scope entry would
+        # run two copies of the same server.
+        claude mcp remove rgaa-mcp --scope user >/dev/null 2>&1 || true
+    else
+        warn "Plugin install failed; registering rgaa-mcp alone (user scope)."
+        claude mcp remove rgaa-mcp --scope user >/dev/null 2>&1 || true
+        if claude mcp add rgaa-mcp --scope user \
+            -e "RGAA_OBSCURA_BIN=${INSTALL_DIR}/obscura" -- "${INSTALL_DIR}/rgaa-mcp" >/dev/null 2>&1; then
+            ok "Claude Code MCP server registered: rgaa-mcp"
         else
-            warn "plugin not in tarball; continuing without plugin."
-            return
+            warn "Could not register rgaa-mcp with Claude Code."
         fi
     fi
-
-    # Copy (not symlink): a fetched tree lives in a tmpdir that gets removed.
-    mkdir -p "$(dirname "$PLUGIN_DIR")"
-    if [[ -n "$fetched_root" ]]; then
-        cp -R "$plugin_source" "$PLUGIN_DIR"
-        ok "Plugin installed: ${PLUGIN_DIR}"
-    else
-        ln -sf "$plugin_source" "$PLUGIN_DIR"
-        ok "Plugin symlinked: ${PLUGIN_DIR} -> ${plugin_source}"
-    fi
-
-    # Configure MCP server in Claude Code global config
-    configure_mcp
 }
 
-configure_mcp() {
-    info "Configuring MCP server..."
+# Where Claude Desktop keeps its MCP servers, per OS. Empty when unknown.
+claude_desktop_config_path() {
+    case "$(uname -s)" in
+        Darwin*) echo "${HOME}/Library/Application Support/Claude/claude_desktop_config.json" ;;
+        Linux*)  echo "${XDG_CONFIG_HOME:-${HOME}/.config}/Claude/claude_desktop_config.json" ;;
+        MINGW*|MSYS*|CYGWIN*) [[ -n "${APPDATA:-}" ]] && echo "${APPDATA}/Claude/claude_desktop_config.json" ;;
+    esac
+}
 
-    local mcp_dir
-    mcp_dir="$(dirname "$MCP_CONFIG")"
-    mkdir -p "$mcp_dir"
-
-    # Build the MCP config JSON
-    local mcp_json
-    if [[ -f "$MCP_CONFIG" ]]; then
-        # Merge into existing config
-        if command -v jq &>/dev/null; then
-            mcp_json=$(jq --arg bin "${INSTALL_DIR}/rgaa-mcp" \
-                          --arg obscura "${INSTALL_DIR}/obscura" \
-                          '. + {"mcpServers": (.mcpServers // {} | . + {"rgaa-mcp": {"command": $bin, "env": {"RGAA_OBSCURA_BIN": $obscura}}})}' \
-                          "$MCP_CONFIG" 2>/dev/null) || true
-        fi
+# Claude Desktop: merge an `rgaa-mcp` entry into claude_desktop_config.json.
+# Desktop starts servers with no shell PATH and no project directory, hence the
+# absolute binary path and the user-wide ~/.config/rgaa/.env the server reads.
+install_claude_desktop() {
+    local config
+    config="$(claude_desktop_config_path)"
+    if [[ -z "$config" || ! -d "$(dirname "$config")" ]]; then
+        info "Claude Desktop not detected; skipping its MCP setup."
+        return 0
     fi
-
-    # Fallback: write fresh config
-    if [[ -z "${mcp_json:-}" ]]; then
-        mkdir -p "$mcp_dir"
-        cat > "$MCP_CONFIG" <<MCP_EOF
-{
-  "mcpServers": {
-    "rgaa-mcp": {
-      "command": "${INSTALL_DIR}/rgaa-mcp",
-      "env": {
-        "RGAA_OBSCURA_BIN": "${INSTALL_DIR}/obscura"
-      }
+    if ! check_dep python3; then
+        warn "python3 is required to update ${config}; skipping Claude Desktop."
+        return 0
+    fi
+    [[ -f "$config" ]] && cp "$config" "${config}.bak-rgaa"
+    if DESKTOP_CONFIG="$config" RGAA_MCP_BIN="${INSTALL_DIR}/rgaa-mcp" \
+        RGAA_OBSCURA_BIN="${INSTALL_DIR}/obscura" DESKTOP_ACTION=add python3 - <<'PY'
+import json, os
+from pathlib import Path
+path = Path(os.environ["DESKTOP_CONFIG"])
+data = json.loads(path.read_text() or "{}") if path.exists() else {}
+servers = data.setdefault("mcpServers", {})
+if os.environ["DESKTOP_ACTION"] == "add":
+    servers["rgaa-mcp"] = {
+        "command": os.environ["RGAA_MCP_BIN"],
+        "env": {"RGAA_OBSCURA_BIN": os.environ["RGAA_OBSCURA_BIN"]},
     }
-  }
+else:
+    servers.pop("rgaa-mcp", None)
+tmp = path.with_suffix(".tmp")
+tmp.write_text(json.dumps(data, indent=2) + "\n")
+tmp.replace(path)
+PY
+    then
+        ok "Claude Desktop MCP server registered in ${config} (restart Claude Desktop)"
+    else
+        warn "Could not update ${config}; a backup is at ${config}.bak-rgaa"
+    fi
 }
 
-MCP_EOF
-        ok "MCP config written to ${MCP_CONFIG}"
-    else
-        echo "$mcp_json" > "$MCP_CONFIG"
-        ok "MCP config updated in ${MCP_CONFIG}"
+remove_claude_desktop() {
+    local config
+    config="$(claude_desktop_config_path)"
+    [[ -n "$config" && -f "$config" ]] && check_dep python3 || return 0
+    DESKTOP_CONFIG="$config" RGAA_MCP_BIN="" RGAA_OBSCURA_BIN="" DESKTOP_ACTION=remove python3 - <<'PY' \
+        && ok "Removed rgaa-mcp from ${config}"
+import json, os
+from pathlib import Path
+path = Path(os.environ["DESKTOP_CONFIG"])
+data = json.loads(path.read_text() or "{}")
+data.get("mcpServers", {}).pop("rgaa-mcp", None)
+path.write_text(json.dumps(data, indent=2) + "\n")
+PY
+}
+
+# User-wide settings read by rgaa-cli, rgaa (TUI) and rgaa-mcp when the
+# working directory has no .env of its own — the case for Claude Desktop.
+create_user_env() {
+    local dir="${XDG_CONFIG_HOME:-${HOME}/.config}/rgaa"
+    local env_file="${dir}/.env"
+    if [[ -f "$env_file" ]]; then
+        ok "User settings exist: ${env_file}"
+        return 0
     fi
+    local script_dir
+    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    mkdir -p "$dir"
+    if [[ -f "${script_dir}/.env.example" ]]; then
+        cp "${script_dir}/.env.example" "$env_file"
+    elif ! curl -fsSL "https://raw.githubusercontent.com/${REPO}/master/.env.example" -o "$env_file"; then
+        warn "Could not fetch .env.example; create ${env_file} yourself."
+        return 0
+    fi
+    chmod 600 "$env_file"
+    ok "User settings created: ${env_file} (set your LLM provider and key there)"
 }
 
 # ── Codex plugin setup ────────────────────────────────────────────────────────
@@ -783,10 +826,17 @@ verify_install() {
     fi
 
 # Check Claude Code and Codex plugins
-    if [[ -L "$PLUGIN_DIR" ]] || [[ -d "$PLUGIN_DIR" ]]; then
-        ok "  Claude Code plugin: installed"
+    if check_dep claude && claude plugin list 2>/dev/null | grep -q "$CLAUDE_PLUGIN_ID"; then
+        ok "  Claude Code plugin: ${CLAUDE_PLUGIN_ID}"
+    elif check_dep claude && claude mcp get rgaa-mcp >/dev/null 2>&1; then
+        ok "  Claude Code: rgaa-mcp registered (plugin not installed)"
     else
-        warn "  Claude Code plugin: not installed"
+        warn "  Claude Code: plugin not installed"
+    fi
+    local desktop_config
+    desktop_config="$(claude_desktop_config_path)"
+    if [[ -n "$desktop_config" && -f "$desktop_config" ]] && grep -q '"rgaa-mcp"' "$desktop_config"; then
+        ok "  Claude Desktop: rgaa-mcp registered"
     fi
 
     if [[ -d "${CODEX_MARKETPLACE_DIR}/rgaa-rs/plugins/rgaa-codex" && \
@@ -800,13 +850,6 @@ verify_install() {
         warn "  Codex plugin: not installed"
     fi
 
-    # Check MCP config
-    if [[ -f "$MCP_CONFIG" ]]; then
-        ok "  MCP config: exists"
-    else
-        warn "  MCP config: not created"
-    fi
-
     if [[ $failures -gt 0 ]]; then
         err "Installation incomplete. ${failures} required component(s) missing."
         return 1
@@ -816,9 +859,9 @@ verify_install() {
     echo -e "${GREEN}${BOLD}Installation complete!${NC}"
     echo ""
     echo "  Binaries:  ${INSTALL_DIR}/"
-    echo "  Plugin:    ${PLUGIN_DIR}"
+    echo "  Plugin:    ${CLAUDE_PLUGIN_ID} (claude plugin list)"
     echo "  Codex:     ${CODEX_MARKETPLACE_DIR}"
-    echo "  MCP:       ${MCP_CONFIG}"
+    echo "  Settings:  ${XDG_CONFIG_HOME:-${HOME}/.config}/rgaa/.env"
     echo "  Config:    ${CONFIG_DIR}/config.yaml"
     echo ""
     echo "  Next steps:"
@@ -875,7 +918,15 @@ uninstall() {
         warn "Codex registration removal incomplete: python3 with tomllib or tomli is required."
     fi
 
-    # Remove MCP config entry
+    if check_dep claude; then
+        claude plugin uninstall "$CLAUDE_PLUGIN_ID" --scope user >/dev/null 2>&1 \
+            && ok "Removed Claude Code plugin ${CLAUDE_PLUGIN_ID}"
+        claude mcp remove rgaa-mcp --scope user >/dev/null 2>&1 \
+            && ok "Removed rgaa-mcp from Claude Code"
+    fi
+    remove_claude_desktop
+
+    # Legacy MCP config entry (never read by Claude Code)
     if [[ -f "$MCP_CONFIG" ]] && command -v jq &>/dev/null; then
         jq 'del(.mcpServers["rgaa-mcp"])' "$MCP_CONFIG" > "${MCP_CONFIG}.tmp" \
             && mv "${MCP_CONFIG}.tmp" "$MCP_CONFIG"
@@ -949,6 +1000,7 @@ main() {
         build_from_source
     fi
 
+    create_user_env
     install_plugin
     install_codex_plugin
     create_default_config

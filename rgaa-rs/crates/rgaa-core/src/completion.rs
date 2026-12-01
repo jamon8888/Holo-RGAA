@@ -151,6 +151,14 @@ impl ReasoningEffort {
 pub struct CompletionParams {
     /// Sampling temperature. Default [`DEFAULT_TEMPERATURE`].
     pub temperature: f64,
+    /// Nucleus sampling; when set it replaces temperature on the wire.
+    pub top_p: Option<f64>,
+    /// Penalize repeated tokens proportionally to their frequency.
+    pub frequency_penalty: Option<f64>,
+    /// Penalize tokens already present in the completion.
+    pub presence_penalty: Option<f64>,
+    /// Seed for best-effort deterministic sampling.
+    pub seed: Option<u32>,
     /// Completion budget. Default [`DEFAULT_MAX_TOKENS`].
     pub max_tokens: u32,
     /// Whether the server should run its thinking phase.
@@ -173,6 +181,10 @@ impl Default for CompletionParams {
     fn default() -> Self {
         Self {
             temperature: DEFAULT_TEMPERATURE,
+            top_p: None,
+            frequency_penalty: None,
+            presence_penalty: None,
+            seed: None,
             max_tokens: DEFAULT_MAX_TOKENS,
             enable_thinking: None,
             response_format: ResponseFormat::None,
@@ -231,6 +243,18 @@ impl CompletionParams {
     #[must_use]
     pub fn extra_body_without_response_format(&self) -> serde_json::Map<String, serde_json::Value> {
         let mut map = self.thinking_body();
+        for (key, value) in [
+            ("top_p", self.top_p),
+            ("frequency_penalty", self.frequency_penalty),
+            ("presence_penalty", self.presence_penalty),
+        ] {
+            if let Some(value) = value {
+                map.insert(key.to_string(), serde_json::json!(value));
+            }
+        }
+        if let Some(seed) = self.seed {
+            map.insert("random_seed".to_string(), serde_json::json!(seed));
+        }
         if let Some(effort) = self.reasoning_effort {
             map.insert(
                 "reasoning_effort".to_string(),
@@ -382,5 +406,22 @@ mod tests {
         let rig = p.extra_body_without_response_format();
         assert!(!rig.contains_key("response_format"));
         assert!(rig.contains_key("chat_template_kwargs"));
+    }
+
+    #[test]
+    fn sampling_parameters_are_shared_by_both_paths() {
+        let p = CompletionParams {
+            top_p: Some(0.8),
+            frequency_penalty: Some(0.2),
+            presence_penalty: Some(-0.1),
+            seed: Some(42),
+            ..Default::default()
+        };
+        let body = p.extra_body();
+        assert_eq!(body["top_p"], 0.8);
+        assert_eq!(body["frequency_penalty"], 0.2);
+        assert_eq!(body["presence_penalty"], -0.1);
+        assert_eq!(body["random_seed"], 42);
+        assert_eq!(p.extra_body_without_response_format(), body);
     }
 }

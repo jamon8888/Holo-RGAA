@@ -42,7 +42,7 @@ pub(crate) struct ChatMessage {
 struct ChatRequest<'a> {
     model: &'a str,
     messages: Vec<ChatMessage>,
-    temperature: f64,
+    temperature: Option<f64>,
     max_tokens: u32,
     /// `response_format` and the thinking switches, from
     /// [`CompletionParams::extra_body`]. Flattened, so an OpenAI-compatible
@@ -223,7 +223,11 @@ impl ChatTransport {
         let request = ChatRequest {
             model: &self.model,
             messages,
-            temperature: self.params.temperature,
+            temperature: self
+                .params
+                .top_p
+                .is_none()
+                .then_some(self.params.temperature),
             max_tokens: self.params.max_tokens,
             extra: self.params.extra_body(),
         };

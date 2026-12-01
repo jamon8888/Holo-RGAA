@@ -57,7 +57,7 @@ impl Tier {
 #[derive(Debug, Clone, PartialEq)]
 pub enum BackendConfig {
     /// A single provider route.
-    Single(LlmSettings),
+    Single(Box<LlmSettings>),
     /// A primary route with a second route as a technical fallback: calls
     /// go to `primary` first, and only reach `secondary` when `primary`
     /// fails (after its own internal retries) — see [`FallbackBackend`].
@@ -96,17 +96,17 @@ impl BackendConfig {
     /// # Errors
     /// See [`Self::from_env`].
     pub fn from_env_with(var: impl Fn(&str) -> Option<String>) -> Result<Self, RgaaError> {
-        let primary = Self::Single(LlmSettings::from_env_prefixed("", &var)?);
+        let primary = Self::Single(Box::new(LlmSettings::from_env_prefixed("", &var)?));
         // A blank value counts as unset here too: tooling that injects
         // `RGAA_LLM_FALLBACK_PROVIDER=` must not switch on a fallback route
         // nobody configured, which would then fail closed on its missing model.
         match var("RGAA_LLM_FALLBACK_PROVIDER").filter(|v| !v.trim().is_empty()) {
             Some(_) => Ok(Self::Fallback {
                 primary: Box::new(primary),
-                secondary: Box::new(Self::Single(LlmSettings::from_env_prefixed(
+                secondary: Box::new(Self::Single(Box::new(LlmSettings::from_env_prefixed(
                     "FALLBACK_",
                     &var,
-                )?)),
+                )?))),
             }),
             None => Ok(primary),
         }

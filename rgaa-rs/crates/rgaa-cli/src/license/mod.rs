@@ -21,16 +21,16 @@ pub const LICENSE_EXIT_CODE: i32 = 4;
 /// Optional upgrade page quoted in refusal messages.
 pub const UPGRADE_URL_ENV: &str = "RGAA_LICENSE_UPGRADE_URL";
 
-/// Each command's gated feature. Every non-`analyze`/`igt` command is
-/// remediation work: verifying, rendering, reviewing and policy-checking.
+/// Each command's gated feature. `report` only renders an audit already run,
+/// so it goes with the audit; verifying, reviewing and policy-checking are
+/// remediation work.
 pub fn feature_for(command: &AuditCommand) -> Feature {
     match command {
-        AuditCommand::Analyze(_) => Feature::FullAudit,
+        AuditCommand::Analyze(_) | AuditCommand::Report(_) => Feature::FullAudit,
         AuditCommand::Igt(_) => Feature::Igt,
-        AuditCommand::Verify(_)
-        | AuditCommand::Report(_)
-        | AuditCommand::Review(_)
-        | AuditCommand::Policy(_) => Feature::Remediation,
+        AuditCommand::Verify(_) | AuditCommand::Review(_) | AuditCommand::Policy(_) => {
+            Feature::Remediation
+        }
     }
 }
 

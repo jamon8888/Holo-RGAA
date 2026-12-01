@@ -296,14 +296,17 @@ impl From<AuditResult> for AuditBundle {
                 }
             }
 
-            findings.append(&mut page_findings.clone());
+            // One copy only: readers chain `bundle.findings` with every
+            // `page.findings`, and `validate` rejects the duplicate ids a
+            // second copy produced, so `audit report` refused every real audit.
+            findings.append(&mut page_findings);
 
             page_audits.push(PageAudit {
                 page_id,
                 url: page.url,
                 title: page.title,
                 criteria: page.criteria,
-                findings: page_findings,
+                findings: Vec::new(),
                 errors: Vec::new(),
                 completed: true,
                 duration_ms: 0,
@@ -311,8 +314,7 @@ impl From<AuditResult> for AuditBundle {
         }
 
         let page_count = page_audits.len();
-        let total_findings =
-            findings.len() + page_audits.iter().map(|p| p.findings.len()).sum::<usize>();
+        let total_findings = findings.len();
 
         let all_criteria: Vec<_> = page_audits
             .iter()
@@ -594,6 +596,21 @@ mod tests {
         // Existing page-processing semantics remain independent from verdict coverage.
         assert!(bundle.pages[0].completed);
         assert_eq!(bundle.summary.completed_pages, 1);
+    }
+
+    #[test]
+    fn from_audit_result_keeps_each_finding_once_and_validates() {
+        let mut result = sample_audit_result();
+        result.pages.push(result.pages[0].clone());
+        let bundle = AuditBundle::from(result);
+
+        let page_copies: usize = bundle.pages.iter().map(|p| p.findings.len()).sum();
+        assert_eq!(page_copies, 0);
+        assert_eq!(bundle.findings.len(), 2);
+        assert_eq!(bundle.summary.total_findings, 2);
+        bundle
+            .validate()
+            .expect("a converted audit must pass validation");
     }
 
     #[test]

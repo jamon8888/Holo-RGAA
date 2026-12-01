@@ -11,12 +11,37 @@
 
 use rig_agent::agent::{Agent, PromptResponse};
 use rig_agent::completion::{Prompt, PromptError};
-use rig_core::message::{AssistantContent, Message};
+use rig_core::message::{AssistantContent, Message, ReasoningContent};
 use std::time::{Duration, Instant};
 
 /// `tracing` target every cost event is emitted on; filter on it to route or
 /// drop them, e.g. `RUST_LOG=rgaa_agent::metrics=info`.
 pub const TARGET: &str = "rgaa_agent::metrics";
+
+/// Copies readable reasoning text into a separate diagnostic value only when
+/// explicitly enabled. It is never included in the audit output or tracing.
+/// Opaque encrypted and redacted provider payloads are intentionally skipped.
+pub fn capture_thinking(response: &PromptResponse, enabled: bool) -> Vec<String> {
+    if !enabled {
+        return Vec::new();
+    }
+
+    response
+        .content
+        .iter()
+        .filter_map(|content| match content {
+            AssistantContent::Reasoning(reasoning) => Some(reasoning),
+            _ => None,
+        })
+        .flat_map(|reasoning| reasoning.content.iter())
+        .filter_map(|content| match content {
+            ReasoningContent::Text { text, .. } | ReasoningContent::Summary(text) => {
+                Some(text.clone())
+            }
+            ReasoningContent::Encrypted(_) | ReasoningContent::Redacted { .. } => None,
+        })
+        .collect()
+}
 
 /// What one agent run cost. A run is one `prompt` call: it may span several
 /// model calls when the model reaches for a tool.
@@ -127,11 +152,27 @@ pub async fn measured_prompt(
     prompt: &str,
     criteria: &str,
 ) -> Result<String, PromptError> {
+    measured_prompt_with_diagnostics(agent, tier, prompt, criteria, false)
+        .await
+        .map(|(output, _)| output)
+}
+
+/// Runs a measured prompt and optionally returns readable reasoning text in a
+/// separate diagnostic value. The opt-in data never enters the audit output
+/// or tracing events.
+pub async fn measured_prompt_with_diagnostics(
+    agent: &Agent,
+    tier: &str,
+    prompt: &str,
+    criteria: &str,
+    capture_thinking: bool,
+) -> Result<(String, Vec<String>), PromptError> {
     let started = Instant::now();
     match agent.prompt(prompt).extended_details().await {
         Ok(response) => {
             CallMetrics::from_response(&response, started.elapsed()).emit_ok(criteria, tier);
-            Ok(response.output)
+            let thinking = self::capture_thinking(&response, capture_thinking);
+            Ok((response.output, thinking))
         }
         Err(e) => {
             emit_error(criteria, tier, started.elapsed());
@@ -143,6 +184,31 @@ pub async fn measured_prompt(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thinking_capture_is_opt_in_and_separate_from_output() {
+        let response =
+            PromptResponse::new("{\"verdict\":\"pass\"}", rig_core::completion::Usage::new())
+                .with_content(vec![
+                    AssistantContent::Reasoning(rig_core::message::Reasoning {
+                        id: None,
+                        content: vec![
+                            ReasoningContent::Text {
+                                text: "private draft".into(),
+                                signature: None,
+                            },
+                            ReasoningContent::Redacted {
+                                data: "opaque".into(),
+                            },
+                        ],
+                    }),
+                    AssistantContent::text("{\"verdict\":\"pass\"}"),
+                ]);
+
+        assert!(capture_thinking(&response, false).is_empty());
+        assert_eq!(capture_thinking(&response, true), ["private draft"]);
+        assert_eq!(response.output, "{\"verdict\":\"pass\"}");
+    }
 
     #[test]
     fn total_falls_back_to_input_plus_output() {

@@ -4,9 +4,10 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
+use rgaa_cli::commands::report::ReportArgs;
 use rgaa_cli::commands::verify::VerifyArgs;
 use rgaa_cli::commands::{dispatch_licensed, AuditCommand, CommonArgs};
-use rgaa_cli::license::{admit, messages, LICENSE_EXIT_CODE};
+use rgaa_cli::license::{admit, feature_for, messages, LICENSE_EXIT_CODE};
 use rgaa_cli::CliError;
 use rgaa_license::{
     Feature, GateConfig, LicenseClaims, LicenseFile, LicenseGate, LicenseIssuer, ManualClock, Tier,
@@ -73,6 +74,44 @@ fn free_tier_is_refused_full_audit_with_upgrade_hint() {
              Mettez à niveau : {URL} — puis `rgaa licence activate <clé>`."
         )
     );
+}
+
+fn byok_gate() -> LicenseGate {
+    LicenseGate::new(
+        LicenseIssuer::generate().unwrap().verifier(),
+        Arc::new(UsageCounter::in_memory()),
+        Arc::new(ManualClock::new(now())),
+        GateConfig {
+            enforce_quota: false,
+            byok_audit: true,
+            ..GateConfig::default()
+        },
+    )
+}
+
+#[test]
+fn free_byok_is_admitted_full_audit_but_not_remediation_or_igt() {
+    let g = byok_gate();
+    assert_eq!(admit(&g, Feature::FullAudit, now()).unwrap(), None);
+    refusal(admit(&g, Feature::Remediation, now()));
+    refusal(admit(&g, Feature::Igt, now()));
+    refusal(admit(&g, Feature::Batch, now()));
+}
+
+#[test]
+fn report_is_gated_with_the_audit_not_with_remediation() {
+    let report = AuditCommand::Report(ReportArgs {
+        common: CommonArgs {
+            config: None,
+            output: None,
+            format: None,
+            audit_id: None,
+            log_file: None,
+        },
+        input: None,
+        audit_id: None,
+    });
+    assert_eq!(feature_for(&report), Feature::FullAudit);
 }
 
 #[test]

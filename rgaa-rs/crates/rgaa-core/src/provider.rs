@@ -41,6 +41,54 @@ pub struct Provider {
     pub local: bool,
 }
 
+/// How many criteria an audit sends to the model, read from
+/// `RGAA_LLM_COVERAGE`.
+///
+/// `owned` (default) asks the model only for the criteria the engine plan
+/// gives it and no engine settled. `exhaustive` asks it for every criterion
+/// of the audit scope, test by test, including settled ones: the estimate is
+/// then a second opinion — deterministic evidence keeps precedence in the
+/// merge, and a disagreement is sent to human review.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LlmCoverage {
+    /// Only model-owned, unsettled criteria.
+    #[default]
+    Owned,
+    /// Every criterion of the audit scope.
+    Exhaustive,
+}
+
+impl LlmCoverage {
+    /// Parses a configured value case-insensitively (`all` is an alias of
+    /// `exhaustive`).
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "owned" => Some(Self::Owned),
+            "exhaustive" | "all" => Some(Self::Exhaustive),
+            _ => None,
+        }
+    }
+
+    /// Configuration token, as written in `RGAA_LLM_COVERAGE`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Owned => "owned",
+            Self::Exhaustive => "exhaustive",
+        }
+    }
+
+    /// Reads `RGAA_LLM_COVERAGE`; unset or unknown values give the default.
+    #[must_use]
+    pub fn from_env() -> Self {
+        std::env::var("RGAA_LLM_COVERAGE")
+            .ok()
+            .and_then(|value| Self::parse(&value))
+            .unwrap_or_default()
+    }
+}
+
 /// Offer-level IA mode (PRD D1 / P-4), read from `RGAA_LLM_MODE`.
 ///
 /// `off` and `byok` are the two Souverain modes (no third-party agent
@@ -795,6 +843,19 @@ impl LlmSettings {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn llm_coverage_parses_and_defaults_to_owned() {
+        assert_eq!(
+            LlmCoverage::parse("exhaustive"),
+            Some(LlmCoverage::Exhaustive)
+        );
+        assert_eq!(LlmCoverage::parse(" ALL "), Some(LlmCoverage::Exhaustive));
+        assert_eq!(LlmCoverage::parse("owned"), Some(LlmCoverage::Owned));
+        assert_eq!(LlmCoverage::parse("nope"), None);
+        assert_eq!(LlmCoverage::default(), LlmCoverage::Owned);
+        assert_eq!(LlmCoverage::Exhaustive.as_str(), "exhaustive");
+    }
 
     fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
         let map: HashMap<String, String> = pairs

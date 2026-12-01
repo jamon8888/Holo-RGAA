@@ -196,6 +196,7 @@ fn page_context(url: &str) -> rgaa_holo::PageContext {
         forms: vec![],
         media: vec![],
         navigation: vec![],
+        tables: vec![],
     }
 }
 

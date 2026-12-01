@@ -279,6 +279,7 @@ mod tests {
             }],
             media: vec![],
             navigation: vec![],
+            tables: vec![],
         }
     }
 

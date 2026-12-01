@@ -56,6 +56,7 @@ async fn test_evaluate_criterion() {
         forms: vec![],
         media: vec![],
         navigation: vec![],
+        tables: vec![],
     };
 
     let result = agent.evaluate_criterion(&criterion, &page_context).await;
@@ -106,6 +107,7 @@ async fn test_run_ia_assiste() {
         forms: vec![],
         media: vec![],
         navigation: vec![],
+        tables: vec![],
     };
 
     let results = std::sync::Arc::new(agent)
@@ -187,6 +189,7 @@ fn estimate_context() -> PageContext {
         forms: vec![],
         media: vec![],
         navigation: vec![],
+        tables: vec![],
     }
 }
 

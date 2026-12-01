@@ -870,7 +870,11 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
 
     tokio::spawn(async move {
         let heartbeat = tokio::spawn(async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+            let heartbeat_period = std::time::Duration::from_secs(30);
+            let mut interval = tokio::time::interval_at(
+                tokio::time::Instant::now() + heartbeat_period,
+                heartbeat_period,
+            );
             loop {
                 interval.tick().await;
                 if let Err(error) = lease_store

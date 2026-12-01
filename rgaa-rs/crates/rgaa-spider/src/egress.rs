@@ -61,8 +61,8 @@ pub fn is_forbidden_ip(ip: IpAddr) -> bool {
             if ip.is_unspecified()
                 || ip.is_loopback()
                 || ip.is_multicast()
-                || ip.is_unique_local()
-                || ip.is_unicast_link_local()
+                || ip.segments()[0] & 0xfe00 == 0xfc00
+                || ip.segments()[0] & 0xffc0 == 0xfe80
             {
                 return true;
             }

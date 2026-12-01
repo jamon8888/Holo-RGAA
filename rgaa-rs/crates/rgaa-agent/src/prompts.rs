@@ -265,6 +265,7 @@ mod tests {
             forms: vec![],
             media: vec![],
             navigation: vec![],
+            tables: vec![],
         };
         let rendered = PromptBuilder::render_context(&context);
         assert!(rendered.len() <= MAX_CONTEXT_CHARS);
@@ -283,6 +284,7 @@ mod tests {
             forms: vec![],
             media: vec![],
             navigation: vec![],
+            tables: vec![],
         };
         let rendered = PromptBuilder::render_context(&context);
         assert!(
@@ -305,6 +307,7 @@ mod tests {
             forms: vec![],
             media: vec![],
             navigation: vec![],
+            tables: vec![],
         };
         let via_build = PromptBuilder::build("1.1", &context);
         let via_rendered =

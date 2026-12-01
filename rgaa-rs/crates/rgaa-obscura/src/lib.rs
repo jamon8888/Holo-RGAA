@@ -2684,6 +2684,22 @@ impl ObscuraBridge {
           texte_lien:el.closest('a')?.innerText || null, captcha:/captcha/i.test((el.className || '') + ' ' + (el.src || '')),
           classes:typeof el.className === 'string' ? el.className : '' };
       });
+    // Theme 5: structure of every table, never its cell content. Native
+    // `<table>` has no role and is not a landmark, so without this list the
+    // NA detection declared 5.1-5.8 not applicable on every page.
+    const tables = Array.from(document.querySelectorAll('table, [role="table"], [role="grid"]')).map(t => {
+      const rows = Array.from(t.querySelectorAll('tr, [role="row"]'));
+      const cols = Math.max(0, ...rows.map(r => r.querySelectorAll('th, td, [role="cell"], [role="gridcell"], [role="columnheader"], [role="rowheader"]').length));
+      const headers = Array.from(t.querySelectorAll('th, [role="columnheader"], [role="rowheader"]'));
+      const cap = t.querySelector('caption');
+      const labelledby = t.getAttribute('aria-labelledby');
+      const label = t.getAttribute('aria-label') || (labelledby ? (document.getElementById(labelledby)?.textContent || '') : '');
+      return { caption: ((cap?.textContent || label || '').trim()) || null, role: t.getAttribute('role'),
+        rows: rows.length, cols, header_cells: headers.length,
+        scoped_headers: headers.filter(h => h.hasAttribute('scope')).length,
+        headers_attr_cells: t.querySelectorAll('td[headers], th[headers]').length,
+        described: t.hasAttribute('aria-describedby') || t.hasAttribute('summary') || !!(cap && cap.querySelector('details')) };
+    });
     const colorElements = nodes.map(n => ({ ...n, tag:n.tag, selecteur:n.selector }));
     const main = document.querySelector('main, [role="main"]') || document.body;
     const page = { url:location.href, titre:title, h1:document.querySelector('h1')?.innerText || '',
@@ -2692,7 +2708,7 @@ impl ObscuraBridge {
         titre_liste:'', titre_section:'', extrait:a.text, cible:a.href, titre_cible:null })),
       cadres:[], champs:[], boutons:[], tableaux:[], formulaires:[], alternatives:[], versions:[] };
     return JSON.stringify({ title, lang, dir:document.documentElement.dir || 'ltr', dpr:window.devicePixelRatio || 1,
-      headings, landmarks, transverse_landmarks, images, iframes, media, links, navigation, forms,
+      headings, landmarks, transverse_landmarks, images, iframes, media, links, navigation, forms, tables,
       navigation_systems, navigation_positions, sitemap_access, search_access, nodes,
       texts:cssTexts, components, images_for_plugins:imageNodes, elements:colorElements,
       documents:[{nodes:colorElements}], page });
@@ -3582,6 +3598,24 @@ mod tests {
     /// #429 : la sonde doit décrire les trois points de repère transverses et
     /// les inclure dans le contexte sérialisé, sinon l'orchestrateur n'a aucun
     /// sous-arbre à normaliser et ne peut détecter aucun bloc répété.
+    #[test]
+    fn page_context_script_emits_table_structure() {
+        let script = ObscuraBridge::build_page_context_script();
+        assert!(script.contains(r#"querySelectorAll('table, [role="table"], [role="grid"]')"#));
+        assert!(
+            script.contains("forms, tables,"),
+            "tables must reach the returned context"
+        );
+        for field in [
+            "header_cells",
+            "scoped_headers",
+            "headers_attr_cells",
+            "described",
+        ] {
+            assert!(script.contains(field), "missing {field}");
+        }
+    }
+
     #[test]
     fn page_context_script_emits_transverse_landmark_subtrees() {
         let script = ObscuraBridge::build_page_context_script();

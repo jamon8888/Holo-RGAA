@@ -158,6 +158,7 @@ pub fn merge_candidates(candidates: Vec<CriterionResult>) -> Option<CriterionRes
         }
     }
     if let Some(assessment) = model_assessment {
+        let disagreement = second_opinion_disagreement(&winner, &assessment);
         winner.automated_verdict = assessment.automated_verdict;
         winner.raw_confidence = assessment.raw_confidence;
         winner.confidence = assessment.confidence;
@@ -165,6 +166,10 @@ pub fn merge_candidates(candidates: Vec<CriterionResult>) -> Option<CriterionRes
         winner.review_required |= assessment.review_required;
         if assessment.review_reason.is_some() {
             winner.review_reason = assessment.review_reason.clone();
+        }
+        if let Some(reason) = disagreement {
+            winner.review_required = true;
+            winner.review_reason = Some(reason);
         }
     }
     if DETERMINISTIC_SOURCES.contains(&winner.source.as_str())
@@ -187,6 +192,32 @@ pub fn merge_candidates(candidates: Vec<CriterionResult>) -> Option<CriterionRes
         }
     }
     Some(winner)
+}
+
+/// A model estimate that contradicts the verdict a deterministic source
+/// settled, as the review reason to record — `None` when they agree or when
+/// the winner is not a settled deterministic verdict.
+fn second_opinion_disagreement(
+    winner: &CriterionResult,
+    assessment: &CriterionResult,
+) -> Option<String> {
+    use rgaa_core::AutomatedVerdict;
+    if !DETERMINISTIC_SOURCES.contains(&winner.source.as_str()) {
+        return None;
+    }
+    let settled = match winner.status {
+        CriterionStatus::Pass => AutomatedVerdict::Pass,
+        CriterionStatus::Fail => AutomatedVerdict::Fail,
+        CriterionStatus::NotApplicable => AutomatedVerdict::NotApplicable,
+        _ => return None,
+    };
+    let model = assessment.automated_verdict?;
+    (model != settled).then(|| {
+        format!(
+            "désaccord : le second avis du modèle donne {model:?}, la source {} a établi {settled:?}",
+            winner.source
+        )
+    })
 }
 
 /// Merge every `(criterion_id, result)` a page's sources produced into one map,
@@ -219,6 +250,41 @@ pub fn merge_results(
 mod tests {
     use super::*;
     use rgaa_core::types::Classification;
+
+    fn model_estimate(verdict: rgaa_core::AutomatedVerdict) -> CriterionResult {
+        let mut model = result("agent-estimate", CriterionStatus::NeedsReview);
+        model.automated_verdict = Some(verdict);
+        model.verdict_basis = vec![VerdictBasis::ModelEstimate];
+        model
+    }
+
+    /// Exhaustive coverage sends settled criteria to the model as a second
+    /// opinion. The deterministic verdict keeps precedence, but a contrary
+    /// estimate must reach a human instead of vanishing in the merge.
+    #[test]
+    fn model_disagreeing_with_deterministic_verdict_is_flagged_for_review() {
+        let merged = merge_candidates(vec![
+            result("gap-fix", CriterionStatus::NotApplicable),
+            model_estimate(rgaa_core::AutomatedVerdict::Fail),
+        ])
+        .expect("two candidates merge to one");
+        assert_eq!(merged.status, CriterionStatus::NotApplicable);
+        assert_eq!(merged.source, "gap-fix");
+        assert!(merged.review_required);
+        let reason = merged.review_reason.unwrap_or_default();
+        assert!(reason.contains("désaccord"), "{reason}");
+    }
+
+    #[test]
+    fn model_agreeing_with_deterministic_verdict_is_not_flagged() {
+        let merged = merge_candidates(vec![
+            result("gap-fix", CriterionStatus::Fail),
+            model_estimate(rgaa_core::AutomatedVerdict::Fail),
+        ])
+        .expect("two candidates merge to one");
+        assert_eq!(merged.status, CriterionStatus::Fail);
+        assert!(!merged.review_required);
+    }
 
     fn result(source: &str, status: CriterionStatus) -> CriterionResult {
         CriterionResult {

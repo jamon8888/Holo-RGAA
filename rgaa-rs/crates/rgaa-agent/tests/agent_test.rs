@@ -19,6 +19,7 @@ fn sample_context() -> PageContext {
         forms: vec![],
         media: vec![],
         navigation: vec![],
+        tables: vec![],
     }
 }
 

@@ -13,7 +13,7 @@ pub use chat::ChatBackend;
 pub use client::HoloClient;
 pub use fallback::{BenchmarkResult, FallbackBackend};
 pub use ollama::OllamaClient;
-pub use prompts::{format_page_context, PageContext, PromptBuilder};
+pub use prompts::{format_page_context, PageContext, PromptBuilder, TableInfo};
 pub use transport::HoloResponse;
 
 #[cfg(test)]

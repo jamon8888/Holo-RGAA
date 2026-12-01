@@ -3,10 +3,12 @@
 //! Provides a Rig `PortableTool` that crawls a website and returns discovered
 //! pages as `PageSummary` structs for LLM-based page selection.
 
+mod egress;
 pub mod error;
 pub mod spider_tool;
 pub mod types;
 
+pub use egress::{forbidden_domain, is_forbidden_ip};
 pub use error::SpiderError;
 pub use spider_tool::SpiderTool;
 pub use types::{CrawlSiteArgs, CrawlSiteOutput, CrawlStats, PageSummary};

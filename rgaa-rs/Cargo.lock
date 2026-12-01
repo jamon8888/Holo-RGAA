@@ -8133,6 +8133,7 @@ dependencies = [
  "rgaa-obscura",
  "rgaa-orchestrator",
  "rgaa-remediation",
+ "rgaa-spider",
  "rgaa-storage",
  "serde",
  "serde_json",
@@ -8477,6 +8478,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]

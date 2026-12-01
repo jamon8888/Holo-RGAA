@@ -4,13 +4,14 @@ use axum::{
     Json,
 };
 use serde::{Deserialize, Serialize};
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 use std::sync::Arc;
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
 use rgaa_core::{AuditBundle, AuditResult, AuditType, CrawlConfig, RgaaCriteria};
 use rgaa_remediation::RemediationPolicy;
+pub use rgaa_spider::{forbidden_domain, is_forbidden_ip};
 use rgaa_storage::{legacy_org_id, OrganizationRow, Repository, StorageError};
 
 use crate::AppState;
@@ -490,57 +491,6 @@ pub const MAX_AUDIT_URL_LEN: usize = 2048;
 /// RFC1918 and unique-local, link-local (which includes the 169.254.169.254
 /// cloud metadata endpoint), unspecified, multicast, CGNAT, benchmarking and
 /// IPv4-mapped/6to4/NAT64 encodings of any of those.
-pub fn is_forbidden_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => is_forbidden_v4(v4),
-        IpAddr::V6(v6) => {
-            if v6.is_unspecified()
-                || v6.is_loopback()
-                || v6.is_multicast()
-                || v6.is_unique_local()
-                || v6.is_unicast_link_local()
-            {
-                return true;
-            }
-            if let Some(mapped) = v6.to_ipv4_mapped() {
-                return is_forbidden_v4(mapped);
-            }
-            // 6to4 (2002::/16) and NAT64 (64:ff9b::/96) embed an IPv4 address;
-            // rejecting by prefix is enough here because the embedded value
-            // cannot turn a public IPv6 host into a private target by itself.
-            let seg = v6.segments();
-            seg[0] == 0x2002 || (seg[0] == 0x0064 && seg[1] == 0xff9b)
-        }
-    }
-}
-
-fn is_forbidden_v4(v4: Ipv4Addr) -> bool {
-    let o = v4.octets();
-    v4.is_private()
-        || v4.is_loopback()
-        || v4.is_link_local()
-        || v4.is_unspecified()
-        || v4.is_multicast()
-        || v4.is_broadcast()
-        || o[0] == 100 && (0x40..=0x7f).contains(&o[1]) // CGNAT 100.64/10
-        || o[0] == 198 && (o[1] == 18 || o[1] == 19) // benchmarking 198.18/15
-        || o[0] == 192 && o[1] == 0 && o[2] == 0 // IETF protocol assignments
-        || o[0] == 192 && o[1] == 0 && o[2] == 2 // documentation
-        || o[0] >= 240 // reserved / class E
-}
-
-fn forbidden_domain(host: &str) -> bool {
-    let lower = host.to_ascii_lowercase();
-    let lower = lower.trim_end_matches('.');
-    lower.is_empty()
-        || lower == "localhost"
-        || lower.ends_with(".localhost")
-        || lower.ends_with(".local")
-        || lower.ends_with(".internal")
-        || lower == "metadata"
-        || lower.starts_with("metadata.")
-}
-
 /// Validates a URL that the server itself will fetch (legacy `/audit` and
 /// every URL of `/v1/batches`). Rejects anything but plain http(s), strips
 /// userinfo, and resolves the host to refuse private/loopback/link-local/

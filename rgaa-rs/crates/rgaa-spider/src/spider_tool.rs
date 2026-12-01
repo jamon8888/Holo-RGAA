@@ -1,3 +1,4 @@
+use crate::egress::{public_http_url, PublicResolver};
 use crate::error::SpiderError;
 use crate::types::{CrawlSiteArgs, CrawlSiteOutput, CrawlStats, PageSummary};
 use rig_core::tool::PortableTool;
@@ -83,6 +84,10 @@ impl PortableTool for SpiderTool {
         let respect_robots = args.respect_robots_txt.unwrap_or(true);
         let crawl_timeout = crawl_budget(&args);
 
+        if !public_http_url(&args.url) {
+            return Err(SpiderError::InvalidUrl(args.url));
+        }
+
         let mut website = Website::new(&args.url);
         website
             .with_depth(max_depth as usize)
@@ -90,6 +95,14 @@ impl PortableTool for SpiderTool {
             .with_respect_robots_txt(respect_robots)
             .with_user_agent(Some("RGAA-Audit-Bot/1.0"))
             .with_redirect_policy(RedirectPolicy::Strict);
+
+        let client = website
+            .configure_http_client_builder()
+            .no_proxy()
+            .dns_resolver(PublicResolver)
+            .build()
+            .map_err(|error| SpiderError::PageFetchFailed(error.to_string()))?;
+        website.set_http_client(client);
 
         if let Some(limit) = args.concurrency_limit {
             website.with_concurrency_limit(Some(limit));

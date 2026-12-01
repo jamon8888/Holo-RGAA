@@ -17,6 +17,7 @@ rgaa-orchestrator = { path = "../rgaa-orchestrator" }
 rgaa-license = { path = "../rgaa-license", features = ["axum"] }
 rgaa-remediation = { path = "../rgaa-remediation" }
 rgaa-obscura = { path = "../rgaa-obscura" }
+rgaa-spider = { path = "../rgaa-spider" }
 axum = "0.7"
 tokio = { version = "1.0", features = ["full"] }
 serde = { version = "1.0", features = ["derive"] }

@@ -3632,7 +3632,7 @@ mod tests {
         let script = ObscuraBridge::build_page_context_script();
         assert!(script.contains(r#"querySelectorAll('table, [role="table"], [role="grid"]')"#));
         assert!(
-            script.contains("forms, tables,"),
+            script.contains("headings, landmarks, tables, transverse_landmarks"),
             "tables must reach the returned context"
         );
         for field in [

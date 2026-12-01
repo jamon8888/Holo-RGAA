@@ -194,6 +194,27 @@ pub fn detect_na(page_context: &serde_json::Value) -> HashMap<&'static str, bool
 mod tests {
     use super::*;
 
+    /// Native `<table>` elements carry no `role`, and the landmark list never
+    /// includes them, so theme 5 was NA on every page — the enrollment table
+    /// of Accessible University's `before.html` included. The extractor's
+    /// `tables` list decides.
+    #[test]
+    fn native_tables_keep_theme_5_applicable() {
+        let context = serde_json::json!({
+            "landmarks": [{"tag": "main", "role": "main"}],
+            "tables": [{"rows": 4, "cols": 3, "header_cells": 0}]
+        });
+        let na = detect_na(&context);
+        for crit in 1..=8 {
+            let id = format!("5.{crit}");
+            assert_eq!(
+                na.get(id.as_str()),
+                Some(&true),
+                "{id} must stay applicable"
+            );
+        }
+    }
+
     #[test]
     fn test_na_detection_no_images() {
         let context = serde_json::json!({

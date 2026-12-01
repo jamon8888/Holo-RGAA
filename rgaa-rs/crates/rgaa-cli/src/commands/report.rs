@@ -54,8 +54,16 @@ fn load_bundle(args: &ReportArgs) -> Result<AuditBundle, CliError> {
 fn load_from_file(path: &Path) -> Result<AuditBundle, CliError> {
     let raw = std::fs::read_to_string(path)
         .map_err(|error| CliError::execution(format!("failed to read bundle: {error}")))?;
-    let bundle: AuditBundle = serde_json::from_str(&raw)
-        .map_err(|error| CliError::invalid_input(format!("invalid audit bundle: {error}")))?;
+    // `audit analyze --format json` writes an `AuditResult`, not a bundle;
+    // accept it too so its output can be rendered without another audit.
+    let bundle: AuditBundle = match serde_json::from_str(&raw) {
+        Ok(bundle) => bundle,
+        Err(bundle_error) => serde_json::from_str::<rgaa_core::AuditResult>(&raw)
+            .map(AuditBundle::from)
+            .map_err(|_| {
+                CliError::invalid_input(format!("invalid audit bundle: {bundle_error}"))
+            })?,
+    };
     bundle
         .validate()
         .map_err(|error| CliError::invalid_input(error.to_string()))?;

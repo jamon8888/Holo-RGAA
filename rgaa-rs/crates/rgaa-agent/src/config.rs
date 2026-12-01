@@ -348,10 +348,13 @@ impl AgentConfig {
     /// # Errors
     /// Returns [`crate::error::AgentError::Config`] if the HTTP client cannot
     /// be built (e.g. TLS initialization failure).
-    pub fn http_client(&self) -> Result<ReqwestClient, crate::error::AgentError> {
+    /// Wrapped in [`crate::http::LlmHttpClient`] so Mistral Large 4's
+    /// list-shaped `message.content` decodes (strategy note B.3).
+    pub fn http_client(&self) -> Result<crate::http::LlmHttpClient, crate::error::AgentError> {
         ReqwestClient::builder()
             .timeout(self.timeout)
             .build()
+            .map(crate::http::LlmHttpClient::new)
             .map_err(|e| crate::error::AgentError::Config(format!("HTTP client init failed: {e}")))
     }
 

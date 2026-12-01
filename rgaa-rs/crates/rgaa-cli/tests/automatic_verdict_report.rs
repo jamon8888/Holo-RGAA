@@ -32,6 +32,12 @@ struct MockProvider {
 
 impl MockProvider {
     fn start(response: String, status: u16) -> Self {
+        Self::start_content(serde_json::Value::String(response), status)
+    }
+
+    /// As [`Self::start`], with `message.content` given as raw JSON, e.g. the
+    /// block list Mistral Large 4 returns.
+    fn start_content(content: serde_json::Value, status: u16) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("local mock should bind");
         listener
             .set_nonblocking(true)
@@ -46,7 +52,7 @@ impl MockProvider {
                 match listener.accept() {
                     Ok((stream, _)) => {
                         thread_requests.fetch_add(1, Ordering::Relaxed);
-                        let _ = serve_completion(stream, &response, status);
+                        let _ = serve_completion(stream, &content, status);
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(2));
@@ -77,7 +83,11 @@ impl Drop for MockProvider {
     }
 }
 
-fn serve_completion(mut stream: TcpStream, content: &str, status: u16) -> std::io::Result<()> {
+fn serve_completion(
+    mut stream: TcpStream,
+    content: &serde_json::Value,
+    status: u16,
+) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     let mut request = Vec::new();
     let mut chunk = [0_u8; 4096];
@@ -186,6 +196,7 @@ fn page_context(url: &str) -> rgaa_holo::PageContext {
         forms: vec![],
         media: vec![],
         navigation: vec![],
+        tables: vec![],
     }
 }
 
@@ -599,4 +610,36 @@ async fn one_required_provider_failure_remains_incomplete_in_metrics_and_cli_rep
             .is_err()
     );
     assert_cli_report_does_not_claim_conformance(&incomplete);
+}
+
+/// Mistral Large 4 always reasons and returns `message.content` as a list of
+/// `thinking` and `text` blocks (strategy note B.3). Before the agent's HTTP
+/// backend normalised it, rig failed every such batch with "status 200 OK".
+#[tokio::test]
+async fn mistral_large_4_block_content_is_read_and_thinking_is_ignored() {
+    let content = serde_json::json!([
+        {"type": "thinking", "thinking": [{"type": "text", "text": "brouillon, pas un verdict"}]},
+        {"type": "text", "text": provider_response()}
+    ]);
+    let provider = MockProvider::start_content(content, 200);
+    let agent = RgaaAgent::new(&test_agent(provider.base_url.clone()))
+        .await
+        .expect("agent should use the local mock endpoint");
+    let estimates = agent
+        .run_automatic_estimates(
+            RgaaCriteria::all(),
+            &page_context("https://example.test/ml4"),
+            &[],
+        )
+        .await;
+    assert_eq!(estimates.len(), 106);
+    assert!(
+        estimates.values().all(|r| r.automated_verdict.is_some()),
+        "block-list content must decode instead of failing the batch"
+    );
+    assert_eq!(
+        estimates["1.1"].raw_confidence,
+        Some(0.25),
+        "read from the text block"
+    );
 }

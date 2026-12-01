@@ -56,6 +56,7 @@ async fn live_verdict_evaluation_reports_false_pass_and_false_fail_by_family() {
             forms: vec![],
             media: vec![],
             navigation: vec![],
+            tables: vec![],
         };
         let criterion = RgaaCriteria::find(&case.criterion_id)
             .expect("validated case criterion exists")

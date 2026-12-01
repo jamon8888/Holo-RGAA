@@ -11,6 +11,31 @@ pub struct PageContext {
     pub forms: Vec<FormInfo>,
     pub media: Vec<MediaInfo>,
     pub navigation: Vec<String>,
+    /// Every `<table>` and `role="table"`/`"grid"` element. Defaulted so a
+    /// context from an older extractor still deserializes.
+    #[serde(default)]
+    pub tables: Vec<TableInfo>,
+}
+
+/// Structure of one table, enough for theme 5 (summary, title, headers,
+/// header association, layout use) without sending its cell content.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TableInfo {
+    /// `<caption>` text, or `aria-label`/`aria-labelledby` title.
+    pub caption: Option<String>,
+    /// Explicit `role` (`presentation`/`none` marks a layout table).
+    pub role: Option<String>,
+    pub rows: u32,
+    pub cols: u32,
+    /// `<th>` and `role="columnheader"`/`"rowheader"` cells.
+    pub header_cells: u32,
+    /// Header cells carrying a `scope` attribute.
+    pub scoped_headers: u32,
+    /// Data cells carrying a `headers` attribute.
+    pub headers_attr_cells: u32,
+    /// Summary present (`aria-describedby`, `summary` or caption `<details>`).
+    pub described: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -109,7 +134,8 @@ pub fn format_page_context(context: &PageContext) -> String {
         || !context.links.is_empty()
         || !context.forms.is_empty()
         || !context.media.is_empty()
-        || !context.navigation.is_empty();
+        || !context.navigation.is_empty()
+        || !context.tables.is_empty();
 
     if has_elements {
         writeln!(prompt, "\n## Éléments de la page\n").expect("writing to String cannot fail");
@@ -211,6 +237,32 @@ pub fn format_page_context(context: &PageContext) -> String {
         writeln!(prompt).expect("writing to String cannot fail");
     }
 
+    if !context.tables.is_empty() {
+        writeln!(prompt, "### Tableaux").expect("writing to String cannot fail");
+        for (i, table) in context.tables.iter().enumerate() {
+            let caption = table.caption.as_deref().map_or_else(
+                || "aucun".to_string(),
+                |c| format!("{UNTRUSTED_START}{c}{UNTRUSTED_END}"),
+            );
+            writeln!(
+                prompt,
+                "  - Tableau {}: {} lignes × {} colonnes, en-têtes th: {} (avec scope: {}), \
+                 cellules avec headers: {}, titre: {}, résumé: {}, rôle: {}",
+                i + 1,
+                table.rows,
+                table.cols,
+                table.header_cells,
+                table.scoped_headers,
+                table.headers_attr_cells,
+                caption,
+                if table.described { "oui" } else { "non" },
+                table.role.as_deref().unwrap_or("aucun")
+            )
+            .expect("writing to String cannot fail");
+        }
+        writeln!(prompt).expect("writing to String cannot fail");
+    }
+
     if !context.media.is_empty() {
         writeln!(prompt, "### Médias").expect("writing to String cannot fail");
         for media in &context.media {
@@ -305,6 +357,30 @@ impl PromptBuilder {
 mod tests {
     use super::*;
 
+    #[test]
+    fn format_page_context_lists_tables() {
+        let mut context = sample_context();
+        context.tables = vec![TableInfo {
+            rows: 4,
+            cols: 3,
+            ..TableInfo::default()
+        }];
+        let out = format_page_context(&context);
+        assert!(out.contains("### Tableaux"), "{out}");
+        assert!(out.contains("4 lignes"), "{out}");
+        assert!(out.contains("en-têtes th: 0"), "{out}");
+    }
+
+    #[test]
+    fn page_context_without_tables_field_still_deserializes() {
+        let context: PageContext = serde_json::from_value(serde_json::json!({
+            "title": null, "lang": null, "headings": [], "images": [], "iframes": [],
+            "links": [], "forms": [], "media": [], "navigation": []
+        }))
+        .expect("older extractors omit tables");
+        assert!(context.tables.is_empty());
+    }
+
     fn sample_context() -> PageContext {
         PageContext {
             title: Some("Test Page".to_string()),
@@ -330,6 +406,7 @@ mod tests {
             forms: vec![],
             media: vec![],
             navigation: vec!["Menu principal".to_string()],
+            tables: vec![],
         }
     }
 
@@ -402,6 +479,7 @@ mod tests {
             forms: vec![],
             media: vec![],
             navigation: vec![],
+            tables: vec![],
         };
         let output = format_page_context(&context);
         assert!(output.contains("## Contexte de la page"));

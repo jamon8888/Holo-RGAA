@@ -1,0 +1,105 @@
+- generic [active] [ref=e1]:
+  - banner:
+    - navigation "Demo site menu" [ref=e2]:
+      - list [ref=e3]:
+        - listitem [ref=e4]:
+          - link "Home" [ref=e5] [cursor=pointer]:
+            - /url: index.html
+        - listitem [ref=e6]:
+          - link "Before" [ref=e7] [cursor=pointer]:
+            - /url: before.html
+        - listitem [ref=e8]:
+          - link "After" [ref=e9] [cursor=pointer]:
+            - /url: after.html
+        - listitem [ref=e10]:
+          - link "Info" [ref=e11] [cursor=pointer]:
+            - /url: info.html
+  - main [ref=e12]:
+    - heading "Accessible University" [level=1] [ref=e13]
+    - paragraph [ref=e14]:
+      - text: Accessible University (AU) is a fictional university home page designed to demonstrate a variety of common web design problems that result in visitors with disabilities being unable to access content or features. AU was originally developed by
+      - link "AccessIT" [ref=e15] [cursor=pointer]:
+        - /url: http://www.washington.edu/accessit
+      - text: and is maintained by
+      - link "AccessComputing" [ref=e16] [cursor=pointer]:
+        - /url: http://www.washington.edu/accesscomputing
+      - text: ", both projects based out of the University of Washington. Use the AU site to:"
+    - list [ref=e17]:
+      - listitem [ref=e18]: demonstrate common web accessibility principles at trainings, presentations, and workshops on accessible web design.
+      - listitem [ref=e19]: learn common web accessibility problems and solutions in an easy-to-understand way.
+    - paragraph [ref=e21]:
+      - text: Available on
+      - link "GitHub" [ref=e22] [cursor=pointer]:
+        - /url: https://github.com/terrill/AU
+    - heading "Index of Accessible University Pages" [level=2] [ref=e23]
+    - list [ref=e24]:
+      - listitem [ref=e25]:
+        - link "Before" [ref=e26] [cursor=pointer]:
+          - /url: before.html
+        - text: "- This"
+        - strong [ref=e27]: inaccessible page
+        - text: "demonstrates common web accessibility issues using the fictitious AU home page. See how many web accessibility problems you can identify. NOTE: Since the purpose of this page is to demonstrate inaccessible web design, certain features are inherently inaccessible to some groups of users."
+      - listitem [ref=e28]:
+        - link "After" [ref=e29] [cursor=pointer]:
+          - /url: after.html
+        - text: "- This"
+        - strong [ref=e30]: accessible page
+        - text: is a modified version of the
+        - emphasis [ref=e31]: Before
+        - text: page, with all accessibility issues fixed.
+      - listitem [ref=e32]:
+        - link "Info" [ref=e33] [cursor=pointer]:
+          - /url: info.html
+        - text: "- This page provides an explanation of all issues demonstrated on the AU home page, including problems, solutions, and links to additional resources."
+    - heading "Additional Files for Demonstrating Document Accessibility" [level=2] [ref=e34]
+    - paragraph [ref=e35]:
+      - text: In addition to the AU web pages, we have created two sets of digital documents that can be used for demonstrating document accessibility issues in presentations and workshops. Links are provided below for downloading the files. For details about each file, see the
+      - link "Document Accessibility Samples" [ref=e36] [cursor=pointer]:
+        - /url: docinfo.html
+      - text: web page.
+    - heading "Syllabus" [level=3] [ref=e37]
+    - paragraph [ref=e38]:
+      - text: Each of the files in this section contains the same content, a syllabus from a fictional
+      - emphasis [ref=e39]: Introduction to Physics
+      - text: course, provided in Microsoft Word and PDF formats, with varying levels of accessibility.
+    - list [ref=e40]:
+      - listitem [ref=e41]:
+        - link "HTML version - Accessible" [ref=e42] [cursor=pointer]:
+          - /url: documents/syllabus.html
+      - listitem [ref=e43]:
+        - link "Word version - Not accessible" [ref=e44] [cursor=pointer]:
+          - /url: documents/syllabus_NOTaccessible.docx
+      - listitem [ref=e45]:
+        - link "Word version - Accessible" [ref=e46] [cursor=pointer]:
+          - /url: documents/syllabus_accessible.docx
+      - listitem [ref=e47]:
+        - link "PDF version - Scanned" [ref=e48] [cursor=pointer]:
+          - /url: documents/syllabus_scanned.pdf
+      - listitem [ref=e49]:
+        - link "PDF version - Not Accessible" [ref=e50] [cursor=pointer]:
+          - /url: documents/syllabus_NOTaccessible.pdf
+      - listitem [ref=e51]:
+        - link "PDF version - Accessible" [ref=e52] [cursor=pointer]:
+          - /url: documents/syllabus_accessible.pdf
+    - heading "Presentation" [level=3] [ref=e53]
+    - paragraph [ref=e54]: The files in this section are both PowerPoint files, with and without accessibility problems.
+    - list [ref=e55]:
+      - listitem [ref=e56]:
+        - link "PowerPoint - Not accessible" [ref=e57] [cursor=pointer]:
+          - /url: documents/presentation_NOTaccessible.pptx
+      - listitem [ref=e58]:
+        - link "PowerPoint - Accessible" [ref=e59] [cursor=pointer]:
+          - /url: documents/presentation_accessible.pptx
+  - contentinfo [ref=e60]:
+    - generic [ref=e61]:
+      - link [ref=e63] [cursor=pointer]:
+        - /url: http://creativecommons.org/licenses/by-nc-sa/4.0/
+        - img "Creative Commons License" [ref=e64]
+      - text: Accessible University by
+      - link "University of Washington" [ref=e65] [cursor=pointer]:
+        - /url: http://washington.edu/accesscomputing/AU
+      - text: is licensed under a
+      - link "Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International License" [ref=e66] [cursor=pointer]:
+        - /url: http://creativecommons.org/licenses/by-nc-sa/4.0/
+      - text: .
+    - paragraph [ref=e67]: "This product was originally developed with support from the National Institute on Disability and Rehabilitation Research of the U.S. Department of Education (grant #H133D010306), and has been subsequently updated and maintained with support from the National Science Foundation (grants #CNS-0540615, CNS-0837508, CNS-1042260, CNS-1539179, and CNS-2137312). The contents do not necessarily represent the policies of the U.S. federal government, and you should not assume their endorsement."

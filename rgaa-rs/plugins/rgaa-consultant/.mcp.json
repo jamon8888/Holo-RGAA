@@ -4,11 +4,6 @@
       "type": "stdio",
       "command": "rgaa-mcp",
       "description": "RGAA MCP server — primary tool provider. Start with: rgaa-mcp"
-    },
-    "rgaa-api": {
-      "type": "http",
-      "url": "http://localhost:3000",
-      "description": "RGAA REST API server — HTTP fallback. Start with: rgaa-api"
     }
   },
   "cli": {

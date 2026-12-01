@@ -7,8 +7,8 @@ use rgaa_core::test_plan::CoverageLevel;
 use rgaa_core::types::{is_deterministic_source, TestOutcome, VerdictBasis};
 use rgaa_core::{
     is_site_level_criterion, pages_with_site_criteria, AuditResult, AuditType, Classification,
-    CrawlConfig, Criterion, CriterionResult, CriterionStatus, EnginePlan, PageResult, PlanEngine,
-    RgaaCatalog, RgaaCriteria, SITE_LEVEL_NOT_EVALUATED,
+    CrawlConfig, Criterion, CriterionResult, CriterionStatus, EnginePlan, LlmCoverage, PageResult,
+    PlanEngine, RgaaCatalog, RgaaCriteria, SITE_LEVEL_NOT_EVALUATED,
 };
 use rgaa_holo::PageContext;
 use rgaa_rules::{AxeMapper, GapFixRules};
@@ -1939,9 +1939,11 @@ async fn audit_one(
         .chain(motion_results.values())
         .cloned()
         .collect();
-    let holo_criteria = select_holo_candidates(audit_type, &prior_results);
+    let coverage = LlmCoverage::from_env();
+    let holo_criteria = select_holo_candidates(audit_type, &prior_results, coverage);
     info!(
         criteria = holo_criteria.len(),
+        coverage = coverage.as_str(),
         "Queueing Holo automatic estimates"
     );
     let estimate_results = if mode == LlmMode::Off {
@@ -1987,7 +1989,15 @@ async fn audit_one(
 fn select_holo_candidates(
     audit_type: AuditType,
     prior_results: &[CriterionResult],
+    coverage: LlmCoverage,
 ) -> Vec<Criterion> {
+    if coverage == LlmCoverage::Exhaustive {
+        return RgaaCriteria::all()
+            .iter()
+            .filter(|criterion| audit_type.contains(criterion.id))
+            .cloned()
+            .collect();
+    }
     let settled: std::collections::HashSet<&str> = prior_results
         .iter()
         .filter(|result| {
@@ -2011,6 +2021,28 @@ fn select_holo_candidates(
 #[cfg(test)]
 mod routing_tests {
     use super::*;
+
+    /// `RGAA_LLM_COVERAGE=exhaustive`: every criterion of the scope reaches the
+    /// model, including those an engine already settled — the estimate is a
+    /// second opinion, the merge keeps deterministic precedence.
+    #[test]
+    fn exhaustive_coverage_queues_every_scoped_criterion_even_when_settled() {
+        let settled = vec![deterministic_result(
+            "1.1",
+            CriterionStatus::Fail,
+            "axe-core",
+        )];
+        let owned = select_holo_candidates(AuditType::Complet, &settled, LlmCoverage::Owned);
+        let all = select_holo_candidates(AuditType::Complet, &settled, LlmCoverage::Exhaustive);
+        assert_eq!(all.len(), 106);
+        assert!(all.iter().any(|c| c.id == "1.1"));
+        assert!(!owned.iter().any(|c| c.id == "1.1"));
+        assert!(owned.len() < all.len());
+        assert_eq!(
+            select_holo_candidates(AuditType::Rapide, &[], LlmCoverage::Exhaustive).len(),
+            25
+        );
+    }
     use rgaa_core::types::Violation;
 
     fn deterministic_result(
@@ -2206,7 +2238,11 @@ mod routing_tests {
             "axe-core",
         )];
 
-        let candidates = select_holo_candidates(rgaa_core::AuditType::Complet, &determined);
+        let candidates = select_holo_candidates(
+            rgaa_core::AuditType::Complet,
+            &determined,
+            LlmCoverage::Owned,
+        );
         let ids: std::collections::HashSet<&str> =
             candidates.iter().map(|criterion| criterion.id).collect();
 
@@ -2219,7 +2255,7 @@ mod routing_tests {
 
     #[test]
     fn holo_dispatch_respects_the_audit_scope() {
-        let candidates = select_holo_candidates(AuditType::Rapide, &[]);
+        let candidates = select_holo_candidates(AuditType::Rapide, &[], LlmCoverage::Owned);
 
         assert!(candidates
             .iter()

@@ -877,7 +877,7 @@
       "gapfix-6-1",
       "axe-6-1"
     ],
-    "coverage": "complete",
+    "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
@@ -887,7 +887,7 @@
       "gapfix-6-1",
       "axe-6-1"
     ],
-    "coverage": "complete",
+    "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
@@ -897,7 +897,7 @@
       "gapfix-6-1",
       "axe-6-1"
     ],
-    "coverage": "complete",
+    "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
@@ -907,7 +907,7 @@
       "gapfix-6-1",
       "axe-6-1"
     ],
-    "coverage": "complete",
+    "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
@@ -916,7 +916,7 @@
     "mechanisms": [
       "gapfix-6-1"
     ],
-    "coverage": "complete",
+    "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {

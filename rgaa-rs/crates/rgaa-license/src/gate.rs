@@ -100,6 +100,11 @@ pub struct GateConfig {
     /// not enforceable; tier gating still applies.
     pub enforce_quota: bool,
     pub upgrade_url: Option<String>,
+    /// Free tier, local run, client's own model key (`RGAA_LLM_MODE=byok`):
+    /// [`Feature::FullAudit`] is admitted. The client pays for its own model
+    /// calls, so only the instance-paid paths (managed gateway, hosted
+    /// servers) stay behind Professional.
+    pub byok_audit: bool,
 }
 
 impl Default for GateConfig {
@@ -109,6 +114,7 @@ impl Default for GateConfig {
             revalidate_after: Duration::hours(24),
             enforce_quota: true,
             upgrade_url: None,
+            byok_audit: false,
         }
     }
 }
@@ -198,10 +204,15 @@ impl LicenseGate {
                     .and_then(Duration::try_days)
                     .unwrap_or_else(|| Duration::days(DEFAULT_GRACE_DAYS))
             });
+        // Hosted servers (`enforce_quota`) run on the instance's key, never BYOK.
+        let byok_audit = !enforce_quota
+            && rgaa_core::provider::ModeStatus::from_env()
+                .is_ok_and(|s| s.mode == rgaa_core::provider::LlmMode::Byok);
         let config = GateConfig {
             grace,
             enforce_quota,
             upgrade_url,
+            byok_audit,
             ..GateConfig::default()
         };
         let dir = LicenseCache::default_dir();
@@ -435,7 +446,8 @@ impl LicenseGate {
         if let LicenseStatus::Invalid(e) = &status {
             return Err(deny(e.clone(), None));
         }
-        if !tier.allows(feature) {
+        let byok_admits = self.config.byok_audit && feature == Feature::FullAudit;
+        if !tier.allows(feature) && !byok_admits {
             let error = match &status {
                 LicenseStatus::Expired { at } => LicenseError::Expired { at: *at },
                 LicenseStatus::GraceExceeded { since } => {

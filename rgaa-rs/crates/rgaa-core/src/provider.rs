@@ -41,6 +41,54 @@ pub struct Provider {
     pub local: bool,
 }
 
+/// How many criteria an audit sends to the model, read from
+/// `RGAA_LLM_COVERAGE`.
+///
+/// `owned` (default) asks the model only for the criteria the engine plan
+/// gives it and no engine settled. `exhaustive` asks it for every criterion
+/// of the audit scope, test by test, including settled ones: the estimate is
+/// then a second opinion — deterministic evidence keeps precedence in the
+/// merge, and a disagreement is sent to human review.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LlmCoverage {
+    /// Only model-owned, unsettled criteria.
+    #[default]
+    Owned,
+    /// Every criterion of the audit scope.
+    Exhaustive,
+}
+
+impl LlmCoverage {
+    /// Parses a configured value case-insensitively (`all` is an alias of
+    /// `exhaustive`).
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "owned" => Some(Self::Owned),
+            "exhaustive" | "all" => Some(Self::Exhaustive),
+            _ => None,
+        }
+    }
+
+    /// Configuration token, as written in `RGAA_LLM_COVERAGE`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Owned => "owned",
+            Self::Exhaustive => "exhaustive",
+        }
+    }
+
+    /// Reads `RGAA_LLM_COVERAGE`; unset or unknown values give the default.
+    #[must_use]
+    pub fn from_env() -> Self {
+        std::env::var("RGAA_LLM_COVERAGE")
+            .ok()
+            .and_then(|value| Self::parse(&value))
+            .unwrap_or_default()
+    }
+}
+
 /// Offer-level IA mode (PRD D1 / P-4), read from `RGAA_LLM_MODE`.
 ///
 /// `off` and `byok` are the two Souverain modes (no third-party agent
@@ -226,6 +274,14 @@ pub const PROVIDERS: &[Provider] = &[
         base_url: "https://api.x.ai/v1",
         key_var: "XAI_API_KEY",
         default_model: None,
+        requires_key: true,
+        local: false,
+    },
+    Provider {
+        name: "nvidia",
+        base_url: "https://integrate.api.nvidia.com/v1",
+        key_var: "NVIDIA_API_KEY",
+        default_model: Some("mistralai/mistral-large-4-1t-a52b"),
         requires_key: true,
         local: false,
     },
@@ -653,7 +709,7 @@ impl LlmSettings {
             }
             None => crate::completion::DEFAULT_TEMPERATURE,
         };
-        let max_tokens = match get(&key("MAX_TOKENS")) {
+        let max_tokens = match get(&key("MAX_OUTPUT_TOKENS")).or_else(|| get(&key("MAX_TOKENS"))) {
             Some(raw) => {
                 let n = raw.trim().parse::<u32>().map_err(|_| {
                     config_error(format!("{} is not a whole number", key("MAX_TOKENS")))
@@ -667,6 +723,43 @@ impl LlmSettings {
                 n
             }
             None => crate::completion::DEFAULT_MAX_TOKENS,
+        };
+        let optional_float = |suffix: &str, min: f64, max: f64| -> Result<Option<f64>, RgaaError> {
+            let Some(raw) = get(&key(suffix)) else {
+                return Ok(None);
+            };
+            let value = raw
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| config_error(format!("{} is not a number", key(suffix))))?;
+            if !value.is_finite() || !(min..=max).contains(&value) {
+                return Err(config_error(format!(
+                    "{} is `{raw}` (expected a finite number in {min}..={max})",
+                    key(suffix)
+                )));
+            }
+            Ok(Some(value))
+        };
+        let top_p = optional_float("TOP_P", 0.0, 1.0)?;
+        // Temperature and top_p are alternative sampling controls. The
+        // default temperature is suppressed when top_p is selected.
+        if top_p.is_some() && get(&key("TEMPERATURE")).is_some() {
+            return Err(config_error(format!(
+                "{} and {} cannot both be set",
+                key("TEMPERATURE"),
+                key("TOP_P")
+            )));
+        }
+        let frequency_penalty = optional_float("FREQUENCY_PENALTY", -2.0, 2.0)?;
+        let presence_penalty = optional_float("PRESENCE_PENALTY", -2.0, 2.0)?;
+        let seed = match get(&key("SEED")) {
+            Some(raw) => Some(raw.trim().parse::<u32>().map_err(|_| {
+                config_error(format!(
+                    "{} is not a non-negative whole number",
+                    key("SEED")
+                ))
+            })?),
+            None => None,
         };
         // `auto` (and unset) means: switch thinking off on a local runtime,
         // where reasoning models are served and their thinking tokens ate the
@@ -720,6 +813,10 @@ impl LlmSettings {
             timeout: std::time::Duration::from_secs(timeout_secs),
             params: CompletionParams {
                 temperature,
+                top_p,
+                frequency_penalty,
+                presence_penalty,
+                seed,
                 max_tokens,
                 enable_thinking,
                 response_format,
@@ -788,6 +885,19 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
+    #[test]
+    fn llm_coverage_parses_and_defaults_to_owned() {
+        assert_eq!(
+            LlmCoverage::parse("exhaustive"),
+            Some(LlmCoverage::Exhaustive)
+        );
+        assert_eq!(LlmCoverage::parse(" ALL "), Some(LlmCoverage::Exhaustive));
+        assert_eq!(LlmCoverage::parse("owned"), Some(LlmCoverage::Owned));
+        assert_eq!(LlmCoverage::parse("nope"), None);
+        assert_eq!(LlmCoverage::default(), LlmCoverage::Owned);
+        assert_eq!(LlmCoverage::Exhaustive.as_str(), "exhaustive");
+    }
+
     fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
         let map: HashMap<String, String> = pairs
             .iter()
@@ -830,6 +940,37 @@ mod tests {
             "low"
         );
         assert!(s.provenance("m").summary().contains("reasoning_effort=low"));
+    }
+
+    #[test]
+    fn mistral_completion_parameters_are_resolved_and_validated() {
+        let s = LlmSettings::from_env_with(env(&[
+            ("RGAA_LLM_PROVIDER", "mistral"),
+            ("MISTRAL_API_KEY", "k"),
+            ("RGAA_LLM_TOP_P", "0.85"),
+            ("RGAA_LLM_FREQUENCY_PENALTY", "0.2"),
+            ("RGAA_LLM_PRESENCE_PENALTY", "-0.1"),
+            ("RGAA_LLM_SEED", "17"),
+            ("RGAA_LLM_MAX_OUTPUT_TOKENS", "8192"),
+            ("RGAA_LLM_REASONING_EFFORT", "medium"),
+        ]))
+        .unwrap();
+        assert_eq!(s.params.top_p, Some(0.85));
+        assert_eq!(s.params.frequency_penalty, Some(0.2));
+        assert_eq!(s.params.presence_penalty, Some(-0.1));
+        assert_eq!(s.params.seed, Some(17));
+        assert_eq!(s.params.max_tokens, 8192);
+        assert!(!s.params.extra_body().contains_key("temperature"));
+        assert!(s.params.extra_body().contains_key("random_seed"));
+
+        let err = LlmSettings::from_env_with(env(&[
+            ("RGAA_LLM_PROVIDER", "mistral"),
+            ("MISTRAL_API_KEY", "k"),
+            ("RGAA_LLM_TEMPERATURE", "0.4"),
+            ("RGAA_LLM_TOP_P", "0.8"),
+        ]))
+        .unwrap_err();
+        assert!(err.to_string().contains("cannot both be set"));
     }
 
     #[test]

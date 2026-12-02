@@ -12,7 +12,7 @@ d'exécution. La carte se ferme quand plus rien n'est à décider ; écrire le c
 ## Notes
 
 - Domaine : extension de Holo-RGAA aux métiers des agences digitales et des ESN. Vocabulaire : `GLOSSARY.md`, section « Comptes clients des agences » (*Agence*, *Compte client*, *Prospect*, *Mandat*, *Actif*, *Contrôle*, *Catalogue*, *Opportunité*, *Levier*, *Brief de compte*, *Écart*, *Compte doré*).
-- Le PRD Holo Compte **étend** le PRD Europe sans le modifier : R1–R7, D1–D9 et F-PLG-4 s'appliquent ; le pilote M1 (D5) reste prioritaire tant que hc-08 n'a pas tranché.
+- Le PRD Holo Compte **étend** le PRD Europe sans le modifier : R1–R7, D1–D9 et F-PLG-4 s'appliquent ; le pilote M1 (D5) reste prioritaire (hc-08 : socle commun seul avant M1). **Dépendance externe** : prd-05 (séquencement du pilote) conditionne le démarrage de J0a.
 - Skills à consulter : `grilling` + `domain-modeling` (tickets HITL), `research` (tickets AFK), `prototype` (hc-11).
 - Recherches en sources primaires uniquement ; aucune donnée de projet (chiffres, agences, comptes clients) dans les requêtes externes.
 - Le dépôt est public : ne rien publier de financier non public sans accord explicite.
@@ -33,10 +33,11 @@ d'exécution. La carte se ferme quand plus rien n'est à décider ; écrire le c
 - [EAA, AI Act, CRA](tickets/hc-04-research-seuils-eaa-france.md) : EAA = loi 2023-171 + décret 2023-931, exemption si < 10 personnes et CA ou bilan ≤ 2 M€, contravention de 5e classe (les 50 000 € relèvent de l'art. 47-1 loi 2005-102) ; AI Act art. 50 en vigueur depuis le 2 août 2026, mention IA à la charge du fournisseur ; CRA hors champ pour sites et SaaS. Sous réserve juriste (hc-10).
 - [Connecteurs et API tierces](tickets/hc-05-research-connecteurs-et-api-tierces.md) : MCP officiels pour GA4, HubSpot, Pipedrive, Salesforce, pas pour Search Console ni Meta ; appel direct des API en lecture seule, un OAuth par compte client ; vérification de l'app Google et limites d'usage des données ; Ad Library = données publiques, hors mandat.
 - [Arbitrage DC-1 à DC-9 et ADR 0004](tickets/hc-06-grilling-arbitrage-decisions-dc.md) : toutes retenues ou précisées ; entrée par la maintenance prouvée (EAA après D9) ; **instance gérée par agence** (Confort, OVHcloud UE) au lieu de l'auto-hébergement ; ajout de DC-10 (lieu des collectes), DC-11 (BYOK par défaut), DC-12 (sous-traitance, conservation) ; ADR 0004 acceptée ; Q10, Q11 tranchées. PRD v1.3.
+- [Capacité et pilote M1](tickets/hc-08-grilling-capacite-et-pilote-m1.md) : socle commun seul avant M1 (F-INFRA-1, modèle de données de F-CTL-3 dans la page de revue, lanceur d'évaluation + F-EVAL-2) ; aucune date pour J0a / J0b, suspendus à prd-05 ; F-MES-1, F-CAR-3, F-AUD-4 à J1 ; aucun recrutement avant la porte de J0b. PRD v1.4.
 
 ## Frontier
 
-Ouverts et sans blocage : [revue des contrôles hors RGAA](tickets/hc-07-grilling-revue-des-controles.md) · [mandat et RGPD](tickets/hc-10-task-mandat-et-rgpd.md) (juriste ; inclut la confirmation de hc-04 et les points de DC-6 et DC-12) · [capacité et pilote M1](tickets/hc-08-grilling-capacite-et-pilote-m1.md) · [offre, prix et nom](tickets/hc-09-grilling-offre-prix-et-nom.md)
+Ouverts et sans blocage : [revue des contrôles hors RGAA](tickets/hc-07-grilling-revue-des-controles.md) · [mandat et RGPD](tickets/hc-10-task-mandat-et-rgpd.md) (juriste ; inclut la confirmation de hc-04 et les points de DC-6 et DC-12) · [offre, prix et nom](tickets/hc-09-grilling-offre-prix-et-nom.md)
 
 Bloqués : [prototype du brief de compte](tickets/hc-11-prototype-brief-de-compte.md) (hc-10)
 

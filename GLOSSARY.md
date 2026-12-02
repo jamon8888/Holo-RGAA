@@ -85,7 +85,7 @@ L'unité prépayée qu'un client achète et que chaque appel de modèle débite.
 _Avoid_ : jeton, token, quota
 
 **Relecteur** :
-La personne authentifiée qui confirme une décision de revue sur un test RGAA. C'est un rôle : un auditeur comme un responsable conformité peut l'endosser.
+La personne authentifiée qui pose une décision de revue sur un test RGAA ou un contrôle, ou une approbation sur un livrable. C'est un rôle : un auditeur, un responsable conformité ou un membre d'agence peut l'endosser.
 _Avoid_ : auditeur (persona, pas rôle), validateur, utilisateur
 
 **Décision de revue** :
@@ -99,6 +99,14 @@ _Avoid_ : décision, jugement, constat
 **Impact utilisateur** :
 La gravité qu'une non-conformité fait subir à l'utilisateur : `mineur`, `majeur` ou `bloquant`. C'est le relecteur qui la pose dans sa décision de revue ; une proposition de la machine est affichée comme une proposition et ne devient jamais l'impact retenu (R3).
 _Avoid_ : gravité, sévérité, criticité
+
+**Impact métier** :
+La gravité qu'un contrôle non conforme fait subir au compte client : `mineur`, `majeur` ou `bloquant`. C'est le relecteur qui la pose ; une proposition de la machine reste une proposition. L'impact utilisateur reste réservé aux tests RGAA.
+_Avoid_ : gravité, sévérité, risque, impact utilisateur (réservé aux tests RGAA)
+
+**Approbation** :
+La décision par laquelle un relecteur autorise l'envoi d'un livrable précis, identifié par son empreinte, à un compte client. Elle vaut `approuvé` ou `refusé` avec un motif.
+_Avoid_ : validation, décision de revue (réservée aux tests et aux contrôles), signature
 
 **Quick win** :
 Le drapeau d'une non-conformité dont la correction est simple et rapide au regard de son impact utilisateur. Il est posé par le relecteur avec l'impact utilisateur et sert à trier le rapport et le plan de remédiation, après l'impact.

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Statut** | **v1.4** (2026-12-02). Décisions DC-1 à DC-12 **arrêtées** (grilling hc-06) ; capacité et séquencement arrêtés (grilling hc-08, §0.1) ; ADR 0004 **acceptée**. Points juridiques sous réserve du juriste (hc-10). Suivi : [carte wayfinder](../wayfinder/map-holo-compte.md). |
+| **Statut** | **v1.5** (2026-12-02). Décisions arrêtées : DC-1 à DC-12 (grilling hc-06, §0), capacité C-1 à C-6 (hc-08, §0.1), revue V-1 à V-6 (hc-07, §0.2) ; ADR 0004 **acceptée**. Points juridiques sous réserve du juriste (hc-10). Suivi : [carte wayfinder](../wayfinder/map-holo-compte.md). |
 | **Portée** | Produit, offre, exigences fonctionnelles et non fonctionnelles, jalons, pour étendre Holo-RGAA aux métiers des agences digitales et des ESN petites et moyennes. |
 | **Entrées** | Code `rgaa-rs/` à HEAD `28cecac` (vérifié le 2026-12-02) · [PRD Holo-RGAA Europe](PRD-holo-rgaa-europe.md) (v3) · [ADR 0004](../adr/0004-le-modele-ne-chiffre-pas-les-opportunites.md) · volets [socle](socle-audits-metiers-agences-esn.md), [domaines](domaines-cibles-et-ameliorations.md), [étude de marché](etude-existant-offres-agences-esn.md), [métiers](recommandations-metiers-agences.md), [plan d'action v2](plan-action-concret.md). |
 | **Relation au PRD Europe** | **Extension, pas remplacement.** Holo Compte réutilise le moteur, les règles R1–R7 et les décisions D1–D9 ; il ne modifie pas le pilote M1 (D5 : cabinets d'audit RGAA). §15 détaille les points de contact et les tensions. |
@@ -40,6 +40,17 @@ Convention de preuve (identique au PRD Europe) : **[code]** constaté dans le re
 | **C-4** | Ajout de **F-INFRA-1** en P0 (§9.13). |
 | **C-5** | **J0a allégé** : F-MES-1, F-CAR-3 et F-AUD-4 passent à J1 ; DC-2 ajustée. |
 | **C-6** | **Aucun recrutement avant la porte de J0b** (DC-7). Si elle est franchie, Holo Compte entre dans le scénario de financement (prd-11) avec une capacité dédiée ; sinon repli de DC-1 sans coût fixe engagé. |
+
+### 0.2 Revue des contrôles et approbation des livrables (grilling hc-07, 2026-12-02)
+
+| ID | Décision |
+|---|---|
+| **V-1** | **Une seule page de revue** (celle du pilote M1, F-VIS-8/9) avec **trois files** : tests RGAA, contrôles, livrables ; chacune triée par priorité ; authentification, raccourcis et vue détail communs. |
+| **V-2** | **Tout membre authentifié de l'agence est relecteur**, y compris de ce qu'il a préparé ; le contrôle croisé (quatre yeux) est un réglage par agence à partir de J1. |
+| **V-3** | La validation d'un livrable est une **approbation** (`GLOSSARY.md`) : `approuvé` ou `refusé` avec motif, sur un livrable identifié par son empreinte ; distincte de la décision de revue. |
+| **V-4** | **Report** d'une décision de revue au passage suivant si l'empreinte de la preuve **et** la version du contrôle ou du référentiel sont inchangées ; auteur et date d'origine conservés, affichés « revue le … » ; toute autre situation rouvre la revue. Jamais de report d'une approbation. |
+| **V-5** | **Impact métier** (`GLOSSARY.md`) sur les contrôles, **impact utilisateur** sur les tests RGAA ; posés par le relecteur. |
+| **V-6** | **Même signature** (clé inaccessible à l'agent + hook `PreToolUse`, décision de la carte PRD unique) pour les décisions sur tests, sur contrôles et pour les approbations. |
 
 ## 1. Résumé
 
@@ -201,7 +212,7 @@ RGAA. S'y ajoutent :
   moteur refuse de créer une opportunité dont la chaîne ne remonte pas à une preuve hachée. (F-OPP-2)
 - **R9** **Les prix ne viennent que du catalogue validé.** Le moteur refuse une fourchette absente du catalogue ;
   aucun outil exposé à un agent n'écrit de prix. (F-OPP-3, F-ONB-3)
-- **R10** **Rien ne part chez le compte client sans validation d'un relecteur authentifié, hors du client agent**
+- **R10** **Rien ne part chez le compte client sans approbation d'un relecteur authentifié, hors du client agent**
   (brief, proposition, devis, e-mail, PR). Un traitement planifié produit des brouillons, jamais un envoi. (F-CTL-3,
   F-VEI-1, F-VEI-3)
 - **R11** **Le contrôleur s'exécute sur toute sortie destinée au compte client** ; une sortie bloquée ne peut pas
@@ -321,7 +332,7 @@ d'automatisation, fixtures. L'impact utilisateur reste posé par le relecteur (R
 | F-OPP-1 | Crate `rgaa-opportunites` : règles **verdict / décision de revue → offre** en données (`opportunites.toml`), fonctions pures, **sans appel LLM** (ADR 0004) | P0 | Invariants CI : chaque règle cite des contrôles existants et des offres existantes |
 | F-OPP-2 | Opportunité = offre × actif × levier × « pourquoi maintenant » × preuves | P0 | R8 vérifiée par test ; un levier vient de F-LEV-1 |
 | F-OPP-3 | Fourchettes **uniquement** issues du catalogue validé | P0 | R9 vérifiée par test |
-| F-OPP-4 | Classement par impact **posé par le relecteur** ; estimation machine affichée comme proposition, jamais utilisée pour trier | P0 | Même règle que `priority.rs`, étendue aux contrôles (F-REF-1) |
+| F-OPP-4 | Classement par **impact utilisateur** (tests RGAA) ou **impact métier** (contrôles) **posé par le relecteur** (V-5) ; estimation machine affichée comme proposition, jamais utilisée pour trier | P0 | Même règle que `priority.rs`, étendue aux contrôles (F-REF-1) |
 | F-OPP-5 | Cycle de vie : proposée → présentée → devis → gagnée / perdue ; motif de perte ; saisi par l'agence | P1 | O2 calculé depuis ce cycle |
 | F-OPP-6 | Suggestion des 2–3 offres phares de l'agence à partir de tout son portefeuille | P1 | Visible au tableau de bord agence |
 
@@ -357,7 +368,7 @@ d'automatisation, fixtures. L'impact utilisateur reste posé par le relecteur (R
 |---|---|---|---|
 | F-CTL-1 | Contrôleur **déterministe** dans le moteur : chaque affirmation référence une preuve existante, chaque prix existe dans le catalogue, chaque levier vient de F-LEV-1 | P0 | Sortie bloquée sinon (R11) ; test par cas de blocage |
 | F-CTL-2 | Relecture par agent (extension de `verification-reviewer`) des formulations : alarmisme, promesse de conformité, jargon | P1 | Remarques jointes à la demande de validation |
-| F-CTL-3 | **Approbation de livrable** : généralisation d'`ApprovalState` à tout livrable (hash du livrable, relecteur, jeton) ; validation sur la **page de revue** par un relecteur authentifié (compte personnel, R5), jamais par un outil d'agent | P0 | Test : un outil MCP ne peut pas produire un livrable approuvé ; le hash approuvé = le hash envoyé |
+| F-CTL-3 | **Page de revue à trois cibles et approbation** (V-1 à V-6) : `ReviewEvent` étendu (aujourd'hui rattaché à un critère, auteur en texte libre, sans empreinte de preuve, `rgaa-core/src/types.rs:59`) en un événement de revue portant **cible** (test RGAA, contrôle, livrable), **compte personnel**, **empreinte de la preuve ou du livrable**, version du contrôle, signature ; **approbation** généralisant `ApprovalState` ; **report** selon V-4. Le modèle de données appartient au socle commun (C-2), l'interface des livrables vient en J0a. Jamais d'écriture par un outil d'agent | P0 | Tests : un outil MCP ne peut produire ni décision ni approbation ; l'empreinte approuvée = l'empreinte envoyée ; une preuve modifiée d'un octet ou une nouvelle version du contrôle rouvre la revue ; une approbation n'est jamais reportée |
 
 ### 9.12 Évaluations (`F-EVAL`)
 
@@ -470,7 +481,7 @@ selon le séquencement de prd-05. Les jalons suivants s'enchaînent par leurs po
 | D2, R5, R7 (aucun outil d'agent n'écrit un statut ; relecteur authentifié hors bande) | Repris et étendus aux prix (R9) et aux livrables (R10, F-CTL-3) ; aucun outil `valider_*` exposé aux agents |
 | D4 (pilote sans multi-tenant) | Sans conflit : D4 vise le pilote ; Holo Compte tourne en une instance gérée par agence (DC-9) et n'utilise `org_id` que pour l'isolation |
 | D5 (premier pilote = cabinets d'audit RGAA) | **Inchangé et prioritaire.** Avant le lancement de M1, Holo Compte ne mobilise que le socle commun (C-1, C-2), qui sert aussi le pilote |
-| F-VIS-8/9 (page de revue de M1) | Son modèle de données accepte dès la conception une décision sur un test RGAA, un contrôle ou un livrable (C-2) |
+| F-VIS-8/9 (page de revue de M1) | Une seule page, trois files (tests, contrôles, livrables) ; son modèle de données porte cible, compte personnel, empreinte et signature dès la conception (C-2, V-1, V-6) |
 | D6 (Mistral Large 4 juge la pertinence par défaut en mode desktop ; computer use = guidage) | Repris pour les tests RGAA ; même règle pour les contrôles *Assistés* |
 | D9 (pas de démonstration avant corrections de contraste, liens, types d'audit, transverses, méthodologies) | Applicable à tout usage réel : F-AUD-1 n'entre dans un brief qu'après ces corrections |
 | NF-1 (Confort : instance et données UE OVHcloud ; pas de page authentifiée vers une API externe) | Repris : l'instance gérée de DC-9 **est** l'instance Confort ; NF-1, F-AUD-12 |
@@ -487,12 +498,13 @@ selon le séquencement de prd-05. Les jalons suivants s'enchaînent par leurs po
 | v1.2 | 2026-12-02 | Recherches hc-01 à hc-05 reportées : §2.2 (EAA : textes, seuil « < 10 personnes et ≤ 2 M€ », sanction, 50 000 € hors EAA ; AI Act art. 50 en vigueur, fournisseur / déployeur ; CRA hors champ pour sites et SaaS) ; §5 capture réseau mesurée en HTTPS ; F-MES-1/2, F-AUD-3/5/7/13, F-DIST-3/5, F-ESN-1 précisées ; risque Obscura requalifié ; Q3, Q4, Q7, Q12 répondues, Q8 et Q13 sous réserve juriste |
 | v1.3 | 2026-12-02 | Grilling hc-06 : DC-1 à DC-9 arrêtées (DC-1 avec repli veille ; DC-2 = maintenance prouvée, EAA après D9 ; DC-3 au niveau le plus haut permis ; DC-7 porte précisée ; DC-8 ESN conditionnelles ; DC-9 remplacée par l'instance gérée UE) ; ajout de DC-10 (lieu des collectes), DC-11 (BYOK par défaut), DC-12 (sous-traitance et conservation) ; ADR 0004 acceptée ; Q10 et Q11 tranchées ; NF-1, F-CPT-4, F-USE-1, F-VEI-1 et §15 alignés |
 | v1.4 | 2026-12-02 | Grilling hc-08 (§0.1, C-1 à C-6) : socle commun seul avant M1 (F-INFRA-1, modèle de données de F-CTL-3, lanceur d'évaluation + F-EVAL-2) ; aucune date pour J0a / J0b, séquencement selon prd-05 ; ajout de F-INFRA-1 ; F-MES-1, F-CAR-3, F-AUD-4 à J1 ; DC-2 ajustée ; aucun recrutement avant la porte de J0b |
+| v1.5 | 2026-12-02 | Grilling hc-07 (§0.2, V-1 à V-6) : page de revue unique à trois files ; tout membre authentifié relecteur ; *Approbation* et *Impact métier* ajoutés au glossaire ; report des décisions à preuve et version inchangées ; même signature pour les trois cibles ; F-CTL-3, F-OPP-4, R10 et §15 alignés |
 
 ## 17. Vocabulaire
 
 Les termes propres à ce PRD sont définis dans `GLOSSARY.md`, section « Comptes clients des agences » : *Agence*,
 *Compte client*, *Prospect*, *Mandat*, *Actif*, *Contrôle*, *Catalogue*, *Opportunité*, *Levier*, *Brief de compte*,
-*Écart*, *Compte doré*. *Verdict* et *Décision de revue* s'appliquent aux contrôles comme aux tests RGAA. Le mot
+*Écart*, *Compte doré*, ainsi qu'*Approbation* et *Impact métier*. *Verdict* et *Décision de revue* s'appliquent aux contrôles comme aux tests RGAA. Le mot
 « constat » n'est pas employé (le glossaire l'évite) ; « compte » seul désigne le compte personnel d'un relecteur.
 « Plan de compte » est le terme commercial usuel des ESN et désigne un livrable pour un compte client.
 

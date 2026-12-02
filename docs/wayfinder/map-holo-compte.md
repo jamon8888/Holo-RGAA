@@ -34,10 +34,11 @@ d'exécution. La carte se ferme quand plus rien n'est à décider ; écrire le c
 - [Connecteurs et API tierces](tickets/hc-05-research-connecteurs-et-api-tierces.md) : MCP officiels pour GA4, HubSpot, Pipedrive, Salesforce, pas pour Search Console ni Meta ; appel direct des API en lecture seule, un OAuth par compte client ; vérification de l'app Google et limites d'usage des données ; Ad Library = données publiques, hors mandat.
 - [Arbitrage DC-1 à DC-9 et ADR 0004](tickets/hc-06-grilling-arbitrage-decisions-dc.md) : toutes retenues ou précisées ; entrée par la maintenance prouvée (EAA après D9) ; **instance gérée par agence** (Confort, OVHcloud UE) au lieu de l'auto-hébergement ; ajout de DC-10 (lieu des collectes), DC-11 (BYOK par défaut), DC-12 (sous-traitance, conservation) ; ADR 0004 acceptée ; Q10, Q11 tranchées. PRD v1.3.
 - [Capacité et pilote M1](tickets/hc-08-grilling-capacite-et-pilote-m1.md) : socle commun seul avant M1 (F-INFRA-1, modèle de données de F-CTL-3 dans la page de revue, lanceur d'évaluation + F-EVAL-2) ; aucune date pour J0a / J0b, suspendus à prd-05 ; F-MES-1, F-CAR-3, F-AUD-4 à J1 ; aucun recrutement avant la porte de J0b. PRD v1.4.
+- [Revue des contrôles hors RGAA](tickets/hc-07-grilling-revue-des-controles.md) : une seule page de revue (celle de M1) à trois files ; tout membre authentifié relecteur ; termes *Approbation* et *Impact métier* ; report des décisions à preuve et version inchangées ; même signature pour tout. PRD v1.5.
 
 ## Frontier
 
-Ouverts et sans blocage : [revue des contrôles hors RGAA](tickets/hc-07-grilling-revue-des-controles.md) · [mandat et RGPD](tickets/hc-10-task-mandat-et-rgpd.md) (juriste ; inclut la confirmation de hc-04 et les points de DC-6 et DC-12) · [offre, prix et nom](tickets/hc-09-grilling-offre-prix-et-nom.md)
+Ouverts et sans blocage : [mandat et RGPD](tickets/hc-10-task-mandat-et-rgpd.md) (juriste ; inclut la confirmation de hc-04 et les points de DC-6 et DC-12) · [offre, prix et nom](tickets/hc-09-grilling-offre-prix-et-nom.md)
 
 Bloqués : [prototype du brief de compte](tickets/hc-11-prototype-brief-de-compte.md) (hc-10)
 

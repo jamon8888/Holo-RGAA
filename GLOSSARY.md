@@ -89,12 +89,12 @@ La personne authentifiée qui confirme une décision de revue sur un test RGAA. 
 _Avoid_ : auditeur (persona, pas rôle), validateur, utilisateur
 
 **Décision de revue** :
-Le statut qu'un relecteur pose sur un test RGAA (`conforme`, `non conforme`, `non applicable`). Seul un humain en prend une.
+Le statut qu'un relecteur pose sur un test RGAA ou sur un contrôle (`conforme`, `non conforme`, `non applicable`). Seul un humain en prend une.
 _Avoid_ : verdict (réservé à la machine), validation, avis
 
 **Verdict** :
-Ce que la machine (règle ou modèle) rend sur un test RGAA. Sur un test Assisté, il ne sert qu'à ordonner la file de revue.
-_Avoid_ : décision, jugement
+Ce que la machine (règle ou modèle) rend sur un test RGAA ou sur un contrôle. Sur un test ou un contrôle Assisté, il ne sert qu'à ordonner la file de revue.
+_Avoid_ : décision, jugement, constat
 
 **Impact utilisateur** :
 La gravité qu'une non-conformité fait subir à l'utilisateur : `mineur`, `majeur` ou `bloquant`. C'est le relecteur qui la pose dans sa décision de revue ; une proposition de la machine est affichée comme une proposition et ne devient jamais l'impact retenu (R3).
@@ -133,3 +133,54 @@ _Avoid_ : plugin (seul), extension, skill (une skill n'est qu'une partie d'un pl
 **Preuve** :
 Ce qu'un plugin d'analyse rend sur un sujet (élément, média, page) : des mesures et des artefacts, avec leur portée. Une preuve **mesurée** est un calcul exact sur une entrée fiable ; une preuve **estimée** vient d'un échantillonnage ou d'un modèle et mène toujours à une revue.
 _Avoid_ : résultat, finding, constat, verdict
+
+### Comptes clients des agences
+
+**Agence** :
+L'organisation cliente de Holo (agence digitale ou ESN) qui suit les actifs de ses propres clients et prospects.
+_Avoid_ : client (désigne déjà la cliente de Holo), utilisateur, revendeur
+
+**Compte client** :
+Une organisation, cliente ou prospect d'une agence, que cette agence suit, avec l'ensemble de ses actifs.
+_Avoid_ : compte (seul, réservé au compte personnel du relecteur), client final, lead
+
+**Prospect** :
+Un compte client sans mandat. Ses actifs ne sont observés que passivement, comme un visiteur les voit.
+_Avoid_ : lead, cible
+
+**Mandat** :
+L'autorisation écrite par laquelle un compte client permet à son agence d'agir sur ses actifs au-delà de l'observation passive (formulaires, parcours connectés, connecteurs, correctifs).
+_Avoid_ : accord, consentement (réservé au RGPD)
+
+**Actif** :
+Ce qu'on observe chez un compte client : site, page, domaine, dépôt de code, document, vidéo, assistant conversationnel.
+_Avoid_ : ressource, asset, propriété
+
+**Contrôle** :
+Une vérification numérotée d'un référentiel autre que le RGAA (délivrabilité, obsolescence, sécurité passive…), appliquée à un actif. Comme un test RGAA, il a un niveau d'automatisation et rend un verdict ; un humain y pose une décision de revue.
+_Avoid_ : check, règle, test (réservé au test RGAA), critère
+
+**Catalogue** :
+L'ensemble des offres d'une agence, avec leurs unités et leurs fourchettes de prix, validées par elle. C'est la seule source des prix présentés à un compte client.
+_Avoid_ : grille tarifaire, offre (une offre n'est qu'une ligne du catalogue)
+
+**Opportunité** :
+Une mission qu'une agence peut proposer à un compte client, fondée sur des verdicts Automatiques ou des décisions de revue, et chiffrée dans son catalogue.
+_Avoid_ : lead, piste, recommandation, besoin
+
+**Levier** :
+La raison d'agir que porte une opportunité : obligation, risque, gain ou dette. Une obligation cite son texte, son état et sa date.
+_Avoid_ : argument, motif, urgence
+
+**Brief de compte** :
+Le livrable qui réunit, pour un compte client, l'état prouvé de ses actifs, ce qui a changé et les opportunités retenues.
+_Avoid_ : rapport (réservé au rapport d'audit), synthèse, fiche compte
+
+**Écart** :
+Ce qui a changé sur les actifs d'un compte client entre deux passages.
+_Avoid_ : delta, régression (un écart peut être une amélioration), diff
+
+**Compte doré** :
+Un compte client fictif, aux défauts connus, qui sert à évaluer les agents : on y attend des verdicts et des opportunités précis.
+_Avoid_ : fixture (réservé aux pages de test d'un mécanisme), jeu de test, benchmark
+

@@ -28,9 +28,10 @@ pub fn feature_for(command: &AuditCommand) -> Feature {
     match command {
         AuditCommand::Analyze(_) | AuditCommand::Report(_) => Feature::FullAudit,
         AuditCommand::Igt(_) => Feature::Igt,
-        AuditCommand::Verify(_) | AuditCommand::Review(_) | AuditCommand::Policy(_) => {
-            Feature::Remediation
-        }
+        AuditCommand::Approve(_)
+        | AuditCommand::Verify(_)
+        | AuditCommand::Review(_)
+        | AuditCommand::Policy(_) => Feature::Remediation,
     }
 }
 

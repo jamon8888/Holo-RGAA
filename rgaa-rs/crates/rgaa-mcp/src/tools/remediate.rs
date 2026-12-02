@@ -76,7 +76,7 @@ impl From<SourceLocationInput> for rgaa_remediation::SourceLocation {
 pub enum ApprovalStateDto {
     Required,
     NotRequired,
-    Approved { approver: String, token: String },
+    Approved { approver: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -90,20 +90,19 @@ pub struct PatchProposalDto {
     pub validation_commands: Vec<String>,
     pub expected_effect: String,
     pub proposal_hash: String,
+    /// No token here, on purpose: the approval token needs the reviewer's key, which this
+    /// server (and so any agent calling it) never holds. The reviewer gets it with `rgaa approve`.
     pub approval_state: ApprovalStateDto,
-    pub approval_token: String,
 }
 
 impl From<rgaa_remediation::PatchProposal> for PatchProposalDto {
     fn from(proposal: rgaa_remediation::PatchProposal) -> Self {
-        let approval_token = proposal.approval_token();
         let approval_state = match proposal.approval_state() {
             rgaa_remediation::ApprovalState::Required => ApprovalStateDto::Required,
             rgaa_remediation::ApprovalState::NotRequired => ApprovalStateDto::NotRequired,
             rgaa_remediation::ApprovalState::Approved { approver, .. } => {
                 ApprovalStateDto::Approved {
                     approver: approver.clone(),
-                    token: approval_token.clone(),
                 }
             }
         };
@@ -118,7 +117,6 @@ impl From<rgaa_remediation::PatchProposal> for PatchProposalDto {
             expected_effect: proposal.expected_effect,
             proposal_hash: proposal.proposal_hash,
             approval_state,
-            approval_token,
         }
     }
 }

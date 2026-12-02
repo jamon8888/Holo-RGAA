@@ -116,16 +116,17 @@ fn full_remediation_loop_analyze_to_resolve() {
 
     // Step 4: Approve
     assert!(guidance.proposal.requires_approval());
+    let key = rgaa_remediation::ApprovalKey::new(b"test-key-0123456789abcdef".to_vec());
     guidance
         .proposal
-        .ensure_approved()
+        .ensure_approved(&key)
         .expect_err("not approved yet");
-    let token = guidance.proposal.approval_token();
+    let token = guidance.proposal.approval_token(&key);
     guidance
         .proposal
-        .approve("reviewer", &token)
+        .approve("reviewer", &token, &key)
         .expect("approve");
-    guidance.proposal.ensure_approved().expect("approved");
+    guidance.proposal.ensure_approved(&key).expect("approved");
 
     // Step 5: Apply — transition lifecycle
     lifecycle

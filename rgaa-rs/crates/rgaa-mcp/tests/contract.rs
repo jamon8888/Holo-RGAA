@@ -274,7 +274,13 @@ fn approval_state_and_token_are_surfaced_in_response_dto() {
         } => {
             assert_eq!(issue_id, "approval");
             assert_eq!(proposal.approval_state, ApprovalStateDto::Required);
-            assert!(proposal.approval_token.starts_with("rgaa-approval-v1-"));
+            // An agent must not be handed what it would need to approve its own patch.
+            let wire = serde_json::to_string(&proposal).expect("serialize proposal");
+            assert!(
+                !wire.contains("token"),
+                "no approval token on the wire: {wire}"
+            );
+            assert!(!wire.contains("rgaa-approval-"));
         }
         rgaa_mcp::RemediationOutcomeDto::Error { .. } => panic!("expected an ok proposal"),
     }

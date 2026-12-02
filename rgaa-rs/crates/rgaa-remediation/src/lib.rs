@@ -234,13 +234,17 @@ mod contract_tests {
             panic!("expected proposal")
         };
         assert!(guidance.proposal.requires_approval());
-        assert!(guidance.proposal.ensure_approved().is_err());
-        let token = guidance.proposal.approval_token();
+        assert!(guidance
+            .proposal
+            .ensure_approved(&ApprovalKey::new(b"test-key-0123456789abcdef".to_vec()))
+            .is_err());
+        let key = ApprovalKey::new(b"test-key-0123456789abcdef".to_vec());
+        let token = guidance.proposal.approval_token(&key);
         guidance
             .proposal
-            .approve("reviewer", &token)
+            .approve("reviewer", &token, &key)
             .expect("approve");
-        assert!(guidance.proposal.ensure_approved().is_ok());
+        assert!(guidance.proposal.ensure_approved(&key).is_ok());
     }
 
     #[test]
@@ -361,7 +365,10 @@ mod contract_tests {
             panic!("expected proposal")
         };
         assert!(!guidance.proposal.requires_approval());
-        guidance.proposal.ensure_approved().expect("not required");
+        guidance
+            .proposal
+            .ensure_approved(&ApprovalKey::new(b"k".to_vec()))
+            .expect("not required");
     }
 
     #[test]
@@ -402,11 +409,14 @@ mod contract_tests {
             vec![],
             "effect",
         );
-        assert!(proposal.approve("reviewer", "wrong-token").is_err());
-        let token = proposal.approval_token();
-        proposal.approve("reviewer", &token).expect("valid token");
+        let key = ApprovalKey::new(b"test-key-0123456789abcdef".to_vec());
+        assert!(proposal.approve("reviewer", "wrong-token", &key).is_err());
+        let token = proposal.approval_token(&key);
+        proposal
+            .approve("reviewer", &token, &key)
+            .expect("valid token");
         proposal.proposal_id = "changed".into();
-        assert!(proposal.ensure_approved().is_err());
+        assert!(proposal.ensure_approved(&key).is_err());
         let mut changed = PatchProposal::new(
             "p",
             vec!["f".into()],
@@ -417,12 +427,12 @@ mod contract_tests {
             vec![],
             "effect",
         );
-        let changed_token = changed.approval_token();
+        let changed_token = changed.approval_token(&key);
         changed
-            .approve("reviewer", &changed_token)
+            .approve("reviewer", &changed_token, &key)
             .expect("valid token");
         changed.diff = "different diff".into();
-        assert!(changed.ensure_approved().is_err());
+        assert!(changed.ensure_approved(&key).is_err());
     }
 
     #[test]
@@ -442,7 +452,64 @@ mod contract_tests {
         let restored: PatchProposal =
             serde_json::from_value(payload).expect("deserialize proposal");
         assert!(restored.requires_approval());
-        assert!(restored.ensure_approved().is_err());
+        assert!(restored
+            .ensure_approved(&ApprovalKey::new(b"k".to_vec()))
+            .is_err());
+    }
+
+    fn sample_proposal() -> PatchProposal {
+        PatchProposal::new(
+            "p",
+            vec!["f".into()],
+            "diff",
+            vec!["file".into()],
+            "why",
+            vec![],
+            vec![],
+            "effect",
+        )
+    }
+
+    #[test]
+    fn only_the_key_holder_can_make_a_valid_approval() {
+        let reviewer = ApprovalKey::new(b"reviewer-key-0123456789abcdef".to_vec());
+        let agent_guess = ApprovalKey::new(b"agent-guess-0123456789abcdef".to_vec());
+        let mut proposal = sample_proposal();
+        // Everything the proposal itself carries (the old, keyless token was built from it).
+        let keyless = format!(
+            "rgaa-approval-v1-{}-{}",
+            proposal.proposal_id, proposal.proposal_hash
+        );
+        assert!(proposal.approve("agent", &keyless, &reviewer).is_err());
+        let forged = proposal.approval_token(&agent_guess);
+        assert!(proposal.approve("agent", &forged, &reviewer).is_err());
+        assert!(proposal.ensure_approved(&reviewer).is_err());
+        let real = proposal.approval_token(&reviewer);
+        proposal
+            .approve("reviewer", &real, &reviewer)
+            .expect("the key holder's token is accepted");
+        assert!(proposal.ensure_approved(&reviewer).is_ok());
+        // A stored approval is re-checked against the key on every use.
+        assert!(proposal.ensure_approved(&agent_guess).is_err());
+    }
+
+    #[test]
+    fn proposal_hash_is_sha256_and_covers_field_boundaries() {
+        let a = sample_proposal();
+        assert!(a.proposal_hash.starts_with("rgaa-proposal-v2-"));
+        assert_eq!(a.proposal_hash.len(), "rgaa-proposal-v2-".len() + 64);
+        // Moving text between two adjacent fields must change the hash.
+        let b = PatchProposal::new(
+            "p",
+            vec!["f".into()],
+            "dif",
+            vec!["f".into(), "ile".into()],
+            "why",
+            vec![],
+            vec![],
+            "effect",
+        );
+        assert_ne!(a.proposal_hash, b.proposal_hash);
     }
 
     #[test]

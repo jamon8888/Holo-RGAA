@@ -200,25 +200,27 @@ fn approval_token_is_bound_to_proposal() {
         vec![],
         "effect",
     );
-    let token = proposal.approval_token();
+    let key = rgaa_remediation::ApprovalKey::new(b"test-key-0123456789abcdef".to_vec());
+    let token = proposal.approval_token(&key);
 
     // Correct token works
     let mut p = proposal.clone();
-    p.approve("reviewer", &token).expect("valid token");
+    p.approve("reviewer", &token, &key).expect("valid token");
 
     // Wrong token rejected
     let mut p2 = proposal.clone();
-    assert!(p2.approve("reviewer", "wrong-token").is_err());
+    assert!(p2.approve("reviewer", "wrong-token", &key).is_err());
 
     // Modified proposal: approve succeeds (token matches stored hash) but ensure_approved fails
     let mut p3 = proposal.clone();
-    let token3 = p3.approval_token();
+    let token3 = p3.approval_token(&key);
     p3.diff = "tampered".into();
     // approve() only checks token against stored proposal_hash, so it succeeds
-    p3.approve("reviewer", &token3).expect("token matches");
+    p3.approve("reviewer", &token3, &key)
+        .expect("token matches");
     // But ensure_approved() recomputes hash and detects tampering
     assert!(
-        p3.ensure_approved().is_err(),
+        p3.ensure_approved(&key).is_err(),
         "tampered proposal should fail ensure_approved"
     );
 }
@@ -241,5 +243,7 @@ fn deserialized_approval_bypass_is_blocked() {
     let restored: rgaa_remediation::PatchProposal =
         serde_json::from_value(payload).expect("deserialize");
     assert!(restored.requires_approval());
-    assert!(restored.ensure_approved().is_err());
+    assert!(restored
+        .ensure_approved(&rgaa_remediation::ApprovalKey::new(b"k".to_vec()))
+        .is_err());
 }

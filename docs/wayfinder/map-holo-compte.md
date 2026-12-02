@@ -41,7 +41,7 @@ d'exécution. La carte se ferme quand plus rien n'est à décider ; écrire le c
 
 ## Frontier
 
-Ouverts et sans blocage : [mandat et RGPD](tickets/hc-10-task-mandat-et-rgpd.md) (juriste ; inclut la confirmation de hc-04 et les points de DC-6 et DC-12) · [antériorité du nom Annalysa](tickets/hc-12-research-anteriorite-nom-annalysa.md)
+Ouverts et sans blocage : [mandat et RGPD](tickets/hc-10-task-mandat-et-rgpd.md) (juriste ; inclut la confirmation de hc-04 et les points de DC-6 et DC-12) · [antériorité du nom Annalysa](tickets/hc-12-research-anteriorite-nom-annalysa.md) (recherche publique faite : sociétés et paquets sans conflit, `annalysa.com` pris ; **reste les registres de marques**, à faire par un humain)
 
 Bloqués : [prototype du brief de compte](tickets/hc-11-prototype-brief-de-compte.md) (hc-10)
 

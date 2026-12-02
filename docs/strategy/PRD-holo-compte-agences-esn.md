@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Statut** | **v1.5** (2026-12-02). Décisions arrêtées : DC-1 à DC-12 (grilling hc-06, §0), capacité C-1 à C-6 (hc-08, §0.1), revue V-1 à V-6 (hc-07, §0.2) ; ADR 0004 **acceptée**. Points juridiques sous réserve du juriste (hc-10). Suivi : [carte wayfinder](../wayfinder/map-holo-compte.md). |
+| **Statut** | **v1.6** (2026-12-02). Décisions arrêtées : DC-1 à DC-12 (grilling hc-06, §0), capacité C-1 à C-6 (hc-08, §0.1), revue V-1 à V-6 (hc-07, §0.2), **suite de plugins S-1 à S-5** (§0.3, [ADR 0005](../adr/0005-un-moteur-des-plugins-de-domaine.md)) ; ADR 0004 **acceptée**. Points juridiques sous réserve du juriste (hc-10). Suivi : [carte wayfinder](../wayfinder/map-holo-compte.md). |
 | **Portée** | Produit, offre, exigences fonctionnelles et non fonctionnelles, jalons, pour étendre Holo-RGAA aux métiers des agences digitales et des ESN petites et moyennes. |
 | **Entrées** | Code `rgaa-rs/` à HEAD `28cecac` (vérifié le 2026-12-02) · [PRD Holo-RGAA Europe](PRD-holo-rgaa-europe.md) (v3) · [ADR 0004](../adr/0004-le-modele-ne-chiffre-pas-les-opportunites.md) · volets [socle](socle-audits-metiers-agences-esn.md), [domaines](domaines-cibles-et-ameliorations.md), [étude de marché](etude-existant-offres-agences-esn.md), [métiers](recommandations-metiers-agences.md), [plan d'action v2](plan-action-concret.md). |
 | **Relation au PRD Europe** | **Extension, pas remplacement.** Holo Compte réutilise le moteur, les règles R1–R7 et les décisions D1–D9 ; il ne modifie pas le pilote M1 (D5 : cabinets d'audit RGAA). §15 détaille les points de contact et les tensions. |
@@ -17,7 +17,7 @@ Convention de preuve (identique au PRD Europe) : **[code]** constaté dans le re
 
 | ID | Décision | Raison |
 |---|---|---|
-| **DC-1** | Holo Compte est une **équipe d'agents métiers** posée sur le moteur de preuves existant ; le livrable central est le **brief de compte** (état prouvé + opportunités chiffrées). **Repli** : si la porte de J0b échoue (DC-7), le produit se réduit à la veille (maintenance prouvée revendue par l'agence). | **[hypothèse]** les agences achètent du pipeline et de la marge plutôt que des audits (étude §2, sources surtout anglo-saxonnes) ; la porte de J0b la teste. |
+| **DC-1** | Holo est une **suite de plugins MCP métiers, un par domaine**, posée sur un moteur de preuves commun ; chaque plugin de domaine sert seul. Le **plugin Compte** orchestre les plugins installés et en tire le livrable central, le **brief de compte** (état prouvé + opportunités chiffrées). **Repli** : si la porte de J0b échoue (DC-7), le plugin Compte se réduit à la veille (maintenance prouvée revendue par l'agence) ; les plugins de domaine restent. | **[hypothèse]** les agences achètent du pipeline et de la marge plutôt que des audits (étude §2) ; la porte de J0b la teste. Une suite s'adopte domaine par domaine. |
 | **DC-2** | **Point d'entrée commercial : la maintenance prouvée** sur les contrôles *Automatiques*, sur les **comptes clients existants** de l'agence : **délivrabilité, sécurité passive et robots IA à J0b**, obsolescence à J1 (hc-08). L'EAA entre dans le brief **après la levée de D9** (#439, #371, #428, #429 ouverts au 2026-12-02) ; c'est un levier parmi d'autres, pas la porte d'entrée. | Ces contrôles sont mesurables sans Obscura (collecteur Domaine) ; l'obsolescence fondée sur Obscura est incomplète (hc-01) ; D9 interdit de montrer de l'accessibilité avant ses corrections ; la sanction EAA est une contravention de 5e classe (hc-04). |
 | **DC-3** | Chaque domaine démarre **au niveau le plus haut que la preuve permet** : *Automatique* quand la mesure est déterministe (F-AUD-2/3/4/6), *Assisté* seulement pour les domaines de jugement (assistants IA, bannière, contenu, UX), durcis ensuite par fixtures. | Briefs propres dès le départ là où c'est possible ; reprend les niveaux du `GLOSSARY.md`. |
 | **DC-4** | **Toute logique métier vit dans le moteur (MCP / CLI / API)**, jamais dans les skills : chiffrage, règles d'opportunités, contrôles de preuve compris. | F-PLG-4 du PRD Europe ; [ADR 0004](../adr/0004-le-modele-ne-chiffre-pas-les-opportunites.md) (acceptée). |
@@ -52,9 +52,21 @@ Convention de preuve (identique au PRD Europe) : **[code]** constaté dans le re
 | **V-5** | **Impact métier** (`GLOSSARY.md`) sur les contrôles, **impact utilisateur** sur les tests RGAA ; posés par le relecteur. |
 | **V-6** | **Même signature** (clé inaccessible à l'agent + hook `PreToolUse`, décision de la carte PRD unique) pour les décisions sur tests, sur contrôles et pour les approbations. |
 
+### 0.3 Suite de plugins de domaine (2026-12-02)
+
+| ID | Décision |
+|---|---|
+| **S-1** | **Un plugin de domaine par domaine métier** (accessibilité, délivrabilité, sécurité passive, obsolescence, assistants IA, lisibilité moteurs IA, traceurs et consentement, performance et éco-conception, design system, vidéo, dépôt et SBOM), plus un **plugin Compte** (portefeuille, catalogue, opportunités, brief de compte, veille) qui s'appuie sur les plugins installés. Chaque plugin de domaine est utilisable seul (audit ponctuel sans compte client). |
+| **S-2** | **Un seul moteur MCP** (`rgaa-mcp`, futur `holo-mcp`) dont les outils sont **regroupés par domaine** (`a11y.*`, `deliv.*`, `secu.*`, `compte.*`…) ; un groupe s'active quand son plugin est installé et que la licence le couvre. Le plugin de domaine apporte skills, agents, commandes et l'activation de son groupe ; jamais de logique métier (DC-4). Voir [ADR 0005](../adr/0005-un-moteur-des-plugins-de-domaine.md). |
+| **S-3** | Les plugins d'accessibilité existants (`rgaa-consultant`, `acces-accessibility`, `rgaa-codex`) sont **le premier plugin de domaine**, inscrits sous leur nom actuel ; harmonisation (nom, groupe `a11y.*`) **après le lancement de M1** (D5). |
+| **S-4** | **La feuille de route s'exprime en plugins livrés par jalon** (§12) ; les exigences F-AUD-x détaillent chaque plugin. |
+| **S-5** | **Une `Feature` de licence par plugin de domaine** (F-DIST-4) ; la grille commerciale (au plugin, en suite, en paliers) est décidée en hc-09. |
+
 ## 1. Résumé
 
-Holo Compte donne à une agence digitale (puis à une ESN) **une équipe d'agents qui travaille son portefeuille de
+Holo est une **suite de plugins MCP métiers** : un plugin par domaine (accessibilité, délivrabilité, sécurité passive,
+assistants IA…), utilisable seul, sur un moteur de preuves commun. Le **plugin Compte** les réunit et donne à une agence
+digitale (puis à une ESN) **une équipe d'agents qui travaille son portefeuille de
 comptes clients** : un agent cartographie les actifs de chaque compte client, des auditeurs de domaine produisent des
 verdicts **prouvés** sur des contrôles (délivrabilité, sécurité passive, obsolescence, traceurs, assistants IA,
 lisibilité pour les moteurs IA…) en plus des tests RGAA, un stratège transforme verdicts *Automatiques* et décisions
@@ -178,10 +190,10 @@ le travail est compté dans les exigences.
                 │ client agent desktop (MCP + plugin) · CLI │
                 │ API REST · webhooks · PDF · page de revue │
                 └───────────────────┬──────────────────────┘
-   Agents métiers (skills, orchestration seulement — DC-4)
-   onboarding · cartographe · auditeurs de domaine · stratège · commercial
-   remédiateur · veille · veille réglementaire
-                                    │ outils MCP (lecture + demandes)
+   Plugins de domaine (skills, agents, commandes — orchestration seulement, DC-4)
+   a11y · deliv · secu · obso · ia · moteurs-ia · traceurs · perf · design · video · depot
+   Plugin Compte : onboarding · cartographe · stratège · commercial · veille
+                                    │ un seul moteur MCP, outils groupés par domaine (S-2)
  ┌──────────────────────────────────┴───────────────────────────────────┐
  │ Moteur (Rust) — instance gérée par agence, UE (DC-9, DC-10)           │
  │  Mesure : orchestrateur + plugins + collecteurs (page, réseau,        │
@@ -383,10 +395,10 @@ d'automatisation, fixtures. L'impact utilisateur reste posé par le relecteur (R
 
 | ID | Exigence | Prio | Critère d'acceptation |
 |---|---|---|---|
-| F-DIST-1 | Outils MCP : `list_comptes_clients`, `cartographier_compte_client`, `auditer_compte_client`, `opportunites_compte_client`, `brief_de_compte`, `veille_ecarts`, `demander_validation` (crée une demande ; ne valide rien) | P0 | Même résultat via MCP, CLI et API (F-PLG-4) ; aucun outil n'écrit un statut, un prix ou une approbation (test) |
-| F-DIST-2 | Commande d'agent `/brief <compte client>` et agents métiers dans le plugin (orchestration seulement) | P0 | Test CI : aucun montant ni identifiant de règle d'opportunité dans les skills (DC-4) |
+| F-DIST-1 | **Moteur MCP unique, outils groupés par domaine** (S-2) : `a11y.*` (existants), `deliv.*`, `secu.*`, `obso.*`, `ia.*`, `moteurs_ia.*`, `traceurs.*`, `perf.*`, `design.*`, `video.*`, `depot.*`, et `compte.*` (`list_comptes_clients`, `cartographier_compte_client`, `auditer_compte_client` qui appelle les groupes actifs, `opportunites_compte_client`, `brief_de_compte`, `veille_ecarts`, `demander_validation` — crée une demande, ne valide rien) ; un groupe n'est exposé que si son plugin est installé et que la licence le couvre | P0 | Même résultat via MCP, CLI et API (F-PLG-4) ; un groupe non licencié n'apparaît pas dans la liste des outils ; aucun outil n'écrit un statut, un prix ou une approbation (test) |
+| F-DIST-2 | **Un plugin agent par domaine** (skills, agents, commandes, activation de son groupe d'outils) et un **plugin Compte** (commande `/brief <compte client>`, agents d'onboarding, de cartographie, stratège, commercial, veille) ; orchestration seulement ; chaque plugin de domaine fonctionne sans le plugin Compte | P0 | Test CI : aucun montant ni identifiant de règle d'opportunité dans les skills (DC-4) ; chaque plugin de domaine passe un audit ponctuel sans compte client |
 | F-DIST-3 | Claude Desktop : extension **`.mcpb` signée par plateforme** (`rgaa-mcp` + Obscura embarqués, clé BYOK dans le trousseau de l'OS). Claude Code et Codex : marketplace + `install.sh` corrigé (Windows, vérification `.sha256`, clé hors fichier en clair) (hc-03) | P0 | Installation < 10 min sur poste vierge, mesurée sur macOS et Windows |
-| F-DIST-4 | Paliers de §8.1 en licence : nouvelles `Feature` et **plafond de comptes clients** (le mécanisme actuel ne connaît que des quotas quotidiens) | P0 | Palier gratuit refusé au 4e compte client — test |
+| F-DIST-4 | Licence : **une `Feature` par plugin de domaine** et une pour le plugin Compte (S-5), **plafond de comptes clients** (le mécanisme actuel ne connaît que des quotas quotidiens) ; grille commerciale en hc-09 | P0 | Un groupe d'outils sans `Feature` est refusé ; palier gratuit refusé au 4e compte client — tests |
 | F-DIST-5 | Connecteurs sous mandat (Search Console, GA4, CRM) par **appel direct des API officielles**, scopes en lecture seule, un OAuth par compte client ; les serveurs MCP des éditeurs exigent un utilisateur connecté et ne servent pas à la veille (hc-05). La bibliothèque publicitaire de Meta est publique : lue avec notre jeton, hors mandat | P1 | Autorisation explicite du compte client, révocable (F-CPT-6) ; vérification de l'app OAuth Google obtenue |
 | F-DIST-6 | Application desktop dédiée | P2 | Seulement si demandée (§3 non-objectifs) |
 | F-INFRA-1 | **Instance gérée par agence** (DC-9) : provisionnement API + Postgres sur OVHcloud UE, sauvegardes, mises à jour, supervision, purge (DC-12), révocation ; partagée avec l'instance Confort du PRD Europe (socle commun, C-2) | P0 | Instance d'agence créée et détruite par script en < 30 min ; sauvegarde restaurée en test ; aucune donnée d'une agence lisible depuis une autre |
@@ -427,6 +439,17 @@ d'automatisation, fixtures. L'impact utilisateur reste posé par le relecteur (R
 | Rétention mensuelle des agences payantes | Facturation | — | ≥ 90 % |
 
 ## 12. Jalons
+
+**Plugins livrés par jalon** (S-4) :
+
+| Jalon | Plugins de domaine | Plugin Compte |
+|---|---|---|
+| Existant | Accessibilité (`rgaa-consultant`, `acces-accessibility`, `rgaa-codex`) | — |
+| J0a | **Délivrabilité**, **Sécurité passive** (collecteur Domaine, sans Obscura) | Socle : portefeuille, catalogue, opportunités, contrôleur |
+| J0b | **Lisibilité moteurs IA** (robots), **Assistants IA** | Brief de compte, onboarding |
+| J1 | Obsolescence, Traceurs et consentement, Performance et éco-conception, Design system, Vidéo | Veille, marque blanche |
+| J2 | Dépôt et SBOM (ESN), connecteurs (Search Console, GA4, CRM) | Plan de compte ESN |
+| J3 | Plugins écrits par les agences (sidecars + skills), place de marché | — |
 
 **Aucune date** (C-3) : le **socle commun** se fait avant le lancement du pilote M1 ; J0a commence après ce lancement,
 selon le séquencement de prd-05. Les jalons suivants s'enchaînent par leurs portes, pas par le calendrier.
@@ -499,6 +522,7 @@ selon le séquencement de prd-05. Les jalons suivants s'enchaînent par leurs po
 | v1.3 | 2026-12-02 | Grilling hc-06 : DC-1 à DC-9 arrêtées (DC-1 avec repli veille ; DC-2 = maintenance prouvée, EAA après D9 ; DC-3 au niveau le plus haut permis ; DC-7 porte précisée ; DC-8 ESN conditionnelles ; DC-9 remplacée par l'instance gérée UE) ; ajout de DC-10 (lieu des collectes), DC-11 (BYOK par défaut), DC-12 (sous-traitance et conservation) ; ADR 0004 acceptée ; Q10 et Q11 tranchées ; NF-1, F-CPT-4, F-USE-1, F-VEI-1 et §15 alignés |
 | v1.4 | 2026-12-02 | Grilling hc-08 (§0.1, C-1 à C-6) : socle commun seul avant M1 (F-INFRA-1, modèle de données de F-CTL-3, lanceur d'évaluation + F-EVAL-2) ; aucune date pour J0a / J0b, séquencement selon prd-05 ; ajout de F-INFRA-1 ; F-MES-1, F-CAR-3, F-AUD-4 à J1 ; DC-2 ajustée ; aucun recrutement avant la porte de J0b |
 | v1.5 | 2026-12-02 | Grilling hc-07 (§0.2, V-1 à V-6) : page de revue unique à trois files ; tout membre authentifié relecteur ; *Approbation* et *Impact métier* ajoutés au glossaire ; report des décisions à preuve et version inchangées ; même signature pour les trois cibles ; F-CTL-3, F-OPP-4, R10 et §15 alignés |
+| v1.6 | 2026-12-02 | Rappel du porteur : l'idée est une **suite de plugins MCP pour tous les domaines**. DC-1 reformulée ; §0.3 (S-1 à S-5) ; ADR 0005 (un moteur, des plugins de domaine) ; §1, §6, F-DIST-1/2/4 et §12 (plugins par jalon) réécrits ; terme *Plugin de domaine* au glossaire |
 
 ## 17. Vocabulaire
 

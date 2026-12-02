@@ -138,6 +138,10 @@ _Avoid_ : plugin (seul, ambigu avec le plugin agent), analyseur, moteur, module 
 Extension de Claude Code ou de Codex qui guide l'utilisateur (audit, remédiation, revue, rapport) en appelant nos outils. Il présente les preuves, il ne les produit pas.
 _Avoid_ : plugin (seul), extension, skill (une skill n'est qu'une partie d'un plugin agent)
 
+**Plugin de domaine** :
+Plugin agent consacré à un domaine métier (accessibilité, délivrabilité, sécurité passive…), avec le groupe d'outils du moteur qu'il active. Il sert seul ; le plugin Compte réunit ceux qui sont installés pour un compte client.
+_Avoid_ : module, add-on, extension, MCP métier
+
 **Preuve** :
 Ce qu'un plugin d'analyse rend sur un sujet (élément, média, page) : des mesures et des artefacts, avec leur portée. Une preuve **mesurée** est un calcul exact sur une entrée fiable ; une preuve **estimée** vient d'un échantillonnage ou d'un modèle et mène toujours à une revue.
 _Avoid_ : résultat, finding, constat, verdict

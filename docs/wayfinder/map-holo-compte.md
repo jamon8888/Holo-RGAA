@@ -35,6 +35,7 @@ d'exécution. La carte se ferme quand plus rien n'est à décider ; écrire le c
 - [Arbitrage DC-1 à DC-9 et ADR 0004](tickets/hc-06-grilling-arbitrage-decisions-dc.md) : toutes retenues ou précisées ; entrée par la maintenance prouvée (EAA après D9) ; **instance gérée par agence** (Confort, OVHcloud UE) au lieu de l'auto-hébergement ; ajout de DC-10 (lieu des collectes), DC-11 (BYOK par défaut), DC-12 (sous-traitance, conservation) ; ADR 0004 acceptée ; Q10, Q11 tranchées. PRD v1.3.
 - [Capacité et pilote M1](tickets/hc-08-grilling-capacite-et-pilote-m1.md) : socle commun seul avant M1 (F-INFRA-1, modèle de données de F-CTL-3 dans la page de revue, lanceur d'évaluation + F-EVAL-2) ; aucune date pour J0a / J0b, suspendus à prd-05 ; F-MES-1, F-CAR-3, F-AUD-4 à J1 ; aucun recrutement avant la porte de J0b. PRD v1.4.
 - [Revue des contrôles hors RGAA](tickets/hc-07-grilling-revue-des-controles.md) : une seule page de revue (celle de M1) à trois files ; tout membre authentifié relecteur ; termes *Approbation* et *Impact métier* ; report des décisions à preuve et version inchangées ; même signature pour tout. PRD v1.5.
+- Rappel du porteur (hors ticket) : **suite de plugins MCP pour tous les domaines** ; un plugin par domaine utilisable seul + un plugin Compte ; un seul moteur MCP à outils groupés par domaine ([ADR 0005](../adr/0005-un-moteur-des-plugins-de-domaine.md)) ; feuille de route en plugins par jalon ; une `Feature` par plugin, grille en hc-09. PRD v1.6.
 
 ## Frontier
 

@@ -3,7 +3,7 @@
 - Label: `wayfinder:grilling` (HITL)
 - Status: open · Assignee: (unclaimed)
 - Blocks: calendrier des jalons J0–J3
-- Blocked by: hc-06
+- Blocked by: (none — frontier ; hc-06 fermé)
 
 ## Question
 

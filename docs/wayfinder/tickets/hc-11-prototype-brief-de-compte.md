@@ -3,7 +3,7 @@
 - Label: `wayfinder:prototype` (HITL)
 - Status: open · Assignee: (unclaimed)
 - Blocks: F-COM-1, F-VEI-3
-- Blocked by: hc-06, hc-10
+- Blocked by: hc-10
 
 ## Question
 

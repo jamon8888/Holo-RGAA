@@ -1,6 +1,6 @@
 # 0004 — Dans Holo Compte, le modèle ne crée pas d'opportunité et ne chiffre rien
 
-- Statut : proposé
+- Statut : accepté (grilling hc-06, 2026-12-02)
 - Date : 2026-12-02
 - Contexte d'origine : [PRD Holo Compte](../strategy/PRD-holo-compte-agences-esn.md) (DC-4, DC-5, R8–R11, F-OPP-1, F-CTL-1)
 
@@ -28,7 +28,8 @@ La création des opportunités, leur chiffrage et le contrôle des sorties desti
 - aucun outil exposé à un agent n'écrit un prix ni ne marque une opportunité comme validée.
 
 Le modèle orchestre, cartographie, explique, rédige et propose des formulations. Il ne décide ni qu'une
-opportunité existe, ni ce qu'elle coûte.
+opportunité existe, ni ce qu'elle coûte. Il peut **proposer à l'agence, en interne**, une règle ou une offre
+qui manque ; elle ne devient active qu'une fois validée par l'agence et couverte par des tests.
 
 ## Conséquences
 

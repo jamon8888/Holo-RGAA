@@ -3,7 +3,7 @@
 - Label: `wayfinder:grilling` (HITL)
 - Status: open · Assignee: (unclaimed)
 - Blocks: F-DIST-4 (paliers de licence)
-- Blocked by: hc-06
+- Blocked by: (none — frontier ; hc-06 fermé)
 
 ## Question
 

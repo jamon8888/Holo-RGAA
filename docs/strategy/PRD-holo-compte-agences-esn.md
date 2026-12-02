@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Statut** | **v1.2 — proposition** (2026-12-02), après contre-revue adversariale et recherches hc-01 à hc-05 (§16). Aucune décision n'est arrêtée : les décisions du §0 sont **proposées** au porteur ; leur arbitrage est suivi dans la [carte wayfinder](../wayfinder/map-holo-compte.md). |
+| **Statut** | **v1.3** (2026-12-02). Décisions DC-1 à DC-9 **arrêtées** au grilling hc-06 (§0) ; ADR 0004 **acceptée**. Points juridiques sous réserve du juriste (hc-10). Suivi : [carte wayfinder](../wayfinder/map-holo-compte.md). |
 | **Portée** | Produit, offre, exigences fonctionnelles et non fonctionnelles, jalons, pour étendre Holo-RGAA aux métiers des agences digitales et des ESN petites et moyennes. |
 | **Entrées** | Code `rgaa-rs/` à HEAD `28cecac` (vérifié le 2026-12-02) · [PRD Holo-RGAA Europe](PRD-holo-rgaa-europe.md) (v3) · [ADR 0004](../adr/0004-le-modele-ne-chiffre-pas-les-opportunites.md) · volets [socle](socle-audits-metiers-agences-esn.md), [domaines](domaines-cibles-et-ameliorations.md), [étude de marché](etude-existant-offres-agences-esn.md), [métiers](recommandations-metiers-agences.md), [plan d'action v2](plan-action-concret.md). |
 | **Relation au PRD Europe** | **Extension, pas remplacement.** Holo Compte réutilise le moteur, les règles R1–R7 et les décisions D1–D9 ; il ne modifie pas le pilote M1 (D5 : cabinets d'audit RGAA). §15 détaille les points de contact et les tensions. |
@@ -13,19 +13,22 @@ Convention de preuve (identique au PRD Europe) : **[code]** constaté dans le re
 
 ---
 
-## 0. Décisions proposées
+## 0. Décisions arrêtées (grilling hc-06, 2026-12-02)
 
-| ID | Décision proposée | Raison |
+| ID | Décision | Raison |
 |---|---|---|
-| **DC-1** | Holo Compte est une **équipe d'agents métiers** posée sur le moteur de preuves existant ; le livrable central est le **brief de compte** (état prouvé + opportunités chiffrées), pas un rapport d'audit. | **[hypothèse]** les agences achètent du pipeline et de la marge plutôt que des audits (étude §2, sources surtout anglo-saxonnes) ; à confirmer par la porte de J0b. |
-| **DC-2** | **Point d'entrée commercial** : maintenance prouvée + conformité EAA, sur les **comptes clients existants** de l'agence, **dans le champ de l'EAA** (les microentreprises de services en sont exemptées). | Revenu récurrent ; obligation en vigueur ; la recommandation et les clients existants dominent l'acquisition des agences [recherche]. |
-| **DC-3** | **« Agent d'abord, outil ensuite »** : un contrôle démarre en *Assisté* sur des collecteurs minimaux ; les étapes répétées sont durcies en mécanismes *Automatiques* avec fixtures. | Couvrir vite les métiers sans sacrifier la preuve ; reprend les niveaux du `GLOSSARY.md`. |
-| **DC-4** | **Toute logique métier vit dans le moteur (MCP / CLI / API)**, jamais dans les skills : chiffrage, règles d'opportunités, contrôles de preuve compris. | F-PLG-4 du PRD Europe : même résultat via plugin, CLI et API. Voir ADR 0004. |
-| **DC-5** | **Les prix viennent exclusivement du catalogue validé de l'agence.** Le modèle rédige, il ne chiffre pas. | Un chiffre inventé détruit la crédibilité de l'agence en rendez-vous. Voir ADR 0004. |
-| **DC-6** | **Prospect = observation passive ; compte client = mandat écrit** pour toute action active (§7, R12). Un mandat ne couvre jamais les systèmes d'un tiers (hébergeur, SaaS). | Frontière légale (art. 323-1 du code pénal) et RGPD. |
-| **DC-7** | **Validation par l'usage, en deux temps** : J0a sur comptes dorés seulement ; J0b avec 3 à 5 agences partenaires sur leurs comptes clients, **sous mandat signé** (hc-10). Les évaluations sur comptes dorés sont bloquantes en CI. **Critère d'échec** : moins de 2 agences sur 5 réutilisent un brief en rendez-vous réel à la fin de J0b → on arrête et on révise DC-1. | Rythme d'un produit IA, sans exposer de vrais comptes clients avant les garde-fous et le cadre juridique. |
-| **DC-8** | **Segment 1 : agences web / e-commerce de 3 à 30 personnes. Segment 2 (à partir de J2) : ESN de 50 à 500 personnes.** | Douleur la plus directe et socle déjà couvrant pour S1. |
-| **DC-9** | **Une instance par agence** (API + Postgres, poste ou serveur de l'agence), comme le pilote Europe (NF-1) ; pas d'instance mutualisée chez Holo avant J3. | `batch.rs` et le stockage exigent `rgaa-api` + Postgres [code] ; NF-1 impose l'exécution chez le client. |
+| **DC-1** | Holo Compte est une **équipe d'agents métiers** posée sur le moteur de preuves existant ; le livrable central est le **brief de compte** (état prouvé + opportunités chiffrées). **Repli** : si la porte de J0b échoue (DC-7), le produit se réduit à la veille (maintenance prouvée revendue par l'agence). | **[hypothèse]** les agences achètent du pipeline et de la marge plutôt que des audits (étude §2, sources surtout anglo-saxonnes) ; la porte de J0b la teste. |
+| **DC-2** | **Point d'entrée commercial : la maintenance prouvée** sur les contrôles *Automatiques* (délivrabilité, sécurité passive, obsolescence, robots IA), sur les **comptes clients existants** de l'agence. L'EAA entre dans le brief **après la levée de D9** (#439, #371, #428, #429 ouverts au 2026-12-02) ; c'est un levier parmi d'autres, pas la porte d'entrée. | Ces contrôles sont mesurables dès J0a ; D9 interdit de montrer de l'accessibilité avant ses corrections ; la sanction EAA est une contravention de 5e classe (hc-04). |
+| **DC-3** | Chaque domaine démarre **au niveau le plus haut que la preuve permet** : *Automatique* quand la mesure est déterministe (F-AUD-2/3/4/6), *Assisté* seulement pour les domaines de jugement (assistants IA, bannière, contenu, UX), durcis ensuite par fixtures. | Briefs propres dès le départ là où c'est possible ; reprend les niveaux du `GLOSSARY.md`. |
+| **DC-4** | **Toute logique métier vit dans le moteur (MCP / CLI / API)**, jamais dans les skills : chiffrage, règles d'opportunités, contrôles de preuve compris. | F-PLG-4 du PRD Europe ; [ADR 0004](../adr/0004-le-modele-ne-chiffre-pas-les-opportunites.md) (acceptée). |
+| **DC-5** | **Les prix viennent exclusivement du catalogue validé de l'agence.** Le modèle rédige, il ne chiffre pas. Il peut **proposer en interne** des règles ou des offres manquantes, actives seulement une fois validées par l'agence et testées. | Un chiffre inventé détruit la crédibilité de l'agence ; ADR 0004. |
+| **DC-6** | **Prospect = observation passive** au sens de R12 (ce que fait un visiteur anonyme, clic sur la bannière de consentement compris) ; **compte client = mandat écrit** pour toute action active. Un mandat ne couvre jamais les systèmes d'un tiers. | Art. 323-1 du code pénal et RGPD ; sans le clic de consentement, F-AUD-7 perd la moitié de sa valeur. À confirmer par le juriste (hc-10). |
+| **DC-7** | **Validation par l'usage en deux temps** : J0a sur comptes dorés seulement ; J0b avec 3 à 5 agences partenaires sous mandat signé (hc-10). **Porte** : une agence « réutilise » un brief quand elle l'a **présenté ou envoyé à un compte client réel** (déclaré, envoi passé par F-CTL-3) ; mesure **6 semaines** après l'équipement ; **moins de 2 agences sur 5 → arrêt et repli de DC-1**. Les devis (O2) sont mesurés, pas une porte. | Rythme d'un produit IA, sans exposer de vrais comptes clients avant les garde-fous et le cadre juridique. |
+| **DC-8** | **Segment 1 : agences web / e-commerce de 3 à 30 personnes. Segment 2 : ESN de 50 à 500 personnes, à J2, si au moins une ESN demande un plan de compte.** | Douleur la plus directe ; l'argument ESN est réduit (CRA hors champ pour sites et SaaS, hc-04). |
+| **DC-9** | **Instance gérée par agence** (offre Confort : OVHcloud, région UE, exploitée par Holo) en J0a et J0b. **Auto-hébergement** (API + Postgres chez l'agence) réservé à l'offre Souveraine. Un mode poste sans serveur n'est étudié qu'à J3, sur demande. | Postgres chez une agence de 3 personnes contredit F-DIST-3 ; NF-1 du PRD Europe prévoit déjà l'instance UE OVHcloud pour Confort. |
+| **DC-10** | **Collectes** : pages publiques collectées et veillées **sur l'instance UE** (passif, R12) ; tout ce qui demande un mandat (parcours connecté, dépôt, connecteur) s'exécute **sur le poste de l'agence**, seuls les résultats hachés remontent. Jamais de page authentifiée vers une API externe. | Conséquence de DC-9 : la veille nocturne passe par les lots de `rgaa-api`. |
+| **DC-11** | **IA** : clé de l'agence (BYOK) par défaut en J0a / J0b ; passerelle `managed` (Mistral UE, crédits) en option à J1, une fois le coût par compte client mesuré. | Marge inconnue tant que le coût n'est pas mesuré. |
+| **DC-12** | **Données** : Holo est **sous-traitant** de l'agence (DPA, F-CPT-5) et, pour un compte client, **sous-traitant ultérieur** autorisé par une clause du mandat (art. 28 § 2 RGPD). Conservation : bundles pendant le suivi + 12 mois ; prospects purgés à 12 mois sans passage en client ; captures d'écran et DOM complets des **deux derniers passages** seulement, les plus anciens réduits aux preuves hachées et aux verdicts. | Les écarts exigent l'historique ; minimisation pour le reste. À valider par le juriste (hc-10). |
 
 ## 1. Résumé
 
@@ -158,7 +161,7 @@ le travail est compté dans les exigences.
    remédiateur · veille · veille réglementaire
                                     │ outils MCP (lecture + demandes)
  ┌──────────────────────────────────┴───────────────────────────────────┐
- │ Moteur (Rust) — une instance par agence (DC-9)                        │
+ │ Moteur (Rust) — instance gérée par agence, UE (DC-9, DC-10)           │
  │  Mesure : orchestrateur + plugins + collecteurs (page, réseau,        │
  │           domaine, dépôt) → preuves hachées dans le bundle            │
  │  Référentiels : tests RGAA + contrôles, en données (F-REF-1)          │
@@ -215,14 +218,14 @@ RGAA. S'y ajoutent :
 Correspondance avec le PRD Europe : l'**offre Souveraine** exclut tout agent d'un éditeur tiers ; dans Holo Compte,
 elle se limite donc à la **CLI et à l'API** en mode `off` ou `byok` vers un modèle hébergé par l'agence. Le travail
 en **client agent desktop** envoie des données à l'éditeur de l'agent : il relève de l'**offre Confort**, même en
-`byok`. Les deux points sont à dire à l'agence avant l'installation.
+`byok`. Les deux points sont à dire à l'agence avant l'installation. En J0a / J0b, toutes les agences partenaires sont en Confort (instance gérée, DC-9).
 
 ### 8.2 Coût de l'IA et marge
 
 - Mesure de référence existante : **≈ 0,13 $ par page** en effort `low` sous Mistral Large 4, 83 % du coût en sortie
   [mesure, PRD Europe §8.2], **RGAA seul**. Le coût par compte client (cartographie + auditeurs + stratège +
   commercial) est **[ouvert]** : il est mesuré en J0a sur les comptes dorés (F-EVAL-3) avant de fixer un prix.
-- En BYOK, le coût est payé par l'agence et Holo ne le voit pas ; F-USE-1 le compte localement.
+- En BYOK (défaut, DC-11), le coût est payé par l'agence ; F-USE-1 le compte sur l'instance gérée.
 - Clé de l'agence par défaut ; petits modèles pour le tri, grands pour le jugement ; repli sans appel quand la
   connaissance est insuffisante (`router.rs`).
 - La marge du palier Veille revendue (3–5 €) n'est pas calculée : elle dépend du coût mesuré et du mode (`managed`
@@ -240,7 +243,7 @@ donné au §12.
 | F-CPT-1 | Tables `comptes_clients` et `actifs` (URL, domaine, dépôt, type) avec `org_id`, index `(org_id, …)` | P0 | Migration `012_*` ; un compte client d'une autre organisation renvoie 404 |
 | F-CPT-2 | Statut **prospect / client** par compte client ; **mandat** enregistré (portée, date, signataire, document) ; refus serveur des actions actives sans mandat (R12) | P0 | Test serveur par action active listée en R12 |
 | F-CPT-3 | Import de portefeuille (CSV, liste d'URL) | P0 | 30 comptes clients importés en < 2 min |
-| F-CPT-4 | Durée de conservation par compte client et purge ; **prospects purgés par défaut à 12 mois** sans passage en client [hypothèse, à valider en hc-10] | P0 | Purge vérifiée en base et dans les bundles |
+| F-CPT-4 | Conservation et purge selon DC-12 : bundles pendant le suivi + 12 mois ; prospects purgés à 12 mois ; captures et DOM complets des deux derniers passages seulement | P0 | Purge vérifiée en base et dans les bundles |
 | F-CPT-5 | Modèle de **DPA** Holo → agence et **registre des traitements** fournis à l'agence | P0 | Documents validés par un juriste (hc-10) avant J0b |
 | F-CPT-6 | Jetons d'accès (dépôts, connecteurs) stockés hors base en clair, jamais journalisés, révocables | P1 | Test : aucun jeton dans les journaux ni les bundles |
 
@@ -286,7 +289,7 @@ d'automatisation, fixtures. L'impact utilisateur reste posé par le relecteur (R
 
 | ID | Domaine | Prio | Niveau de départ | Critère d'acceptation |
 |---|---|---|---|---|
-| F-AUD-1 | Accessibilité RGAA / EAA | — | **Fait** ; présenté dans un brief seulement après les corrections de D9 | — |
+| F-AUD-1 | Accessibilité RGAA / EAA | — | **Fait** ; présenté dans un brief seulement après la levée de D9 (DC-2) | — |
 | F-AUD-2 | Délivrabilité (SPF, DMARC, MX) | P0 | Automatique | Fixtures pass / fail pour chaque contrôle |
 | F-AUD-3 | Sécurité passive (en-têtes via F-MES-1 / F-MES-2, certificat via F-MES-2, versions exposées) | P0 | Automatique | Fixtures pass / fail pour chaque contrôle |
 | F-AUD-4 | Obsolescence (fins de vie de CMS et bibliothèques) | P0 | Automatique, sur F-CAR-3 et une liste de fins de vie datée et sourcée | Fixtures pass / fail |
@@ -323,7 +326,7 @@ d'automatisation, fixtures. L'impact utilisateur reste posé par le relecteur (R
 
 | ID | Exigence | Prio | Critère d'acceptation |
 |---|---|---|---|
-| F-VEI-1 | Relance mensuelle via les lots de `rgaa-api` (DC-9), déclenchée par timer ; produit des **brouillons** de brief | P0 | 30 comptes clients relancés sans intervention ; aucun envoi automatique (R10) |
+| F-VEI-1 | Relance mensuelle des pages publiques via les lots de `rgaa-api` sur l'instance gérée (DC-10), déclenchée par timer ; produit des **brouillons** de brief | P0 | 30 comptes clients relancés sans intervention ; aucun envoi automatique (R10) |
 | F-VEI-2 | Écarts calculés par `baseline::compare` étendu (F-REF-1), pas par le modèle | P0 | Fixtures d'écart sur contrôles et tests RGAA |
 | F-VEI-3 | **Marque blanche** (logo, nom, couleurs de l'agence) dans `rgaa-report` — fonctionnalité neuve | P0 | PDF conforme au gabarit et accessible (NF-7) ; passe F-CTL-1 et F-CTL-3 |
 | F-VEI-4 | Alertes (certificat < 30 jours, nouveau traceur, régression) par webhook signé | P1 | Fixture par type d'alerte ; signature vérifiée |
@@ -364,7 +367,7 @@ d'automatisation, fixtures. L'impact utilisateur reste posé par le relecteur (R
 | F-DIST-4 | Paliers de §8.1 en licence : nouvelles `Feature` et **plafond de comptes clients** (le mécanisme actuel ne connaît que des quotas quotidiens) | P0 | Palier gratuit refusé au 4e compte client — test |
 | F-DIST-5 | Connecteurs sous mandat (Search Console, GA4, CRM) par **appel direct des API officielles**, scopes en lecture seule, un OAuth par compte client ; les serveurs MCP des éditeurs exigent un utilisateur connecté et ne servent pas à la veille (hc-05). La bibliothèque publicitaire de Meta est publique : lue avec notre jeton, hors mandat | P1 | Autorisation explicite du compte client, révocable (F-CPT-6) ; vérification de l'app OAuth Google obtenue |
 | F-DIST-6 | Application desktop dédiée | P2 | Seulement si demandée (§3 non-objectifs) |
-| F-USE-1 | **Télémétrie d'usage locale** : durées, nombre de briefs, coût d'IA, sorties corrigées ; agrégats sans contenu, **envoyés à Holo seulement avec l'accord écrit de l'agence partenaire** | P0 | Aucun contenu de page, prompt, réponse ni nom de compte client dans les agrégats ; arbitrage avec le PRD Europe (Q11) |
+| F-USE-1 | **Télémétrie d'usage** sur l'instance gérée : durées, nombre de briefs, coût d'IA, sorties corrigées ; agrégats sans contenu, prévus au contrat de l'agence ; rien en CLI ni en Souveraine (NF-3 Europe) | P0 | Aucun contenu de page, prompt, réponse ni nom de compte client dans les agrégats — test |
 
 ### 9.14 ESN (`F-ESN`)
 
@@ -377,7 +380,7 @@ d'automatisation, fixtures. L'impact utilisateur reste posé par le relecteur (R
 
 | ID | Exigence | Critère |
 |---|---|---|
-| NF-1 | Les audits et collectes **tournent chez l'agence** (DC-9), comme décidé pour le pilote Europe ; aucune page authentifiée envoyée à une API externe | Aucun contenu de page envoyé à un service de Holo hors passerelle LLM `managed` ; test sur F-AUD-12 |
+| NF-1 | Collecte des pages publiques sur l'instance gérée en UE ; collecte sous mandat sur le poste de l'agence (DC-10) ; auto-hébergement complet en offre Souveraine ; aucune page authentifiée envoyée à une API externe | Aucun contenu de page envoyé à un service de Holo hors passerelle LLM `managed` ; test sur F-AUD-12 |
 | NF-2 | Isolation par organisation sur toutes les nouvelles tables | Tests 404 inter-organisations |
 | NF-3 | Journaux **sans** contenu de page, prompt, réponse ni jeton | Revue des journaux + test F-CPT-6 |
 | NF-4 | Brief de compte pour un compte client de 10 pages en < 30 min ; veille de 30 comptes clients en < 1 nuit | Mesuré par F-USE-1 |
@@ -407,7 +410,7 @@ pilote M1) n'est pas tranché. L'ordre et les portes, eux, sont proposés.
 
 | Jalon | Prérequis | Contenu | Porte de sortie |
 |---|---|---|---|
-| **J0a — socle** (≈ sem. 1–3) | hc-06 arbitré (hc-01, hc-02 fermés) | F-REF-1, F-LEV-1, F-CPT-1/2/4, F-MES-1/2/3, F-CAR-2/3, F-AUD-2/3/4, F-OPP-1 à 4, F-CTL-1/3, F-EVAL-1/2/3 (5 comptes dorés), F-DIST-1, F-USE-1 | Un brief de compte prouvé et chiffré sur chaque compte doré ; invariants preuve 100 % et prix 100 % tenus ; coût par compte client mesuré |
+| **J0a — socle** (≈ sem. 1–3) | hc-08 (capacité) ; instance gérée disponible (hc-01, hc-02, hc-06 fermés) | F-REF-1, F-LEV-1, F-CPT-1/2/4, F-MES-1/2/3, F-CAR-2/3, F-AUD-2/3/4, F-OPP-1 à 4, F-CTL-1/3, F-EVAL-1/2/3 (5 comptes dorés), F-DIST-1, F-USE-1 | Un brief de compte prouvé et chiffré sur chaque compte doré ; invariants preuve 100 % et prix 100 % tenus ; coût par compte client mesuré |
 | **J0b — agences partenaires** (≈ sem. 4–6) | hc-10 (mandat, DPA) validé ; hc-07 arbitré (hc-03 fermé) | F-CPT-3/5, F-ONB-1/2/3, F-CAR-1, F-AUD-5/6 (robots), F-COM-1, F-DIST-2/3/4 ; **3–5 agences partenaires sous mandat** | Critère de DC-7 : ≥ 2 agences sur 5 réutilisent un brief en rendez-vous réel ; sinon arrêt et révision de DC-1 |
 | **J1 — ouverture payante** (≈ sem. 7–10) | hc-09 arbitré | F-VEI-1/2/3, F-AUD-6 (brut-rendu)/7/8/9/10, F-MES-4/6, F-COM-2/3, F-EVAL (30 comptes dorés, seuils de rappel bloquants) | ≥ 10 agences payantes [hypothèse] ; seuils d'évaluation tenus |
 | **J2 — ESN** (≈ sem. 11–16) | conditions Meta (Q6) si F-DIST-5 les utilise | F-MES-5, F-AUD-13, F-ESN-1, F-DIST-5, F-REM-2, F-VEI-4/5, F-OPP-5/6, F-CPT-6, RGESN, calibration des 3 contrôles *Assistés* les plus utilisés | Opportunités → devis ≥ 10 % ; 2 ESN pilotes |
@@ -441,8 +444,8 @@ pilote M1) n'est pas tranché. L'ordre et les portes, eux, sont proposés.
 | Q7 | ~~Serveurs MCP officiels~~ **Répondue** : GA4, HubSpot, Pipedrive, Salesforce oui ; Search Console et Meta non | hc-05 | — |
 | Q8 | Seuils et sanctions de l'EAA : **répondue sous réserve** (§2.2) ; confirmation par un juriste | hc-04, hc-10 | J0b |
 | Q9 | Modèle de mandat agence → compte client, DPA, conservation des prospects (juriste) | hc-10 | J0b |
-| Q10 | Une instance par agence (DC-9) : poste ou serveur, et qui l'exploite ? | hc-08 | J0a |
-| Q11 | La télémétrie d'usage consentie (F-USE-1) est-elle compatible avec l'engagement de non-télémétrie du PRD Europe ? | hc-06 | J0a |
+| Q10 | ~~Où tourne l'instance~~ **Tranchée** : instance gérée en UE (DC-9, DC-10) | hc-06 | — |
+| Q11 | ~~Télémétrie face au PRD Europe~~ **Tranchée** : compatible avec NF-3 Europe (« zéro télémétrie **par défaut** ») ; agrégats sur l'instance gérée, prévus au contrat de l'agence ; rien en CLI ni en Souveraine | hc-06 | — |
 | Q12 | ~~Date de l'AI Act art. 50~~ **Répondue** : 2 août 2026, non reportée | hc-04 | — |
 | Q13 | « Fabricant » au sens du CRA : **répondue sous réserve** (§2.2) ; cas de l'outil interne non tranché | hc-04, hc-10 | J2 |
 
@@ -452,12 +455,12 @@ pilote M1) n'est pas tranché. L'ordre et les portes, eux, sont proposés.
 |---|---|
 | D1 (Souveraine / Confort) | Repris ; le client agent desktop relève de Confort (§8.1) |
 | D2, R5, R7 (aucun outil d'agent n'écrit un statut ; relecteur authentifié hors bande) | Repris et étendus aux prix (R9) et aux livrables (R10, F-CTL-3) ; aucun outil `valider_*` exposé aux agents |
-| D4 (pilote sans multi-tenant) | Sans conflit : D4 vise le pilote ; Holo Compte tourne en une instance par agence (DC-9) et n'utilise `org_id` que pour l'isolation |
+| D4 (pilote sans multi-tenant) | Sans conflit : D4 vise le pilote ; Holo Compte tourne en une instance gérée par agence (DC-9) et n'utilise `org_id` que pour l'isolation |
 | D5 (premier pilote = cabinets d'audit RGAA) | **Inchangé et prioritaire.** Holo Compte ne mobilise pas de capacité avant l'arbitrage hc-08 |
 | D6 (Mistral Large 4 juge la pertinence par défaut en mode desktop ; computer use = guidage) | Repris pour les tests RGAA ; même règle pour les contrôles *Assistés* |
 | D9 (pas de démonstration avant corrections de contraste, liens, types d'audit, transverses, méthodologies) | Applicable à tout usage réel : F-AUD-1 n'entre dans un brief qu'après ces corrections |
-| NF-1 (exécution chez le client ; pas de page authentifiée vers une API externe) | Repris (NF-1, F-AUD-12) |
-| Non-télémétrie | **Tension** avec F-USE-1 ; à arbitrer (Q11) |
+| NF-1 (Confort : instance et données UE OVHcloud ; pas de page authentifiée vers une API externe) | Repris : l'instance gérée de DC-9 **est** l'instance Confort ; NF-1, F-AUD-12 |
+| NF-3 (zéro télémétrie par défaut) | Compatible : F-USE-1 est activée par contrat sur l'instance gérée, rien ailleurs (Q11) |
 | F-PLG-4 (pas de logique métier dans les plugins) | Repris comme DC-4, ADR 0004 et test F-DIST-2 |
 | F-LLM-5, F-BILL-2 (journal d'usage `managed`) | Couvrent le mode `managed` ; F-USE-1 couvre BYOK |
 
@@ -468,6 +471,7 @@ pilote M1) n'est pas tranché. L'ordre et les portes, eux, sont proposés.
 | v1 | 2026-12-02 | Première version, à partir des cinq volets d'analyse et du code vérifié |
 | v1.1 | 2026-12-02 | Contre-revue adversariale intégrée : outil `valider_sortie` retiré au profit de `demander_validation` + F-CTL-3 (R7, D2) ; J0 redécoupé en J0a / J0b avec prérequis et critère d'échec (DC-7) ; §5 distingue « repris » et « à étendre » (robots, approbation, écarts, priorité, citations, registre, licences, marque blanche, lots dans l'API) ; ajout de F-REF-1, F-LEV-1, F-CTL-3, F-CPT-5/6, F-USE-1, NF-9, DC-9 ; F-CAR-3 et F-CPT-4 passés en P0 ; R10, R12, R14 précisées et reliées à des exigences ; offre Souveraine corrigée ; EAA (microentreprises), CRA (fabricants), AI Act (date) requalifiés ; F-EVAL-3 : seuils statistiques bloquants à 30 comptes dorés ; chiffres de marché requalifiés en hypothèses ; vocabulaire aligné sur `GLOSSARY.md` |
 | v1.2 | 2026-12-02 | Recherches hc-01 à hc-05 reportées : §2.2 (EAA : textes, seuil « < 10 personnes et ≤ 2 M€ », sanction, 50 000 € hors EAA ; AI Act art. 50 en vigueur, fournisseur / déployeur ; CRA hors champ pour sites et SaaS) ; §5 capture réseau mesurée en HTTPS ; F-MES-1/2, F-AUD-3/5/7/13, F-DIST-3/5, F-ESN-1 précisées ; risque Obscura requalifié ; Q3, Q4, Q7, Q12 répondues, Q8 et Q13 sous réserve juriste |
+| v1.3 | 2026-12-02 | Grilling hc-06 : DC-1 à DC-9 arrêtées (DC-1 avec repli veille ; DC-2 = maintenance prouvée, EAA après D9 ; DC-3 au niveau le plus haut permis ; DC-7 porte précisée ; DC-8 ESN conditionnelles ; DC-9 remplacée par l'instance gérée UE) ; ajout de DC-10 (lieu des collectes), DC-11 (BYOK par défaut), DC-12 (sous-traitance et conservation) ; ADR 0004 acceptée ; Q10 et Q11 tranchées ; NF-1, F-CPT-4, F-USE-1, F-VEI-1 et §15 alignés |
 
 ## 17. Vocabulaire
 

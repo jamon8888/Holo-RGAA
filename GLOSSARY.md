@@ -156,6 +156,10 @@ _Avoid_ : client (désigne déjà la cliente de Holo), utilisateur, revendeur
 Une organisation, cliente ou prospect d'une agence, que cette agence suit, avec l'ensemble de ses actifs.
 _Avoid_ : compte (seul, réservé au compte personnel du relecteur), client final, lead
 
+**Compte client suivi** :
+Un compte client, prospect ou sous mandat, qui a fait l'objet d'au moins un passage dans le mois calendaire. C'est l'unité dans laquelle se comptent les paliers et la veille revendue.
+_Avoid_ : compte actif, site suivi, licence
+
 **Prospect** :
 Un compte client sans mandat. Ses actifs ne sont observés que passivement, comme un visiteur les voit.
 _Avoid_ : lead, cible

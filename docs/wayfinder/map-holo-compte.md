@@ -37,10 +37,11 @@ d'exécution. La carte se ferme quand plus rien n'est à décider ; écrire le c
 - [Revue des contrôles hors RGAA](tickets/hc-07-grilling-revue-des-controles.md) : une seule page de revue (celle de M1) à trois files ; tout membre authentifié relecteur ; termes *Approbation* et *Impact métier* ; report des décisions à preuve et version inchangées ; même signature pour tout. PRD v1.5.
 - Rappel du porteur (hors ticket) : **suite de plugins MCP pour tous les domaines** ; un plugin par domaine utilisable seul + un plugin Compte ; un seul moteur MCP à outils groupés par domaine ([ADR 0005](../adr/0005-un-moteur-des-plugins-de-domaine.md)) ; feuille de route en plugins par jalon ; une `Feature` par plugin, grille en hc-09. PRD v1.6.
 - Demande du porteur (hors ticket) : **les plugins sont évalués par NVIDIA SkillEvaluator** ([ADR 0006](../adr/0006-skillevaluator-evalue-les-plugins.md)) : Tier 1 en CI dès le socle commun (F-EVAL-5), Tier 2 sur le catalogue de la suite, Tier 3 sur des tâches tirées des comptes dorés ; les sorties du moteur restent évaluées par les comptes dorés. Mesure sans clé : plugins existants chargés par les 7 agents, qualité 86–93/100. PRD v1.7.
+- [Offre, prix et nom](tickets/hc-09-grilling-offre-prix-et-nom.md) : vente en paliers, tous plugins inclus, unité = *compte client suivi* (passage dans le mois) ; montants après F-EVAL-3 ; Confort par défaut, Souveraine sur devis ; palier gratuit local sans plugin Compte ; paliers hors IA ; veille revendue facturée à l'agence ; nom **Annalysa** (antériorité : hc-12). PRD v1.8.
 
 ## Frontier
 
-Ouverts et sans blocage : [mandat et RGPD](tickets/hc-10-task-mandat-et-rgpd.md) (juriste ; inclut la confirmation de hc-04 et les points de DC-6 et DC-12) · [offre, prix et nom](tickets/hc-09-grilling-offre-prix-et-nom.md)
+Ouverts et sans blocage : [mandat et RGPD](tickets/hc-10-task-mandat-et-rgpd.md) (juriste ; inclut la confirmation de hc-04 et les points de DC-6 et DC-12) · [antériorité du nom Annalysa](tickets/hc-12-research-anteriorite-nom-annalysa.md)
 
 Bloqués : [prototype du brief de compte](tickets/hc-11-prototype-brief-de-compte.md) (hc-10)
 

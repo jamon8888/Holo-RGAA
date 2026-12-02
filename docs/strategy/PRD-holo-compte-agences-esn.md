@@ -2,10 +2,11 @@
 
 | | |
 |---|---|
-| **Statut** | **v1.7** (2026-12-02). Décisions arrêtées : DC-1 à DC-12 (grilling hc-06, §0), capacité C-1 à C-6 (hc-08, §0.1), revue V-1 à V-6 (hc-07, §0.2), **suite de plugins S-1 à S-6** (§0.3, [ADR 0005](../adr/0005-un-moteur-des-plugins-de-domaine.md), [ADR 0006](../adr/0006-skillevaluator-evalue-les-plugins.md)) ; ADR 0004 **acceptée**. Points juridiques sous réserve du juriste (hc-10). Suivi : [carte wayfinder](../wayfinder/map-holo-compte.md). |
+| **Statut** | **v1.8** (2026-12-02). Décisions arrêtées : DC-1 à DC-12 (grilling hc-06, §0), capacité C-1 à C-6 (hc-08, §0.1), revue V-1 à V-6 (hc-07, §0.2), **suite de plugins S-1 à S-6** (§0.3, [ADR 0005](../adr/0005-un-moteur-des-plugins-de-domaine.md), [ADR 0006](../adr/0006-skillevaluator-evalue-les-plugins.md)), **offre O-1 à O-9** (hc-09, §0.4) ; ADR 0004 **acceptée**. Points juridiques sous réserve du juriste (hc-10). Suivi : [carte wayfinder](../wayfinder/map-holo-compte.md). |
 | **Portée** | Produit, offre, exigences fonctionnelles et non fonctionnelles, jalons, pour étendre Holo-RGAA aux métiers des agences digitales et des ESN petites et moyennes. |
 | **Entrées** | Code `rgaa-rs/` à HEAD `28cecac` (vérifié le 2026-12-02) · [PRD Holo-RGAA Europe](PRD-holo-rgaa-europe.md) (v3) · [ADR 0004](../adr/0004-le-modele-ne-chiffre-pas-les-opportunites.md) · volets [socle](socle-audits-metiers-agences-esn.md), [domaines](domaines-cibles-et-ameliorations.md), [étude de marché](etude-existant-offres-agences-esn.md), [métiers](recommandations-metiers-agences.md), [plan d'action v2](plan-action-concret.md). |
 | **Relation au PRD Europe** | **Extension, pas remplacement.** Holo Compte réutilise le moteur, les règles R1–R7 et les décisions D1–D9 ; il ne modifie pas le pilote M1 (D5 : cabinets d'audit RGAA). §15 détaille les points de contact et les tensions. |
+| **Nom** | Suite : **Annalysa** (O-5) ; plugins *Annalysa Accessibilité*, *Annalysa Délivrabilité*…, *Annalysa Compte*. « Holo Compte » reste le nom de travail dans les fichiers jusqu'à la recherche d'antériorité (hc-12). |
 | **Vocabulaire** | `GLOSSARY.md`, notamment la section « Comptes clients des agences » (§17). |
 
 Convention de preuve (identique au PRD Europe) : **[code]** constaté dans le repo · **[mesure]** mesuré ·
@@ -62,6 +63,20 @@ Convention de preuve (identique au PRD Europe) : **[code]** constaté dans le re
 | **S-4** | **La feuille de route s'exprime en plugins livrés par jalon** (§12) ; les exigences F-AUD-x détaillent chaque plugin. |
 | **S-5** | **Une `Feature` de licence par plugin de domaine** (F-DIST-4) ; la grille commerciale (au plugin, en suite, en paliers) est décidée en hc-09. |
 | **S-6** | **Chaque plugin de la suite est évalué par [NVIDIA SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator)** (F-EVAL-5 à 7, [ADR 0006](../adr/0006-skillevaluator-evalue-les-plugins.md)) ; les sorties du moteur restent évaluées par les comptes dorés (F-EVAL-1 à 4). |
+
+### 0.4 Offre, prix et nom (grilling hc-09, 2026-12-02)
+
+| ID | Décision |
+|---|---|
+| **O-1** | Vente **en paliers** ; tous les plugins de domaine inclus, plugin Compte inclus dès le palier Agence. Unité de prix : **l'agence et ses comptes clients suivis** (ni par site, ni par plugin). La `Feature` par plugin (S-5) sert l'activation, pas la vente. |
+| **O-2** | La **structure** de la grille est arrêtée ; les **montants** se décident après la mesure F-EVAL-3 (J0a) et se testent auprès des agences partenaires à la porte de J0b. Les fourchettes de §8.1 restent des hypothèses ; aucun montant arrêté n'entre dans ce dépôt public sans accord du porteur. |
+| **O-3** | **Confort** (instance gérée, DC-9) est l'offre de tous les paliers payants ; **Souveraine** est une option sur devis ajoutée au palier. |
+| **O-4** | Pas de grille ESN avant J2 ; contrainte posée : même unité (comptes clients suivis), même suite. |
+| **O-5** | Nom de la suite : **Annalysa** ; plugins *Annalysa <Domaine>* et *Annalysa Compte*. Recherche d'antériorité INPI / EUIPO avant tout usage public (hc-12). |
+| **O-6** | **Palier gratuit** : tous les plugins de domaine en **audit ponctuel**, moteur **local** (`.mcpb` ou CLI, hc-03), BYOK ; ni instance gérée, ni plugin Compte, ni marque blanche ; rapports marqués Annalysa ; collecte locale ; aucune télémétrie (NF-3). |
+| **O-7** | **Compte client suivi** (`GLOSSARY.md`) : compte client, prospect ou mandat, ayant eu au moins un passage dans le mois calendaire. Le plafond du palier Agence (30, hypothèse) et la veille revendue se comptent ainsi. |
+| **O-8** | Paliers **hors coût d'IA** (BYOK par défaut, DC-11). Le mode `managed` est une option facturée à l'usage, ajoutée seulement après F-EVAL-3. |
+| **O-9** | La **veille revendue** est facturée à l'agence, par compte client suivi au-delà du forfait ; l'agence fixe son prix de revente. Annalysa ne facture ni ne démarche jamais le compte client. |
 
 ## 1. Résumé
 
@@ -242,14 +257,17 @@ RGAA. S'y ajoutent :
 
 ## 8. Offre et tarification
 
-### 8.1 Paliers [hypothèse] — arbitrage : hc-09
+### 8.1 Paliers — structure arrêtée (hc-09, O-1 à O-9), montants [hypothèse]
 
-| Palier | Pour qui | Contenu | Prix testé |
+| Palier | Pour qui | Contenu | Prix |
 |---|---|---|---|
-| **Gratuit** | Découverte | Clé d'IA de l'agence (BYOK), 3 comptes clients, brief sans marque blanche | 0 € |
-| **Agence** | S1 | 30 comptes clients suivis, marque blanche, opportunités, catalogue, veille mensuelle, agents complets | entre 79 et 149 €/mois (étude : ≈ 50–150 €) |
-| **Veille revendue** | S1 | Comptes clients au-delà du forfait ; l'agence revend la veille dans sa maintenance | 3–5 €/compte client/mois, marge à calculer (§8.2) |
-| **ESN** | S2 | Par portefeuille de comptes clients ; plan de compte, dépôt, forfaits | [ouvert] |
+| **Gratuit** | Découverte, audit ponctuel | Tous les plugins de domaine, moteur local (`.mcpb` ou CLI), BYOK ; ni instance gérée, ni plugin Compte, ni marque blanche ; rapports marqués Annalysa (O-6) | 0 € |
+| **Agence** | S1 | Tous les plugins de domaine + plugin Compte ; instance gérée (Confort) ; jusqu'à N comptes clients suivis (O-7 ; N = 30 [hypothèse]) ; marque blanche, opportunités, catalogue, veille | [hypothèse] 79–149 €/mois (étude : ≈ 50–150 €) ; fixé après F-EVAL-3 (O-2) |
+| **Veille revendue** | S1 | Chaque compte client suivi au-delà de N, facturé à l'agence ; l'agence fixe son prix de revente (O-9) | [hypothèse] 3–5 €/compte client suivi/mois, marge à calculer (§8.2) |
+| **ESN** | S2 | Même suite, même unité ; plan de compte, dépôt et SBOM | [ouvert jusqu'à J2] (O-4) |
+
+Tous les paliers s'entendent **hors coût d'IA** (O-8). **Souveraine** est une option sur devis, ajoutée à un palier
+(O-3).
 
 Correspondance avec le PRD Europe : l'**offre Souveraine** exclut tout agent d'un éditeur tiers ; dans Holo Compte,
 elle se limite donc à la **CLI et à l'API** en mode `off` ou `byok` vers un modèle hébergé par l'agence. Le travail
@@ -403,7 +421,7 @@ d'automatisation, fixtures. L'impact utilisateur reste posé par le relecteur (R
 | F-DIST-1 | **Moteur MCP unique, outils groupés par domaine** (S-2) : `a11y.*` (existants), `deliv.*`, `secu.*`, `obso.*`, `ia.*`, `moteurs_ia.*`, `traceurs.*`, `perf.*`, `design.*`, `video.*`, `depot.*`, et `compte.*` (`list_comptes_clients`, `cartographier_compte_client`, `auditer_compte_client` qui appelle les groupes actifs, `opportunites_compte_client`, `brief_de_compte`, `veille_ecarts`, `demander_validation` — crée une demande, ne valide rien) ; un groupe n'est exposé que si son plugin est installé et que la licence le couvre | P0 | Même résultat via MCP, CLI et API (F-PLG-4) ; un groupe non licencié n'apparaît pas dans la liste des outils ; aucun outil n'écrit un statut, un prix ou une approbation (test) |
 | F-DIST-2 | **Un plugin agent par domaine** (skills, agents, commandes, activation de son groupe d'outils) et un **plugin Compte** (commande `/brief <compte client>`, agents d'onboarding, de cartographie, stratège, commercial, veille) ; orchestration seulement ; chaque plugin de domaine fonctionne sans le plugin Compte | P0 | Test CI : aucun montant ni identifiant de règle d'opportunité dans les skills (DC-4) ; chaque plugin de domaine passe un audit ponctuel sans compte client |
 | F-DIST-3 | Claude Desktop : extension **`.mcpb` signée par plateforme** (`rgaa-mcp` + Obscura embarqués, clé BYOK dans le trousseau de l'OS). Claude Code et Codex : marketplace + `install.sh` corrigé (Windows, vérification `.sha256`, clé hors fichier en clair) (hc-03) | P0 | Installation < 10 min sur poste vierge, mesurée sur macOS et Windows |
-| F-DIST-4 | Licence : **une `Feature` par plugin de domaine** et une pour le plugin Compte (S-5), **plafond de comptes clients** (le mécanisme actuel ne connaît que des quotas quotidiens) ; grille commerciale en hc-09 | P0 | Un groupe d'outils sans `Feature` est refusé ; palier gratuit refusé au 4e compte client — tests |
+| F-DIST-4 | Licence : **une `Feature` par plugin de domaine** et une pour le plugin Compte (S-5) ; palier gratuit = plugins de domaine en local, sans plugin Compte (O-6) ; **plafond en comptes clients suivis** dans le mois (O-7 ; le mécanisme actuel ne connaît que des quotas quotidiens) | P0 | Un groupe d'outils sans `Feature` est refusé ; le plugin Compte est refusé au palier gratuit ; le (N+1)e compte client suivi du mois est compté en veille revendue, pas bloqué — tests |
 | F-DIST-5 | Connecteurs sous mandat (Search Console, GA4, CRM) par **appel direct des API officielles**, scopes en lecture seule, un OAuth par compte client ; les serveurs MCP des éditeurs exigent un utilisateur connecté et ne servent pas à la veille (hc-05). La bibliothèque publicitaire de Meta est publique : lue avec notre jeton, hors mandat | P1 | Autorisation explicite du compte client, révocable (F-CPT-6) ; vérification de l'app OAuth Google obtenue |
 | F-DIST-6 | Application desktop dédiée | P2 | Seulement si demandée (§3 non-objectifs) |
 | F-INFRA-1 | **Instance gérée par agence** (DC-9) : provisionnement API + Postgres sur OVHcloud UE, sauvegardes, mises à jour, supervision, purge (DC-12), révocation ; partagée avec l'instance Confort du PRD Europe (socle commun, C-2) | P0 | Instance d'agence créée et détruite par script en < 30 min ; sauvegarde restaurée en test ; aucune donnée d'une agence lisible depuis une autre |
@@ -487,11 +505,11 @@ selon le séquencement de prd-05. Les jalons suivants s'enchaînent par leurs po
 
 | # | Question | Ticket | Pour quand |
 |---|---|---|---|
-| Q1 | Nom commercial (« Holo Compte » est un nom de travail) | hc-09 | J1 |
+| Q1 | ~~Nom commercial~~ **Tranchée** : Annalysa (O-5), sous réserve de la recherche d'antériorité | hc-09, hc-12 | — |
 | Q2 | La page de revue du pilote Europe (F-VIS-8) sert-elle aussi aux contrôles et aux livrables ? Qui est relecteur dans une agence de 3 personnes ? | hc-07 | J0b |
 | Q3 | ~~Quelle dépendance DNS / TLS pour le collecteur Domaine ?~~ **Répondue** : `hickory-resolver` + reqwest/rustls existants + `x509-cert` | hc-02 | — |
 | Q4 | ~~Format du paquet pour client agent desktop~~ **Répondue** : `.mcpb` signé par plateforme + marketplace ; reste à mesurer la durée d'installation | hc-03 | — |
-| Q5 | Prix : entre 79 et 149 €/mois ; par compte client ou par agence | hc-09 | J1 |
+| Q5 | ~~Prix par compte client ou par agence~~ **Tranchée** : par agence et comptes clients suivis, en paliers (O-1) ; montants après F-EVAL-3 (O-2) | hc-09 | J0b |
 | Q6 | Conditions de l'API de la bibliothèque publicitaire de Meta pour un usage commercial (couverture connue ; conditions non lues, 403) | hc-05 | J2 |
 | Q7 | ~~Serveurs MCP officiels~~ **Répondue** : GA4, HubSpot, Pipedrive, Salesforce oui ; Search Console et Meta non | hc-05 | — |
 | Q8 | Seuils et sanctions de l'EAA : **répondue sous réserve** (§2.2) ; confirmation par un juriste | hc-04, hc-10 | J0b |
@@ -529,12 +547,13 @@ selon le séquencement de prd-05. Les jalons suivants s'enchaînent par leurs po
 | v1.5 | 2026-12-02 | Grilling hc-07 (§0.2, V-1 à V-6) : page de revue unique à trois files ; tout membre authentifié relecteur ; *Approbation* et *Impact métier* ajoutés au glossaire ; report des décisions à preuve et version inchangées ; même signature pour les trois cibles ; F-CTL-3, F-OPP-4, R10 et §15 alignés |
 | v1.6 | 2026-12-02 | Rappel du porteur : l'idée est une **suite de plugins MCP pour tous les domaines**. DC-1 reformulée ; §0.3 (S-1 à S-5) ; ADR 0005 (un moteur, des plugins de domaine) ; §1, §6, F-DIST-1/2/4 et §12 (plugins par jalon) réécrits ; terme *Plugin de domaine* au glossaire |
 | v1.7 | 2026-12-02 | Demande du porteur : évaluer les plugins avec NVIDIA SkillEvaluator. S-6, ADR 0006, F-EVAL-5 (Tier 1 en CI, P0, socle commun), F-EVAL-6 (Tier 2, P1), F-EVAL-7 (Tier 3, P1) ; mesure sans clé sur les plugins existants (§5) ; Tier 1 obligatoire pour les plugins d'agences (J3) |
+| v1.8 | 2026-12-02 | Grilling hc-09 (§0.4, O-1 à O-9) : vente en paliers, tous plugins inclus, unité = comptes clients suivis ; montants après F-EVAL-3 ; Confort par défaut, Souveraine sur devis ; palier gratuit local sans plugin Compte ; paliers hors IA ; veille revendue facturée à l'agence ; nom **Annalysa** (hc-12) ; §8.1, F-DIST-4, Q1, Q5 alignés |
 
 ## 17. Vocabulaire
 
 Les termes propres à ce PRD sont définis dans `GLOSSARY.md`, section « Comptes clients des agences » : *Agence*,
 *Compte client*, *Prospect*, *Mandat*, *Actif*, *Contrôle*, *Catalogue*, *Opportunité*, *Levier*, *Brief de compte*,
-*Écart*, *Compte doré*, ainsi qu'*Approbation* et *Impact métier*. *Verdict* et *Décision de revue* s'appliquent aux contrôles comme aux tests RGAA. Le mot
+*Écart*, *Compte doré*, ainsi qu'*Approbation*, *Impact métier* et *Compte client suivi*. Le nom de la suite est **Annalysa** (O-5). *Verdict* et *Décision de revue* s'appliquent aux contrôles comme aux tests RGAA. Le mot
 « constat » n'est pas employé (le glossaire l'évite) ; « compte » seul désigne le compte personnel d'un relecteur.
 « Plan de compte » est le terme commercial usuel des ESN et désigne un livrable pour un compte client.
 

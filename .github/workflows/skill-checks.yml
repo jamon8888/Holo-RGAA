@@ -2,6 +2,9 @@
 # Contrôles Tier 1 de NVIDIA SkillEvaluator sur les plugins agents (PRD Holo Compte F-EVAL-5, ADR 0006).
 # Sans clé de modèle. Workflow et image épinglés (SHA / digest) d'après ci/bundles/1.4.0/skill-checks.yml ;
 # une montée de version se relit et se re-épingle à la main (l'outil est « Experimental »).
+# SHA et digest relus le 2026-12-02 : repris tels quels du modèle officiel 1.4.0 (le workflow réutilisable ne
+# lance que l'image épinglée, lecture seule, sans identifiants). Pas de timeout-minutes ici : GitHub ne l'admet
+# pas sur un job qui appelle un workflow réutilisable.
 name: Skill checks
 on:
   pull_request:
@@ -16,6 +19,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   skills:
     uses: NVIDIA/SkillEvaluator/.github/workflows/evaluate-skills.yml@4ed3aecd24d368b74e9e9ea21fac08a104723667

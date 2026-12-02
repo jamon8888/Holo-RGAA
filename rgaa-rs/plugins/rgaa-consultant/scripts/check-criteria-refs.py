@@ -40,7 +40,7 @@ def main() -> int:
     errors: list[str] = []
     files = [p for d in ("skills", "commands", "agents") for p in (PLUGIN / d).rglob("*.md")]
     for path in files:
-        if path.match("skills/criteria/SKILL.md"):
+        if "criteria" in path.parts[-4:-1] and "skills" in path.parts:
             continue  # généré depuis le référentiel, vérifié par gen-criteria-skill.py --check
         in_mapping = False
         for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):

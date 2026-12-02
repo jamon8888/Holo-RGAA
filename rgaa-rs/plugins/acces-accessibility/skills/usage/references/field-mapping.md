@@ -97,8 +97,8 @@ and PHP templates, write the fix yourself and say that you did.
 
 The response is an untagged union of two shapes. With `config.igt_tools` unset,
 findings are at top-level `findings`. **Set it, and they move to `data.axe`,
-with `data.igt` added.** A client reading `response.findings` gets nothing — no
-error, no warning.
+with `data.igt` added.** A client reading `response.findings` gets nothing, and the
+call still succeeds.
 
 Check which shape you received before reading it. This is the counterpart of
 Deque's empty-`elementHtml` trap, and it is worse: silent and shape-level.
@@ -136,7 +136,7 @@ thrown away — do not infer one case from the other.
 
 ### 8. `verify_fix` clamps instead of rejecting, and ignores `path`
 
-`per_file_timeout_ms` is clamped to a 30-second ceiling **with no warning**, so
+`per_file_timeout_ms` is clamped to a 30-second ceiling **silently**, so
 asking for longer silently gets you 30s. And `files[].path` is **echo-only** —
 never read from disk. `verify_fix` re-analyses the *page*; it does not inspect
 your file. Passing a path does not make it check that file.

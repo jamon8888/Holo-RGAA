@@ -38,7 +38,7 @@ skipping this step fails every issue.
 
 - **A framework was detected** (React, Next, Vue, Angular): call `remediate`.
   Batch up to 25 issues, correlate on `issue_id`. You get a policy-checked,
-  templated patch and an `approval_token`.
+  templated patch, proposal ID, proposal hash, and approval state.
 - **No framework** — plain HTML, PHP templates, anything else: **write the fix
   yourself.** `remediate` cannot touch it; there is no HTML framework variant.
 
@@ -71,9 +71,12 @@ overstates its own reliability.
 Present **all** of the round's patches together. The human accepts or rejects
 each one individually. Then apply only the accepted set.
 
-Show `remediate`'s `approval_token` alongside each patch. It re-derives from the
-proposal's identity, so it is how you — or anyone reading the record later —
-can prove the patch applied is the patch approved.
+Show each patch with its proposal ID, proposal hash, and approval state. The
+hash uses the form `rgaa-proposal-v2-<64 hex>`. The human reviewer generates the
+approval token with `rgaa approve --proposal <id> --hash <hash>`; it has the form
+`rgaa-approval-v2-<64 hex>`. The agent must neither calculate nor receive the
+token. The reviewer keeps it and confirms approval before the accepted patch is
+applied.
 
 Never apply a patch that has not been accepted in this round. There is no
 auto-apply mode, by design.

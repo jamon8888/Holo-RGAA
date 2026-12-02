@@ -357,11 +357,14 @@ The response is `{"outcomes": [...]}`. Each outcome carries `outcome`,
   "files": ["App.jsx"],
   "rationale": "…", "risks": ["…"], "validation_commands": ["…"],
   "expected_effect": "…",
-  "proposal_hash": "rgaa-proposal-v1-<hex>",
+   "proposal_hash": "rgaa-proposal-v2-<64 hex>",
   "approval_state": "required",
-  "approval_token": "rgaa-approval-v1-<proposal_id>-<proposal_hash>"
 }}
 ```
+
+The response contains no approval token. The human reviewer generates it with
+`rgaa approve --proposal <id> --hash <hash>`; it has the form
+`rgaa-approval-v2-<64 hex>`. Agents must neither calculate nor receive it.
 
 Two things to know about it:
 

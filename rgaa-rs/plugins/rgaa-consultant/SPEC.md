@@ -97,7 +97,7 @@ Generate approval-gated source-level patch proposals for findings.
 
 **RemediationIssueInput fields:** `id`, `rule`, `element_html`, `page_url`, `source_locations[]`, `summary`, `criteria[]`, `framework`
 
-**Returns:** `outcomes[]` — each is `Ok { issue_id, explanation, steps[], confidence, criteria[], proposal { diff, files[], rationale, risks[], validation_commands[], approval_state, approval_token } }` or `Error`
+**Returns:** `outcomes[]` — each is `Ok { issue_id, explanation, steps[], confidence, criteria[], proposal { diff, files[], rationale, risks[], validation_commands[], proposal_hash, approval_state } }` or `Error`. The hash has the form `rgaa-proposal-v2-<64 hex>`. The response contains no approval token; an agent neither calculates nor receives one. The human reviewer generates it with `rgaa approve --proposal <id> --hash <hash>`, yielding `rgaa-approval-v2-<64 hex>`.
 
 ---
 

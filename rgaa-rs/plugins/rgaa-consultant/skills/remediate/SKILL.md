@@ -22,9 +22,9 @@ Generate approval-gated source-level patch proposals for accessibility findings.
 1. **Load findings** — From triage report or direct input (max 25 per batch)
 2. **Detect framework** — Auto-detect from source files (React, Vue, Angular, Next) or use override
 3. **Generate proposals** — Call `remediate` tool via rgaa-mcp or `rgaa audit verify` CLI
-4. **Present approval request** — Each proposal includes diff, rationale, risks, approval token
-5. **Wait for approval** — User confirms before any source changes
-6. **Apply on approval** — Apply only after user confirms approval token
+4. **Present proposal** — Show the diff, rationale, risks, proposal ID, proposal hash, and approval state
+5. **Wait for human review** — The reviewer inspects the proposal and generates the token using `rgaa approve --proposal <id> --hash <hash>`.
+6. **Apply on approval** — Apply only after the reviewer confirms approval; the agent must neither calculate nor receive the token.
 
 ## Inputs
 
@@ -73,10 +73,14 @@ Generate approval-gated source-level patch proposals for accessibility findings.
     "validation_commands": ["npm run a11y:test", "npm test -- --testNamePattern=accessibility"],
     "expected_effect": "Passes RGAA 1.1",
     "approval_state": { "kind": "required" },
-    "approval_token": "rgaa-approval-v1-sha256:abc123:required"
   }
 }
 ```
+
+The hash has the form `rgaa-proposal-v2-<64 hex>`. `remediate` and the verify
+CLI do not return an approval token. Only the human reviewer runs the approve
+command; it produces a token of the form `rgaa-approval-v2-<64 hex>`, which
+stays with the reviewer and is never given to an agent.
 
 ## Approval States
 
@@ -98,7 +102,11 @@ Rationale: Alt text provides textual alternative for screen readers
 Risk: None — purely additive change
 Validation: npm run a11y:test
 
-Approval token: rgaa-approval-v1-sha256:abc123:required
+Proposal hash: rgaa-proposal-v2-<64 hex>
+
+The human reviewer generates the approval token with
+`rgaa approve --proposal prop-abc123 --hash rgaa-proposal-v2-<64 hex>`.
+The agent must neither calculate nor receive it.
 
 Approve? (yes/no)"
 ```

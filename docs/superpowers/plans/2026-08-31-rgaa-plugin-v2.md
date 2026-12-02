@@ -242,7 +242,7 @@ Generate approval-gated source-level patch proposals for findings.
 
 **RemediationIssueInput fields:** `id`, `rule`, `element_html`, `page_url`, `source_locations[]`, `summary`, `criteria[]`, `framework`
 
-**Returns:** `outcomes[]` — each is `Ok { issue_id, explanation, steps[], confidence, criteria[], proposal { diff, files[], rationale, risks[], validation_commands[], approval_state, approval_token } }` or `Error`
+**Returns:** `outcomes[]` — each is `Ok { issue_id, explanation, steps[], confidence, criteria[], proposal { diff, files[], rationale, risks[], validation_commands[], proposal_hash, approval_state } }` or `Error`. Only the human reviewer generates the approval token with `rgaa approve --proposal <id> --hash <hash>`; agents neither calculate nor receive it.
 
 ---
 
@@ -677,9 +677,9 @@ Generate approval-gated source-level patch proposals for accessibility findings.
 1. **Load findings** — 1–25 per batch from file or prior triage
 2. **Detect framework** — Auto-detect or use `--framework` override
 3. **Generate proposals** — Call `remediate` MCP tool
-4. **Present approval request** — Each proposal shows diff, rationale, risks
-5. **Wait for approval** — User confirms before any source changes
-6. **Apply on approval** — Apply only after user confirms approval token
+4. **Present proposal** — Show diff, rationale, risks, proposal ID, proposal hash, and approval state
+5. **Wait for human review** — The reviewer generates the token with `rgaa approve --proposal <id> --hash <hash>` and confirms approval
+6. **Apply on approval** — Apply only after reviewer confirmation; the agent does not calculate or receive the token
 
 ## Proposal Output
 
@@ -697,7 +697,10 @@ Rationale: Alt text provides textual alternative for screen readers
 Risk:      None — purely additive change
 Validation: npm run a11y:test
 ──────────────────────────────────────
-Approval required — token: rgaa-approval-v1-sha256:abc123
+Proposal hash: rgaa-proposal-v2-<64 hex>
+
+The human reviewer generates the token with `rgaa approve --proposal prop-abc123 --hash rgaa-proposal-v2-<64 hex>`.
+The token has the form `rgaa-approval-v2-<64 hex>` and stays with the reviewer.
 
 Approve? (yes/no/count)
 ```

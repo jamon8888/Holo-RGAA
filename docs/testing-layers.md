@@ -151,3 +151,21 @@ sondes en revue seule ne rendent délibérément jamais `pass`, et il compte
 « NO FIXTURE » comme un problème pour les 24 sondes sans fixture déclarée. Il
 rapporte 54 problèmes sur un arbre sain. À réécrire en garde (attendre
 `outcome`, pas `pass`) ou à retirer.
+
+## Contrôles des plugins agents (SkillEvaluator, Tier 1)
+
+Le workflow `.github/workflows/skill-checks.yml` lance [NVIDIA SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator)
+(Tier 1, **sans clé de modèle**) sur les skills de `rgaa-consultant`, `acces-accessibility` et `rgaa-codex` :
+qualité (seuil 70/100), schéma, licence, PII, Unicode, sécurité (SkillSpector, Gitleaks, Bandit) et **Harness Check**
+(chaque agent profilé, dont Claude Code et Codex, charge-t-il la skill ?). Sur une PR, seules les skills modifiées
+sont analysées ; sur `master`, toutes. Mode `strict` : un contrôle requis qui échoue, ou un scanner qui ne tourne pas
+(résultat `INCOMPLETE`), fait échouer le job.
+
+- Ce que cette couche prouve : les plugins sont bien formés, sûrs et chargés par les agents. Elle ne prouve **rien**
+  sur la justesse des verdicts du moteur (couvert par les couches ci-dessus et par les comptes dorés).
+- Workflow et image sont **épinglés** (SHA et digest, version 1.4.0) : l'outil est « Experimental » ; relire avant
+  de monter de version.
+- Local : `pip install skillevaluator`, puis `skillevaluator harness-check rgaa-rs/plugins/rgaa-consultant` et
+  `skillevaluator tier1 <skill> --no-llm` (scanners à installer pour une couverture complète).
+- Tiers 2 (recouvrement) et 3 (apport mesuré, avec clé de modèle et Docker) : hors de ce job, voir ADR 0006.
+

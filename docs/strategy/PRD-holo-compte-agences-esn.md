@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Statut** | **v1.1 — proposition** (2026-12-02), après contre-revue adversariale (§16). Aucune décision n'est arrêtée : les décisions du §0 sont **proposées** au porteur ; leur arbitrage est suivi dans la [carte wayfinder](../wayfinder/map-holo-compte.md). |
+| **Statut** | **v1.2 — proposition** (2026-12-02), après contre-revue adversariale et recherches hc-01 à hc-05 (§16). Aucune décision n'est arrêtée : les décisions du §0 sont **proposées** au porteur ; leur arbitrage est suivi dans la [carte wayfinder](../wayfinder/map-holo-compte.md). |
 | **Portée** | Produit, offre, exigences fonctionnelles et non fonctionnelles, jalons, pour étendre Holo-RGAA aux métiers des agences digitales et des ESN petites et moyennes. |
 | **Entrées** | Code `rgaa-rs/` à HEAD `28cecac` (vérifié le 2026-12-02) · [PRD Holo-RGAA Europe](PRD-holo-rgaa-europe.md) (v3) · [ADR 0004](../adr/0004-le-modele-ne-chiffre-pas-les-opportunites.md) · volets [socle](socle-audits-metiers-agences-esn.md), [domaines](domaines-cibles-et-ameliorations.md), [étude de marché](etude-existant-offres-agences-esn.md), [métiers](recommandations-metiers-agences.md), [plan d'action v2](plan-action-concret.md). |
 | **Relation au PRD Europe** | **Extension, pas remplacement.** Holo Compte réutilise le moteur, les règles R1–R7 et les décisions D1–D9 ; il ne modifie pas le pilote M1 (D5 : cabinets d'audit RGAA). §15 détaille les points de contact et les tensions. |
@@ -58,12 +58,18 @@ plugin agent, licences, multi-tenant. §5 distingue ce qui se reprend tel quel d
 ### 2.2 Opportunité
 
 - Des obligations créent des budgets, chacune avec sa limite de champ :
-  - **EAA** (depuis le 28 juin 2025) : exempte les microentreprises de services ; seuils français à confirmer (hc-04).
-  - **AI Act art. 50** (date d'application du 2 août 2026 **à revérifier**, Q12) : vise fournisseurs et déployeurs de
-    systèmes d'IA, donc les comptes clients qui ont un assistant conversationnel.
-  - **CRA** (signalement depuis le 11 septembre 2026, SBOM au 11 décembre 2027) : vise les **fabricants de produits
-    comportant des éléments numériques** mis sur le marché ; le développement sur mesure d'une ESN pour un client
-    y échappe souvent. Levier pour les ESN **éditrices** seulement, à qualifier par compte client (Q13).
+  - **EAA** (depuis le 28 juin 2025 ; loi n° 2023-171 art. 16, décret n° 2023-931) : un service est exempté si
+    l'entreprise emploie **moins de 10 personnes et** que son chiffre d'affaires **ou** son bilan est **≤ 2 M€**
+    (L. 412-13 c. consom.). Contrôle DGCCRF et autorités sectorielles ; sanction : contravention de 5e classe
+    (R. 451-4). Les « 50 000 € » parfois cités relèvent d'un **autre régime** (art. 47-1 de la loi 2005-102 : Arcom,
+    organismes publics et entreprises au-delà de 250 M€ de CA). [recherche hc-04, à confirmer par un juriste]
+  - **AI Act art. 50** : applicable depuis le 2 août 2026, non reporté par l'omnibus (règlement 2026/1744). La
+    mention « vous parlez à une IA » (§ 1) incombe au **fournisseur** ; un site qui intègre le widget d'un
+    prestataire est déployeur. [recherche hc-04]
+  - **CRA** (signalement depuis le 11 septembre 2026, application générale le 11 décembre 2027) : un **site web ou
+    un SaaS pur est hors champ** (considérant 12) ; une application installée, mobile ou une bibliothèque distribuée
+    y entre. Le fabricant est celui qui commercialise sous son nom : un logiciel sur mesure livré sous la marque du
+    compte client fait de ce dernier le fabricant. Levier ESN pour ces seuls cas. [recherche hc-04]
   - Règles d'expéditeurs d'e-mails de Gmail, Yahoo et Microsoft (contractuelles, pas réglementaires).
   - **NIS2** : adoptée en 1re lecture le 17 novembre 2026, **non promulguée**.
 - **[hypothèse]** L'offre existante est soit chère et vendue au client final (Siteimprove, de l'ordre de 15 k$/an
@@ -117,7 +123,7 @@ le travail est compté dans les exigences.
 | Plugins d'analyse : contrat « des preuves, jamais un verdict » (R-P1), « aucun appel réseau par un plugin » (R-P3), sidecars JSON-RPC | **[code]** repris ; `tests()` déclare des tests RGAA → **à étendre** aux contrôles (F-REF-1) | `rgaa-analysis/src/plugin.rs`, `capture.rs`, `sidecar.rs` |
 | IA locale : OCR, CLIP, transcription + détection de voix, langue, contraste, daltonisme, mouvement | **[code]** repris | `rgaa-analysis-*` |
 | Navigateur Obscura 0.2.4 (version citée par les sondes), viewport 320–7680 px, parcours scénarisés | **[code]** repris | `rgaa-obscura/src/config.rs`, `guided.rs`, `listener_probe.rs` |
-| **Capture réseau CDP** : seul `Network.enable` existe (pour les cookies) ; requêtes, statut, en-têtes de réponse, octets mesurés hors code ; événements doublés ; en-têtes de requête vides | **[mesure]** faisable en HTTP local, **non câblée** ; HTTPS tiers non vérifié (hc-01) | `rgaa-obscura/src/lib.rs` (`apply_cookies`) ; mémoire basemind `finding/obscura-network-events` |
+| **Capture réseau CDP** : seul `Network.enable` existe (pour les cookies). Mesuré hors code en HTTPS sur 3 sites publics : requêtes tierces remontées (9 hôtes tiers sur 10 vus par Chrome) mais **44 % seulement des URL de Chrome** (scripts en module ou injectés manquants) ; événements doublés ; en-têtes de requête vides ; **ni `securityDetails`, ni redirections, ni échec DNS / TLS** ; octets décompressés | **[mesure]** faisable avec réserves, **non câblée** | `rgaa-obscura/src/lib.rs` (`apply_cookies`) ; `docs/wayfinder/research/hc-01-obscura-reseau-https.md` |
 | Crawler HTTP avec garde anti-adresses privées ; HTML brut **tronqué à 50 000 octets** | **[code]** repris | `rgaa-spider/src/egress.rs`, `spider_tool.rs` (`HTML_TRUNCATE_LEN`) |
 | Lecture de `robots.txt` pour **un seul agent codé en dur** (`rgaa-rs-linkcheck`), afin de filtrer des liens | **[code]** ; l'analyse des directives **par robot** (GPTBot, ClaudeBot…) est **neuve** | `rgaa-orchestrator/src/sitemap_links.rs:72` |
 | Comparaison **intra-site** des pages (pas entre sites) | **[code]** | `rgaa-orchestrator/src/site_comparison.rs` |
@@ -266,8 +272,8 @@ donné au §12.
 
 | ID | Exigence | Prio | Critère d'acceptation |
 |---|---|---|---|
-| F-MES-1 | **Capture réseau** dans `rgaa-obscura` (`analyze`, `capture_analysis_page`) : URL, type, statut, en-têtes de réponse, octets ; **dédup par `requestId`** | P0 | Fixture locale : nombre de requêtes et octets exacts, aucun doublon ; prérequis : hc-01 fermé |
-| F-MES-2 | **Collecteur Domaine** : SPF, DMARC, MX, certificat TLS (émetteur, expiration), en-têtes HTTP ; garde anti-adresses privées | P0 | Fixtures DNS / TLS ; dépendance choisie en hc-02 |
+| F-MES-1 | **Capture réseau** dans `rgaa-obscura` (`analyze`, `capture_analysis_page`) : URL, type, statut, en-têtes de réponse, octets ; **dédup par `requestId`** | P0 | Fixture locale : nombre de requêtes et octets exacts, aucun doublon ; octets étiquetés « décompressés » ; redirections et échecs réseau déclarés hors de portée (hc-01) |
+| F-MES-2 | **Collecteur Domaine** : SPF, DMARC, MX (`hickory-resolver`, résolveur public explicite), certificat TLS (émetteur, validité, SAN, lu même expiré ; reqwest + rustls existants, `x509-cert`), en-têtes HTTP ; garde `forbidden_domain` → `public_http_url` → `PublicResolver`. **Seule source du certificat** (Obscura ne l'expose pas, hc-01) | P0 | Fixtures DNS / TLS, dont certificat expiré ; URL à IP privée littérale refusée (hc-02) |
 | F-MES-3 | Chaque collecte est **hachée et versée au bundle** (R4) | P0 | Toute preuve citée a un hash vérifiable |
 | F-MES-4 | Mode crawler **sans troncature** (ou limite relevée) pour la comparaison HTML brut / rendu | P1 | Page de 200 Ko comparée sans faux « invisible » |
 | F-MES-5 | **Collecteur Dépôt** (sous mandat) : manifestes (Cargo, npm, composer, Maven, pip), dépendances, fins de vie ; requête de vulnérabilités connues **seulement si le mandat l'autorise** (la liste des dépendances part vers une base tierce) | P1 | Sur 3 dépôts de test : inventaire complet ; sans autorisation, aucune requête sortante |
@@ -282,17 +288,17 @@ d'automatisation, fixtures. L'impact utilisateur reste posé par le relecteur (R
 |---|---|---|---|---|
 | F-AUD-1 | Accessibilité RGAA / EAA | — | **Fait** ; présenté dans un brief seulement après les corrections de D9 | — |
 | F-AUD-2 | Délivrabilité (SPF, DMARC, MX) | P0 | Automatique | Fixtures pass / fail pour chaque contrôle |
-| F-AUD-3 | Sécurité passive (en-têtes, certificat, versions exposées) | P0 | Automatique | Fixtures pass / fail pour chaque contrôle |
+| F-AUD-3 | Sécurité passive (en-têtes via F-MES-1 / F-MES-2, certificat via F-MES-2, versions exposées) | P0 | Automatique | Fixtures pass / fail pour chaque contrôle |
 | F-AUD-4 | Obsolescence (fins de vie de CMS et bibliothèques) | P0 | Automatique, sur F-CAR-3 et une liste de fins de vie datée et sourcée | Fixtures pass / fail |
-| F-AUD-5 | Assistants IA (mention IA visible, prestataire, accessibilité du widget) | P0 | Assisté | Rappel ≥ 70 % sur comptes dorés |
+| F-AUD-5 | Assistants IA (mention IA visible, prestataire, accessibilité du widget) ; le levier AI Act distingue fournisseur et déployeur (hc-04) | P0 | Assisté | Rappel ≥ 70 % sur comptes dorés |
 | F-AUD-6 | Lisibilité pour les moteurs IA : directives **par robot** dans `robots.txt` (code neuf) ; contenu absent du HTML brut | P0 (robots) / P1 (brut-rendu) | Automatique | Fixtures par robot (GPTBot, ClaudeBot, PerplexityBot…) |
-| F-AUD-7 | Traceurs et consentement | P1 | Automatique (avant consentement) / Assisté (bannière) | Fixtures |
+| F-AUD-7 | Traceurs et consentement ; l'inventaire est un **minimum** (Obscura ne charge pas tous les scripts, hc-01) et présenté comme tel | P1 | Automatique (avant consentement) / Assisté (bannière) | Fixtures |
 | F-AUD-8 | Performance structurelle et éco-conception (RGESN en P2) | P1 | Automatique | Fixtures ; aucun libellé « Core Web Vitals », LCP, INP ou CLS dans les sorties (R14) — test |
 | F-AUD-9 | Design system (couleurs, polices, composants réellement utilisés) | P1 | Automatique | Fixtures |
 | F-AUD-10 | Vidéo (sous-titres, transcriptions) | P1 | Existant (plugin média) | — |
 | F-AUD-11 | Contenu (obsolescence, doublons, lisibilité) | P2 | Assisté | Calibration de la famille de preuve |
 | F-AUD-12 | UX et parcours (sous mandat) ; aucune page authentifiée envoyée à une API externe (NF-1 Europe) | P2 | Assisté | Calibration ; test : mode `managed` refusé sur page authentifiée |
-| F-AUD-13 | ESN : inventaire de dépôt ; qualification CRA seulement si le compte client est fabricant (Q13) | P1 | Automatique (inventaire) / Assisté (criticité) | 3 dépôts de test |
+| F-AUD-13 | ESN : inventaire de dépôt ; levier CRA seulement pour un produit installé ou distribué dont le compte client est fabricant (hc-04) | P1 | Automatique (inventaire) / Assisté (criticité) | 3 dépôts de test |
 
 ### 9.7 Opportunités (`F-OPP`)
 
@@ -354,9 +360,9 @@ d'automatisation, fixtures. L'impact utilisateur reste posé par le relecteur (R
 |---|---|---|---|
 | F-DIST-1 | Outils MCP : `list_comptes_clients`, `cartographier_compte_client`, `auditer_compte_client`, `opportunites_compte_client`, `brief_de_compte`, `veille_ecarts`, `demander_validation` (crée une demande ; ne valide rien) | P0 | Même résultat via MCP, CLI et API (F-PLG-4) ; aucun outil n'écrit un statut, un prix ou une approbation (test) |
 | F-DIST-2 | Commande d'agent `/brief <compte client>` et agents métiers dans le plugin (orchestration seulement) | P0 | Test CI : aucun montant ni identifiant de règle d'opportunité dans les skills (DC-4) |
-| F-DIST-3 | Paquet d'installation pour client agent desktop en une commande | P0 | Installation < 10 min sur poste vierge ; format choisi en hc-03 |
+| F-DIST-3 | Claude Desktop : extension **`.mcpb` signée par plateforme** (`rgaa-mcp` + Obscura embarqués, clé BYOK dans le trousseau de l'OS). Claude Code et Codex : marketplace + `install.sh` corrigé (Windows, vérification `.sha256`, clé hors fichier en clair) (hc-03) | P0 | Installation < 10 min sur poste vierge, mesurée sur macOS et Windows |
 | F-DIST-4 | Paliers de §8.1 en licence : nouvelles `Feature` et **plafond de comptes clients** (le mécanisme actuel ne connaît que des quotas quotidiens) | P0 | Palier gratuit refusé au 4e compte client — test |
-| F-DIST-5 | Connecteurs sous mandat (Search Console, analytics, CRM) via API officielles | P1 | Autorisation explicite du compte client, révocable (F-CPT-6) |
+| F-DIST-5 | Connecteurs sous mandat (Search Console, GA4, CRM) par **appel direct des API officielles**, scopes en lecture seule, un OAuth par compte client ; les serveurs MCP des éditeurs exigent un utilisateur connecté et ne servent pas à la veille (hc-05). La bibliothèque publicitaire de Meta est publique : lue avec notre jeton, hors mandat | P1 | Autorisation explicite du compte client, révocable (F-CPT-6) ; vérification de l'app OAuth Google obtenue |
 | F-DIST-6 | Application desktop dédiée | P2 | Seulement si demandée (§3 non-objectifs) |
 | F-USE-1 | **Télémétrie d'usage locale** : durées, nombre de briefs, coût d'IA, sorties corrigées ; agrégats sans contenu, **envoyés à Holo seulement avec l'accord écrit de l'agence partenaire** | P0 | Aucun contenu de page, prompt, réponse ni nom de compte client dans les agrégats ; arbitrage avec le PRD Europe (Q11) |
 
@@ -364,7 +370,7 @@ d'automatisation, fixtures. L'impact utilisateur reste posé par le relecteur (R
 
 | ID | Exigence | Prio | Critère d'acceptation |
 |---|---|---|---|
-| F-ESN-1 | Plan de compte : obsolescence, sécurité passive, EAA, AI Act, CRA si applicable (Q13), avec leviers de F-LEV-1 | P1 | Plan produit sur 3 comptes dorés ESN ; passe F-CTL-1 |
+| F-ESN-1 | Plan de compte : obsolescence, sécurité passive, EAA, AI Act, CRA si applicable (hc-04), avec leviers de F-LEV-1 | P1 | Plan produit sur 3 comptes dorés ESN ; passe F-CTL-1 |
 | F-ESN-2 | Opportunités transformées en **forfaits** ; appariement avec les compétences disponibles si l'ESN fournit sa base | P2 | Sur un compte doré ESN, chaque forfait renvoie à une opportunité existante |
 
 ## 10. Exigences non fonctionnelles
@@ -401,10 +407,10 @@ pilote M1) n'est pas tranché. L'ordre et les portes, eux, sont proposés.
 
 | Jalon | Prérequis | Contenu | Porte de sortie |
 |---|---|---|---|
-| **J0a — socle** (≈ sem. 1–3) | hc-01, hc-02 fermés ; hc-06 arbitré | F-REF-1, F-LEV-1, F-CPT-1/2/4, F-MES-1/2/3, F-CAR-2/3, F-AUD-2/3/4, F-OPP-1 à 4, F-CTL-1/3, F-EVAL-1/2/3 (5 comptes dorés), F-DIST-1, F-USE-1 | Un brief de compte prouvé et chiffré sur chaque compte doré ; invariants preuve 100 % et prix 100 % tenus ; coût par compte client mesuré |
-| **J0b — agences partenaires** (≈ sem. 4–6) | hc-10 (mandat, DPA) validé ; hc-03 fermé ; hc-07 arbitré | F-CPT-3/5, F-ONB-1/2/3, F-CAR-1, F-AUD-5/6 (robots), F-COM-1, F-DIST-2/3/4 ; **3–5 agences partenaires sous mandat** | Critère de DC-7 : ≥ 2 agences sur 5 réutilisent un brief en rendez-vous réel ; sinon arrêt et révision de DC-1 |
+| **J0a — socle** (≈ sem. 1–3) | hc-06 arbitré (hc-01, hc-02 fermés) | F-REF-1, F-LEV-1, F-CPT-1/2/4, F-MES-1/2/3, F-CAR-2/3, F-AUD-2/3/4, F-OPP-1 à 4, F-CTL-1/3, F-EVAL-1/2/3 (5 comptes dorés), F-DIST-1, F-USE-1 | Un brief de compte prouvé et chiffré sur chaque compte doré ; invariants preuve 100 % et prix 100 % tenus ; coût par compte client mesuré |
+| **J0b — agences partenaires** (≈ sem. 4–6) | hc-10 (mandat, DPA) validé ; hc-07 arbitré (hc-03 fermé) | F-CPT-3/5, F-ONB-1/2/3, F-CAR-1, F-AUD-5/6 (robots), F-COM-1, F-DIST-2/3/4 ; **3–5 agences partenaires sous mandat** | Critère de DC-7 : ≥ 2 agences sur 5 réutilisent un brief en rendez-vous réel ; sinon arrêt et révision de DC-1 |
 | **J1 — ouverture payante** (≈ sem. 7–10) | hc-09 arbitré | F-VEI-1/2/3, F-AUD-6 (brut-rendu)/7/8/9/10, F-MES-4/6, F-COM-2/3, F-EVAL (30 comptes dorés, seuils de rappel bloquants) | ≥ 10 agences payantes [hypothèse] ; seuils d'évaluation tenus |
-| **J2 — ESN** (≈ sem. 11–16) | hc-04, hc-05 fermés | F-MES-5, F-AUD-13, F-ESN-1, F-DIST-5, F-REM-2, F-VEI-4/5, F-OPP-5/6, F-CPT-6, RGESN, calibration des 3 contrôles *Assistés* les plus utilisés | Opportunités → devis ≥ 10 % ; 2 ESN pilotes |
+| **J2 — ESN** (≈ sem. 11–16) | conditions Meta (Q6) si F-DIST-5 les utilise | F-MES-5, F-AUD-13, F-ESN-1, F-DIST-5, F-REM-2, F-VEI-4/5, F-OPP-5/6, F-CPT-6, RGESN, calibration des 3 contrôles *Assistés* les plus utilisés | Opportunités → devis ≥ 10 % ; 2 ESN pilotes |
 | **J3** (mois 5–7) | — | Skills et sidecars écrits par les agences, benchmark multi-sites, capturer une fois / évaluer N référentiels, F-REM-3, F-AUD-11/12, F-ESN-2, F-DIST-6 si demandé | 30 agences actives / semaine |
 
 ## 13. Risques
@@ -420,7 +426,7 @@ pilote M1) n'est pas tranché. L'ordre et les portes, eux, sont proposés.
 | Action active sur un prospect ou sur le système d'un tiers | Risque pénal (art. 323-1) | R12 appliquée par le serveur, pas par la skill ; mandat validé par un juriste (hc-10) |
 | Données de prospects conservées sans base légale | Risque RGPD | F-CPT-4 et F-CPT-5 en P0, avant J0b |
 | Coût d'IA par compte client trop élevé | Marge négative en `managed` | Mesure en J0a avant tout prix ; BYOK par défaut ; routage par taille de modèle |
-| Obscura ne remonte pas le réseau des tiers en HTTPS | F-MES-1, F-CAR-3, F-AUD-3/4 compromis | hc-01 en prérequis de J0a ; Chrome seulement sur preuve d'échec (règle du registre) |
+| Obscura ne charge pas toutes les ressources (44 % des URL de Chrome, hc-01) | F-CAR-3 et F-AUD-4 manquent des bibliothèques ; F-AUD-7 incomplet | Présenter ces inventaires comme des minimums ; hc-01 constitue la preuve d'échec qui permet d'évaluer Chrome pour ces contrôles (règle du registre) |
 
 ## 14. Questions ouvertes
 
@@ -428,17 +434,17 @@ pilote M1) n'est pas tranché. L'ordre et les portes, eux, sont proposés.
 |---|---|---|---|
 | Q1 | Nom commercial (« Holo Compte » est un nom de travail) | hc-09 | J1 |
 | Q2 | La page de revue du pilote Europe (F-VIS-8) sert-elle aussi aux contrôles et aux livrables ? Qui est relecteur dans une agence de 3 personnes ? | hc-07 | J0b |
-| Q3 | Quelle dépendance DNS / TLS pour le collecteur Domaine ? | hc-02 | J0a |
-| Q4 | Format exact du paquet pour client agent desktop | hc-03 | J0b |
+| Q3 | ~~Quelle dépendance DNS / TLS pour le collecteur Domaine ?~~ **Répondue** : `hickory-resolver` + reqwest/rustls existants + `x509-cert` | hc-02 | — |
+| Q4 | ~~Format du paquet pour client agent desktop~~ **Répondue** : `.mcpb` signé par plateforme + marketplace ; reste à mesurer la durée d'installation | hc-03 | — |
 | Q5 | Prix : entre 79 et 149 €/mois ; par compte client ou par agence | hc-09 | J1 |
-| Q6 | Conditions de l'API de la bibliothèque publicitaire de Meta pour un usage commercial | hc-05 | J2 |
-| Q7 | Existence de serveurs MCP officiels pour Search Console, analytics, CRM | hc-05 | J2 |
-| Q8 | Seuils exacts de l'EAA et sanctions en France (juriste) | hc-04 | J0b |
+| Q6 | Conditions de l'API de la bibliothèque publicitaire de Meta pour un usage commercial (couverture connue ; conditions non lues, 403) | hc-05 | J2 |
+| Q7 | ~~Serveurs MCP officiels~~ **Répondue** : GA4, HubSpot, Pipedrive, Salesforce oui ; Search Console et Meta non | hc-05 | — |
+| Q8 | Seuils et sanctions de l'EAA : **répondue sous réserve** (§2.2) ; confirmation par un juriste | hc-04, hc-10 | J0b |
 | Q9 | Modèle de mandat agence → compte client, DPA, conservation des prospects (juriste) | hc-10 | J0b |
 | Q10 | Une instance par agence (DC-9) : poste ou serveur, et qui l'exploite ? | hc-08 | J0a |
 | Q11 | La télémétrie d'usage consentie (F-USE-1) est-elle compatible avec l'engagement de non-télémétrie du PRD Europe ? | hc-06 | J0a |
-| Q12 | Date d'application de l'AI Act art. 50 après d'éventuels reports | hc-04 | J1 |
-| Q13 | Dans quels cas un compte client d'ESN est-il « fabricant » au sens du CRA ? | hc-04 | J2 |
+| Q12 | ~~Date de l'AI Act art. 50~~ **Répondue** : 2 août 2026, non reportée | hc-04 | — |
+| Q13 | « Fabricant » au sens du CRA : **répondue sous réserve** (§2.2) ; cas de l'outil interne non tranché | hc-04, hc-10 | J2 |
 
 ## 15. Relation avec le PRD Holo-RGAA Europe
 
@@ -461,6 +467,7 @@ pilote M1) n'est pas tranché. L'ordre et les portes, eux, sont proposés.
 |---|---|---|
 | v1 | 2026-12-02 | Première version, à partir des cinq volets d'analyse et du code vérifié |
 | v1.1 | 2026-12-02 | Contre-revue adversariale intégrée : outil `valider_sortie` retiré au profit de `demander_validation` + F-CTL-3 (R7, D2) ; J0 redécoupé en J0a / J0b avec prérequis et critère d'échec (DC-7) ; §5 distingue « repris » et « à étendre » (robots, approbation, écarts, priorité, citations, registre, licences, marque blanche, lots dans l'API) ; ajout de F-REF-1, F-LEV-1, F-CTL-3, F-CPT-5/6, F-USE-1, NF-9, DC-9 ; F-CAR-3 et F-CPT-4 passés en P0 ; R10, R12, R14 précisées et reliées à des exigences ; offre Souveraine corrigée ; EAA (microentreprises), CRA (fabricants), AI Act (date) requalifiés ; F-EVAL-3 : seuils statistiques bloquants à 30 comptes dorés ; chiffres de marché requalifiés en hypothèses ; vocabulaire aligné sur `GLOSSARY.md` |
+| v1.2 | 2026-12-02 | Recherches hc-01 à hc-05 reportées : §2.2 (EAA : textes, seuil « < 10 personnes et ≤ 2 M€ », sanction, 50 000 € hors EAA ; AI Act art. 50 en vigueur, fournisseur / déployeur ; CRA hors champ pour sites et SaaS) ; §5 capture réseau mesurée en HTTPS ; F-MES-1/2, F-AUD-3/5/7/13, F-DIST-3/5, F-ESN-1 précisées ; risque Obscura requalifié ; Q3, Q4, Q7, Q12 répondues, Q8 et Q13 sous réserve juriste |
 
 ## 17. Vocabulaire
 

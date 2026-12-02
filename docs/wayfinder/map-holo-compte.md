@@ -5,8 +5,8 @@
 
 ## Destination
 
-Un **PRD Holo Compte sans décision ouverte** : DC-1 à DC-8 arrêtées ou rejetées, ADR 0004 acceptée ou rejetée,
-questions Q1 à Q9 tranchées, cadre juridique (mandat, RGPD) validé, et le jalon J0 prêt à être découpé en tickets
+Un **PRD Holo Compte sans décision ouverte** : DC-1 à DC-9 arrêtées ou rejetées, ADR 0004 acceptée ou rejetée,
+questions Q1 à Q13 tranchées, cadre juridique (mandat, RGPD) validé, et le jalon J0 prêt à être découpé en tickets
 d'exécution. La carte se ferme quand plus rien n'est à décider ; écrire le code relève de l'exécution (`to-tickets`), hors carte.
 
 ## Notes
@@ -27,9 +27,15 @@ d'exécution. La carte se ferme quand plus rien n'est à décider ; écrire le c
 
 <!-- une ligne par ticket fermé : gist + lien -->
 
+- [Réseau Obscura en HTTPS tiers](tickets/hc-01-research-obscura-reseau-https-tiers.md) : requêtes tierces remontées (9 hôtes tiers sur 10 de Chrome) mais 44 % seulement des URL de Chrome ; ni `securityDetails`, ni redirections, ni échec DNS / TLS ; octets décompressés. F-MES-1 faisable avec réserves ; certificat via le collecteur Domaine ; traceurs = minimum.
+- [Dépendance DNS / TLS](tickets/hc-02-research-dependance-dns-tls.md) : `hickory-resolver` 0.26 (tokio seul, résolveur public explicite) ; certificat par reqwest 0.13 + rustls existants et `x509-cert` 0.3, lu même expiré ; garde `forbidden_domain` → `public_http_url` → `PublicResolver` ; piège `builder_with_provider`.
+- [Paquet client desktop](tickets/hc-03-research-paquet-client-desktop.md) : `.mcpb` signé par plateforme pour Claude Desktop (seul moyen d'y apporter un MCP local) ; marketplace + `install.sh` pour Claude Code et Codex ; `install.sh` sans Windows ni vérification `.sha256`, clé BYOK en clair.
+- [EAA, AI Act, CRA](tickets/hc-04-research-seuils-eaa-france.md) : EAA = loi 2023-171 + décret 2023-931, exemption si < 10 personnes et CA ou bilan ≤ 2 M€, contravention de 5e classe (les 50 000 € relèvent de l'art. 47-1 loi 2005-102) ; AI Act art. 50 en vigueur depuis le 2 août 2026, mention IA à la charge du fournisseur ; CRA hors champ pour sites et SaaS. Sous réserve juriste (hc-10).
+- [Connecteurs et API tierces](tickets/hc-05-research-connecteurs-et-api-tierces.md) : MCP officiels pour GA4, HubSpot, Pipedrive, Salesforce, pas pour Search Console ni Meta ; appel direct des API en lecture seule, un OAuth par compte client ; vérification de l'app Google et limites d'usage des données ; Ad Library = données publiques, hors mandat.
+
 ## Frontier
 
-Ouverts et sans blocage : [arbitrage DC-1 à DC-8 et ADR 0004](tickets/hc-06-grilling-arbitrage-decisions-dc.md) · [revue des contrôles hors RGAA](tickets/hc-07-grilling-revue-des-controles.md) · [mandat et RGPD](tickets/hc-10-task-mandat-et-rgpd.md) · [réseau Obscura en HTTPS tiers](tickets/hc-01-research-obscura-reseau-https-tiers.md) · [dépendance DNS / TLS](tickets/hc-02-research-dependance-dns-tls.md) · [paquet client desktop](tickets/hc-03-research-paquet-client-desktop.md) · [seuils EAA France](tickets/hc-04-research-seuils-eaa-france.md) · [connecteurs et API tierces](tickets/hc-05-research-connecteurs-et-api-tierces.md) (non urgent)
+Ouverts et sans blocage : [arbitrage DC-1 à DC-9 et ADR 0004](tickets/hc-06-grilling-arbitrage-decisions-dc.md) · [revue des contrôles hors RGAA](tickets/hc-07-grilling-revue-des-controles.md) · [mandat et RGPD](tickets/hc-10-task-mandat-et-rgpd.md) (y compris confirmation juridique de hc-04)
 
 Bloqués : [capacité et pilote M1](tickets/hc-08-grilling-capacite-et-pilote-m1.md) (hc-06) · [offre, prix et nom](tickets/hc-09-grilling-offre-prix-et-nom.md) (hc-06) · [prototype du brief de compte](tickets/hc-11-prototype-brief-de-compte.md) (hc-06, hc-10)
 

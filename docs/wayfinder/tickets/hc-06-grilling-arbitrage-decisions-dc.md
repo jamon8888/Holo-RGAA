@@ -1,4 +1,4 @@
-# Arbitrer les décisions proposées DC-1 à DC-8 et l'ADR 0004
+# Arbitrer les décisions proposées DC-1 à DC-9 et l'ADR 0004
 
 - Label: `wayfinder:grilling` (HITL)
 - Status: open · Assignee: (unclaimed)
@@ -7,7 +7,7 @@
 
 ## Question
 
-Le porteur retient-il, modifie-t-il ou rejette-t-il chacune des décisions proposées DC-1 à DC-8 du PRD Holo Compte, et l'ADR 0004 (le modèle ne crée pas d'opportunité et ne chiffre rien) ?
+Le porteur retient-il, modifie-t-il ou rejette-t-il chacune des décisions proposées DC-1 à DC-9 du PRD Holo Compte, et l'ADR 0004 (le modèle ne crée pas d'opportunité et ne chiffre rien) ?
 
 ## Context
 

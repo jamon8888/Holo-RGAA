@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Statut** | **v1.6** (2026-12-02). Décisions arrêtées : DC-1 à DC-12 (grilling hc-06, §0), capacité C-1 à C-6 (hc-08, §0.1), revue V-1 à V-6 (hc-07, §0.2), **suite de plugins S-1 à S-5** (§0.3, [ADR 0005](../adr/0005-un-moteur-des-plugins-de-domaine.md)) ; ADR 0004 **acceptée**. Points juridiques sous réserve du juriste (hc-10). Suivi : [carte wayfinder](../wayfinder/map-holo-compte.md). |
+| **Statut** | **v1.7** (2026-12-02). Décisions arrêtées : DC-1 à DC-12 (grilling hc-06, §0), capacité C-1 à C-6 (hc-08, §0.1), revue V-1 à V-6 (hc-07, §0.2), **suite de plugins S-1 à S-6** (§0.3, [ADR 0005](../adr/0005-un-moteur-des-plugins-de-domaine.md), [ADR 0006](../adr/0006-skillevaluator-evalue-les-plugins.md)) ; ADR 0004 **acceptée**. Points juridiques sous réserve du juriste (hc-10). Suivi : [carte wayfinder](../wayfinder/map-holo-compte.md). |
 | **Portée** | Produit, offre, exigences fonctionnelles et non fonctionnelles, jalons, pour étendre Holo-RGAA aux métiers des agences digitales et des ESN petites et moyennes. |
 | **Entrées** | Code `rgaa-rs/` à HEAD `28cecac` (vérifié le 2026-12-02) · [PRD Holo-RGAA Europe](PRD-holo-rgaa-europe.md) (v3) · [ADR 0004](../adr/0004-le-modele-ne-chiffre-pas-les-opportunites.md) · volets [socle](socle-audits-metiers-agences-esn.md), [domaines](domaines-cibles-et-ameliorations.md), [étude de marché](etude-existant-offres-agences-esn.md), [métiers](recommandations-metiers-agences.md), [plan d'action v2](plan-action-concret.md). |
 | **Relation au PRD Europe** | **Extension, pas remplacement.** Holo Compte réutilise le moteur, les règles R1–R7 et les décisions D1–D9 ; il ne modifie pas le pilote M1 (D5 : cabinets d'audit RGAA). §15 détaille les points de contact et les tensions. |
@@ -61,6 +61,7 @@ Convention de preuve (identique au PRD Europe) : **[code]** constaté dans le re
 | **S-3** | Les plugins d'accessibilité existants (`rgaa-consultant`, `acces-accessibility`, `rgaa-codex`) sont **le premier plugin de domaine**, inscrits sous leur nom actuel ; harmonisation (nom, groupe `a11y.*`) **après le lancement de M1** (D5). |
 | **S-4** | **La feuille de route s'exprime en plugins livrés par jalon** (§12) ; les exigences F-AUD-x détaillent chaque plugin. |
 | **S-5** | **Une `Feature` de licence par plugin de domaine** (F-DIST-4) ; la grille commerciale (au plugin, en suite, en paliers) est décidée en hc-09. |
+| **S-6** | **Chaque plugin de la suite est évalué par [NVIDIA SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator)** (F-EVAL-5 à 7, [ADR 0006](../adr/0006-skillevaluator-evalue-les-plugins.md)) ; les sorties du moteur restent évaluées par les comptes dorés (F-EVAL-1 à 4). |
 
 ## 1. Résumé
 
@@ -181,6 +182,7 @@ le travail est compté dans les exigences.
 | Réponses LLM enregistrées et rejouées en CI (échec dur si absent) | **[code]** repris | `rgaa-holo/src/cassette.rs` |
 | Rapports PDF, déclarations 12 pays ; **aucune marque blanche** (logo, couleurs) | **[code]** ; marque blanche **neuve** (F-VEI-3) | `rgaa-report` |
 | **Harnais d'évaluation agentique** | **Absent** | `plugins/rgaa-consultant/tests/README-eval.md` |
+| Évaluation des plugins par SkillEvaluator 1.3.1 sans clé | **[mesure]** du 2026-12-02 : skills de `rgaa-consultant` (16), `acces-accessibility` et `rgaa-codex` chargées par les 7 agents profilés ; qualité 86–93/100 ; Tier 1 sur `skills/audit` 9/9, 4 remarques de schéma ; **non câblée en CI** | ADR 0006 |
 | Collecte DNS (MX / TXT), certificat TLS, analyse de dépôts, documents PDF, données d'organisation | **Absents** | — |
 
 ## 6. Architecture produit cible
@@ -390,6 +392,9 @@ d'automatisation, fixtures. L'impact utilisateur reste posé par le relecteur (R
 | F-EVAL-2 | Rejeu des appels LLM par `cassette.rs` en CI | P0 | Zéro appel réel en CI |
 | F-EVAL-3 | Seuils **bloquants dès J0a** pour les invariants déterministes : preuves 100 %, prix catalogue 100 %. Rappel et faux verdicts **mesurés** à J0a, **bloquants à partir de 30 comptes dorés** (J1) avec intervalle de confiance publié ; coût par compte client mesuré | P0 | CI rouge si un seuil bloquant est franchi |
 | F-EVAL-4 | Toute correction humaine d'une sortie devient un cas d'évaluation | P1 | Compteur visible |
+| F-EVAL-5 | **SkillEvaluator Tier 1 en CI** sur chaque plugin de la suite (accessibilité existants, plugins de domaine, plugin Compte), sans clé de modèle : qualité, schéma, sécurité, Harness Check Claude Code et Codex ; version épinglée | P0 | CI rouge si un contrôle requis échoue ou si un plugin n'est pas chargé par Claude Code ou Codex ; socle commun (C-2) |
+| F-EVAL-6 | **SkillEvaluator Tier 2** sur le catalogue de la suite (`--catalog`) : recouvrement entre skills d'un même plugin et entre plugins | P1 | Dès 3 plugins de domaine ; recouvrement signalé en revue de PR |
+| F-EVAL-7 | **SkillEvaluator Tier 3** : apport de chaque plugin mesuré avec et sans lui, sur des tâches tirées des comptes dorés, `holo-mcp` déclaré dans `evals/environment/mcp_servers.toml` ; jamais de données de compte client | P1 | Apport publié par plugin ; non bloquant jusqu'à une référence établie, puis bloquant sur régression |
 
 ### 9.13 Distribution, infrastructure et usage (`F-DIST`, `F-INFRA`, `F-USE`)
 
@@ -449,14 +454,14 @@ d'automatisation, fixtures. L'impact utilisateur reste posé par le relecteur (R
 | J0b | **Lisibilité moteurs IA** (robots), **Assistants IA** | Brief de compte, onboarding |
 | J1 | Obsolescence, Traceurs et consentement, Performance et éco-conception, Design system, Vidéo | Veille, marque blanche |
 | J2 | Dépôt et SBOM (ESN), connecteurs (Search Console, GA4, CRM) | Plan de compte ESN |
-| J3 | Plugins écrits par les agences (sidecars + skills), place de marché | — |
+| J3 | Plugins écrits par les agences (sidecars + skills), place de marché ; **Tier 1 SkillEvaluator obligatoire avant publication** | — |
 
 **Aucune date** (C-3) : le **socle commun** se fait avant le lancement du pilote M1 ; J0a commence après ce lancement,
 selon le séquencement de prd-05. Les jalons suivants s'enchaînent par leurs portes, pas par le calendrier.
 
 | Jalon | Prérequis | Contenu | Porte de sortie |
 |---|---|---|---|
-| **Socle commun** (avant M1) | prd-05 (séquencement du pilote) | F-INFRA-1 ; modèle de données de F-CTL-3 dans la page de revue (F-VIS-8/9) ; lanceur d'évaluation agentique + F-EVAL-2 | Instance Confort opérationnelle ; une décision de revue peut cibler un test, un contrôle ou un livrable ; une évaluation agentique rejouée en CI |
+| **Socle commun** (avant M1) | prd-05 (séquencement du pilote) | F-INFRA-1 ; modèle de données de F-CTL-3 dans la page de revue (F-VIS-8/9) ; lanceur d'évaluation agentique + F-EVAL-2 ; **F-EVAL-5** (SkillEvaluator Tier 1 sur les plugins d'accessibilité existants) | Instance Confort opérationnelle ; une décision de revue peut cibler un test, un contrôle ou un livrable ; une évaluation agentique rejouée en CI |
 | **J0a — socle Holo Compte** | Pilote M1 lancé ; hc-01, hc-02, hc-06, hc-08 fermés | F-REF-1, F-LEV-1, F-CPT-1/2/4, F-MES-2/3, F-CAR-2, F-AUD-2/3, F-OPP-1 à 4, F-CTL-1, F-CTL-3 (interface), F-EVAL-1/3 (5 comptes dorés), F-DIST-1, F-USE-1 | Un brief de compte prouvé et chiffré sur chaque compte doré ; invariants preuve 100 % et prix 100 % tenus ; coût par compte client mesuré |
 | **J0b — agences partenaires** | hc-10 (mandat, DPA) validé ; hc-07 arbitré (hc-03 fermé) | F-CPT-3/5, F-ONB-1/2/3, F-CAR-1, F-AUD-5/6 (robots), F-COM-1, F-DIST-2/3/4 ; **3–5 agences partenaires sous mandat** | Porte de DC-7 (≥ 2 agences sur 5 à 6 semaines) ; sinon arrêt et repli de DC-1 ; si franchie, financement (C-6) |
 | **J1 — ouverture payante** | hc-09 arbitré | F-MES-1, F-CAR-3, F-AUD-4 (obsolescence), F-VEI-1/2/3, F-AUD-6 (brut-rendu)/7/8/9/10, F-MES-4/6, F-COM-2/3, F-EVAL (30 comptes dorés, seuils de rappel bloquants) | ≥ 10 agences payantes [hypothèse] ; seuils d'évaluation tenus |
@@ -523,6 +528,7 @@ selon le séquencement de prd-05. Les jalons suivants s'enchaînent par leurs po
 | v1.4 | 2026-12-02 | Grilling hc-08 (§0.1, C-1 à C-6) : socle commun seul avant M1 (F-INFRA-1, modèle de données de F-CTL-3, lanceur d'évaluation + F-EVAL-2) ; aucune date pour J0a / J0b, séquencement selon prd-05 ; ajout de F-INFRA-1 ; F-MES-1, F-CAR-3, F-AUD-4 à J1 ; DC-2 ajustée ; aucun recrutement avant la porte de J0b |
 | v1.5 | 2026-12-02 | Grilling hc-07 (§0.2, V-1 à V-6) : page de revue unique à trois files ; tout membre authentifié relecteur ; *Approbation* et *Impact métier* ajoutés au glossaire ; report des décisions à preuve et version inchangées ; même signature pour les trois cibles ; F-CTL-3, F-OPP-4, R10 et §15 alignés |
 | v1.6 | 2026-12-02 | Rappel du porteur : l'idée est une **suite de plugins MCP pour tous les domaines**. DC-1 reformulée ; §0.3 (S-1 à S-5) ; ADR 0005 (un moteur, des plugins de domaine) ; §1, §6, F-DIST-1/2/4 et §12 (plugins par jalon) réécrits ; terme *Plugin de domaine* au glossaire |
+| v1.7 | 2026-12-02 | Demande du porteur : évaluer les plugins avec NVIDIA SkillEvaluator. S-6, ADR 0006, F-EVAL-5 (Tier 1 en CI, P0, socle commun), F-EVAL-6 (Tier 2, P1), F-EVAL-7 (Tier 3, P1) ; mesure sans clé sur les plugins existants (§5) ; Tier 1 obligatoire pour les plugins d'agences (J3) |
 
 ## 17. Vocabulaire
 

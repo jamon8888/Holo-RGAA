@@ -1,3 +1,4 @@
+pub mod egress;
 pub mod merge;
 pub mod pipeline;
 pub(crate) mod site_comparison;

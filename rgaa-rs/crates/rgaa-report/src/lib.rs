@@ -11,6 +11,7 @@ use rgaa_core::{
     ConformityStatus, CriterionResult, CriterionStatus, PageResult, RgaaCatalog, RgaaCriteria,
 };
 
+pub mod brand;
 pub mod declaration;
 pub mod depot;
 pub mod format;
@@ -27,10 +28,11 @@ pub mod report;
 pub mod sources;
 pub mod ue;
 
+pub use brand::{BrandLogo, CabinetBrand};
 pub use declaration::{
     environnements_depuis_preuves, environnements_en_texte, environnements_utilises,
     environnements_utilises_avec_preuves, refuse_partial_declaration, render_declaration_fr,
-    DeclarationFrInput, NcEntry, TestEnvironment,
+    render_declaration_fr_with_brand, DeclarationFrInput, NcEntry, TestEnvironment,
 };
 pub use depot::url_canonique;
 pub use format::ReportFormat;
@@ -41,7 +43,7 @@ pub use guard::{
     ExportPack, PageEchantillon, PresomptionConformite, ECHANTILLON_MIN,
 };
 pub use packs::{mention_fr, pack, PackPays, Pays};
-pub use report::render;
+pub use report::{render, render_with_brand};
 pub use sources::{format_citation, sourced_criteria, sources_line};
 pub use ue::{render_declaration_ue, DeclarationUeInput};
 

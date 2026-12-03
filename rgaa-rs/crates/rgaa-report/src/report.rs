@@ -5,9 +5,19 @@ use rgaa_core::{AuditBundle, CriterionStatus, Finding};
 pub mod html;
 
 use crate::format::ReportFormat;
+use crate::CabinetBrand;
 use crate::ReportError;
 
 pub fn render(bundle: &AuditBundle, format: ReportFormat) -> Result<String, ReportError> {
+    render_with_brand(bundle, format, None)
+}
+
+/// Renders a report, applying cabinet branding to HTML (and HTML-to-PDF output).
+pub fn render_with_brand(
+    bundle: &AuditBundle,
+    format: ReportFormat,
+    brand: Option<&CabinetBrand>,
+) -> Result<String, ReportError> {
     let navigateur = bundle
         .navigateur_audit
         .as_deref()
@@ -29,7 +39,7 @@ pub fn render(bundle: &AuditBundle, format: ReportFormat) -> Result<String, Repo
         ReportFormat::Markdown => Ok(render_markdown(bundle)),
         ReportFormat::Sarif => Ok(render_sarif(bundle, navigateur)),
         ReportFormat::Junit => Ok(render_junit(bundle, navigateur)),
-        ReportFormat::Html => Ok(html::generate_html_report(bundle)),
+        ReportFormat::Html => Ok(html::generate_html_report_with_brand(bundle, brand)),
     }
 }
 
@@ -475,6 +485,20 @@ mod tests {
         );
         assert!(output.contains("2024.1"), "{output}");
         assert!(output.contains("sha256:abc"), "{output}");
+    }
+
+    #[test]
+    fn branding_is_escaped_and_default_html_route_is_unchanged() {
+        let bundle = bundle_with_citations();
+        let expected = html::generate_html_report(&bundle);
+        assert_eq!(render(&bundle, ReportFormat::Html).expect("html"), expected);
+        let brand = CabinetBrand::new("<script>alert(1)</script>", None, "#123456", "#234567")
+            .expect("marque valide");
+        let output =
+            render_with_brand(&bundle, ReportFormat::Html, Some(&brand)).expect("html marqué");
+        assert!(output.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(!output.contains("<script>alert(1)</script>"));
+        assert!(output.contains("linear-gradient(135deg, #123456, #234567)"));
     }
 
     /// Ticket #429: the criteria table has an explicit transverse column,

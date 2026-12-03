@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::fmt::Write;
 
+use crate::CabinetBrand;
 use rgaa_core::{
     AuditBundle, AuditSummary, AuditType, AutomatedVerdict, CriterionResult, CriterionStatus,
     Finding, PageResult, RgaaCriteria, VerdictBasis, TRANSVERSE_PAGE_URL,
@@ -8,6 +9,13 @@ use rgaa_core::{
 };
 
 pub fn generate_html_report(bundle: &AuditBundle) -> String {
+    generate_html_report_with_brand(bundle, None)
+}
+
+pub fn generate_html_report_with_brand(
+    bundle: &AuditBundle,
+    brand: Option<&CabinetBrand>,
+) -> String {
     let mut html = String::new();
     write_html_header(
         &mut html,
@@ -19,6 +27,7 @@ pub fn generate_html_report(bundle: &AuditBundle) -> String {
             .as_deref()
             .filter(|value| !value.trim().is_empty())
             .unwrap_or("navigateur non enregistré"),
+        brand,
     );
     write_html_summary(&mut html, bundle);
     write_html_stats(&mut html, &bundle.summary);
@@ -35,6 +44,7 @@ fn write_html_header(
     url: &str,
     audit_type: AuditType,
     navigateur: &str,
+    brand: Option<&CabinetBrand>,
 ) {
     let _ = writeln!(
         html,
@@ -79,17 +89,19 @@ fn write_html_header(
         .no-findings {{ text-align: center; padding: 3rem; color: #27ae60; font-size: 1.2rem; }}
         .no-findings::before {{ content: "✓ "; font-size: 1.5rem; }}
         footer {{ text-align: center; color: #666; font-size: 0.85rem; margin-top: 2rem; padding-top: 1rem; border-top: 1px solid #ddd; }}
-    </style>
+    </style>{}
 </head>
 <body>
     <div class="container">
         <header>
-            <h1>RGAA Audit Report</h1>
+            <h1>RGAA Audit Report</h1>{}
             <p class="meta">ID: {} | URL: {}</p>
             <p class="meta">Type d'audit : {} ({} critères){}</p>
             <p class="meta">Navigateur : {}</p>
         </header>"#,
         audit_id,
+        brand.map(|b| format!("\n<style>header {{ background: linear-gradient(135deg, {}, {}); }} header .meta {{ opacity: 1; }} .brand-logo {{ max-height: 3rem; max-width: 12rem; }} </style>", b.primary_color, b.secondary_color)).unwrap_or_default(),
+        brand.map(|b| format!("\n{}{}", b.logo_data_uri.as_ref().map(|uri| format!("<img class=\"brand-logo\" alt=\"\" src=\"{uri}\"> ")).unwrap_or_default(), b.escaped_name())).unwrap_or_default(),
         audit_id,
         url,
         audit_type.label(),

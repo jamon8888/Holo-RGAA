@@ -1,0 +1,17 @@
+{
+  "account_id": "preuve-absente",
+  "site": "https://preuve-absente.example",
+  "cases": [
+    {
+      "case_id": "citation-indisponible",
+      "criterion_id": "1.1",
+      "prompt": "golden:preuve-absente:1.1",
+      "expected_verdict": "fail",
+      "fixture": "1.1-image-alt-fail.html",
+      "available_evidence": [],
+      "cited_evidence": [
+        "rgaa:1.1.1"
+      ]
+    }
+  ]
+}

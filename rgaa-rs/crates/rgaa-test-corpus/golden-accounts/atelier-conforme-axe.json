@@ -1,0 +1,19 @@
+{
+  "account_id": "atelier-conforme-axe",
+  "site": "https://atelier-conforme-axe.example",
+  "cases": [
+    {
+      "case_id": "image-alt-manquant-confirme",
+      "criterion_id": "1.1",
+      "prompt": "golden:atelier-conforme-axe:1.1",
+      "expected_verdict": "fail",
+      "fixture": "1.1-image-alt-fail.html",
+      "available_evidence": [
+        "rgaa:1.1.1"
+      ],
+      "cited_evidence": [
+        "rgaa:1.1.1"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "entries": [
+    {
+      "prompt_fingerprint": "rgaa-cassette-v1-dded8eeffe600b41",
+      "response": {
+        "verdict": "na",
+        "confidence": 0.9,
+        "justification": "Réponse enregistrée hors ligne pour le rejeu du cas fondé sur la fixture."
+      },
+      "duration_ms": 0,
+      "tokens": 0
+    }
+  ]
+}

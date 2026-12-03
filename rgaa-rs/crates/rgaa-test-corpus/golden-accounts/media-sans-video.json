@@ -1,0 +1,19 @@
+{
+  "account_id": "media-sans-video",
+  "site": "https://media-sans-video.example",
+  "cases": [
+    {
+      "case_id": "4.7-not_applicable",
+      "criterion_id": "4.7",
+      "prompt": "golden:media-sans-video:4.7",
+      "expected_verdict": "not_applicable",
+      "fixture": "4.7-no-video-na.html",
+      "available_evidence": [
+        "rgaa:4.7.1"
+      ],
+      "cited_evidence": [
+        "rgaa:4.7.1"
+      ]
+    }
+  ]
+}

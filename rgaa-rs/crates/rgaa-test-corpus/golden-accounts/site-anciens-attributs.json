@@ -1,0 +1,19 @@
+{
+  "account_id": "site-anciens-attributs",
+  "site": "https://site-anciens-attributs.example",
+  "cases": [
+    {
+      "case_id": "10.1-fail",
+      "criterion_id": "10.1",
+      "prompt": "golden:site-anciens-attributs:10.1",
+      "expected_verdict": "fail",
+      "fixture": "10.1-deprecated-elements-fail.html",
+      "available_evidence": [
+        "rgaa:10.1.1"
+      ],
+      "cited_evidence": [
+        "rgaa:10.1.1"
+      ]
+    }
+  ]
+}

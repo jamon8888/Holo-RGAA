@@ -20,6 +20,12 @@ L'E2E pipeline complet reste conditionné à `vars.MYIA_E2E_ENABLED == 'true'` e
 besoin d'une clé LLM : **ils ne sont donc pas vérifiés**, et ne le seront pas
 avant que la variable et le secret existent.
 
+### Rejeu hors ligne des comptes dorés
+
+`rgaa-test-corpus/tests/golden_replay.rs::every_golden_account_replays_offline_and_meets_blocking_invariants` parcourt tous les comptes JSON directement dans `golden-accounts/`, exige leur cassette associée, rejoue chaque prompt hors ligne et confronte le verdict déclaré au statut de fixture. Les cinq comptes sont `atelier-accessible`, `media-sans-video`, `site-conforme`, `site-anciens-attributs` et `atelier-conforme-axe` (liste à jour : voir [le bilan #575](audits/acceptation-575.md)). Les cassettes sont des données fabriquées hors ligne : leur empreinte suit FNV-1a `Cassette::prompt_fingerprint`, sans appel modèle.
+
+Le compte `negative-golden-accounts/preuve-absente.json` ne fait pas partie du parcours positif : `missing_cited_evidence_fails_the_golden_run` vérifie séparément qu’une citation `rgaa:1.1.1` absente fait échouer le seuil bloquant de 100 %.
+
 ### Contrôle des comptes dorés (rejeu sans modèle, classification avec navigateur)
 
 Le contrôle charge le compte doré `atelier-accessible`, rejoue sa réponse via

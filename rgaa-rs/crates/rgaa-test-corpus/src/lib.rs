@@ -6,6 +6,9 @@ use serde::Deserialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+/// Required share of citations that must resolve to available catalog evidence.
+pub const GOLDEN_CITED_EVIDENCE_THRESHOLD_PERCENT: usize = 100;
+
 /// A compact golden-account dataset replayable without a live model.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -89,13 +92,28 @@ pub async fn run_golden_account(
             }
         }
         let evidence: HashSet<&str> = case.available_evidence.iter().map(String::as_str).collect();
-        for citation in &case.cited_evidence {
-            if !evidence.contains(citation.as_str()) {
-                return Err(format!(
-                    "{}: cited evidence does not exist: {citation}",
-                    case.case_id
-                ));
-            }
+        let total_citations = case.cited_evidence.len();
+        let valid_citations = case
+            .cited_evidence
+            .iter()
+            .filter(|citation| evidence.contains(citation.as_str()))
+            .count();
+        let cited_evidence_percent = if total_citations == 0 {
+            0
+        } else {
+            valid_citations * 100 / total_citations
+        };
+        if cited_evidence_percent < GOLDEN_CITED_EVIDENCE_THRESHOLD_PERCENT {
+            let missing: Vec<_> = case
+                .cited_evidence
+                .iter()
+                .filter(|citation| !evidence.contains(citation.as_str()))
+                .map(String::as_str)
+                .collect();
+            return Err(format!(
+                "{}: preuves citées = {valid_citations}/{total_citations} ({cited_evidence_percent} %), seuil bloquant : preuves citées = {} %; preuves absentes : {missing:?}",
+                case.case_id, GOLDEN_CITED_EVIDENCE_THRESHOLD_PERCENT
+            ));
         }
         let response = backend
             .evaluate(&case.prompt)

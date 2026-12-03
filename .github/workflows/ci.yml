@@ -265,7 +265,7 @@ jobs:
         run: |
           ( while true; do sleep 240; echo "::notice::still testing…"; done ) &
           heartbeat=$!
-          cargo nextest run --workspace
+          env -u MYIA_API_KEY cargo nextest run --workspace
           kill "$heartbeat" 2>/dev/null || true
       - name: Run doc tests
         env:

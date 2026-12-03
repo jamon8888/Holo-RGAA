@@ -177,6 +177,22 @@ download_and_install() {
      Try: install.sh --build"
     fi
 
+    # The release publishes <archive>.sha256 (sha256sum format). Refuse anything that
+    # does not match it: this is also what catches a truncated download.
+    if ! curl -fsSL -o "${tmpdir}/rgaa.tar.gz.sha256" "${url}.sha256"; then
+        die "Could not fetch ${url}.sha256; refusing to install an unverified archive.
+     Try: install.sh --build"
+    fi
+    local want got
+    want=$(awk '{print $1}' "${tmpdir}/rgaa.tar.gz.sha256")
+    if ! got=$(sha256_of "${tmpdir}/rgaa.tar.gz"); then
+        die "Neither sha256sum nor shasum found; cannot verify the download."
+    fi
+    if [[ -z "$want" || "$want" != "$got" ]]; then
+        die "Checksum mismatch for rgaa: want ${want:-<empty>}, got ${got}. Refusing to install."
+    fi
+    ok "rgaa checksum verified"
+
     info "Extracting..."
     mkdir -p "$INSTALL_DIR"
     tar -xzf "${tmpdir}/rgaa.tar.gz" -C "$INSTALL_DIR"

@@ -106,12 +106,13 @@ impl DeliverableApproval {
     }
 
     /// The gate before anything leaves for a client account: the approval must
-    /// be an approval, signed under `key`, for this deliverable and for the
-    /// fingerprint of the content about to be sent.
+    /// be an approval, signed under `key`, for this deliverable and for `content`,
+    /// the exact bytes about to be sent. The fingerprint is computed here, never
+    /// taken from the caller: a caller cannot pass the stored hash to get through.
     pub fn ensure_sendable(
         &self,
         deliverable_id: &str,
-        current_hash: &str,
+        content: &[u8],
         key: &ApprovalKey,
     ) -> Result<(), DeliverableError> {
         let expected = Self::signature_for(
@@ -122,7 +123,9 @@ impl DeliverableApproval {
             key,
         );
         let signed = bool::from(expected.as_bytes().ct_eq(self.signature.as_bytes()));
-        if !signed || self.deliverable_id != deliverable_id || self.deliverable_hash != current_hash
+        if !signed
+            || self.deliverable_id != deliverable_id
+            || self.deliverable_hash != deliverable_hash(content)
         {
             return Err(DeliverableError::NotApproved);
         }
@@ -143,55 +146,58 @@ mod tests {
         ApprovalKey::new(vec![b; 32])
     }
 
-    fn approved(content: &[u8], k: &ApprovalKey) -> (String, DeliverableApproval) {
-        let hash = deliverable_hash(content);
-        let a = DeliverableApproval::sign(
+    fn approved(content: &[u8], k: &ApprovalKey) -> DeliverableApproval {
+        DeliverableApproval::sign(
             "brief-1",
-            &hash,
+            &deliverable_hash(content),
             "relectrice",
             DeliverableDecision::Approved,
             k,
         )
-        .unwrap();
-        (hash, a)
+        .unwrap()
     }
 
     #[test]
-    fn the_approved_fingerprint_is_the_one_that_can_be_sent() {
+    fn the_approved_content_is_the_only_content_that_can_be_sent() {
         let k = key(1);
-        let (hash, a) = approved(b"brief v1", &k);
-        assert!(a.ensure_sendable("brief-1", &hash, &k).is_ok());
+        let a = approved(b"brief v1", &k);
+        assert!(a.ensure_sendable("brief-1", b"brief v1", &k).is_ok());
         // One byte changed: the approval no longer covers what is sent.
-        let changed = deliverable_hash(b"brief v2");
         assert_eq!(
-            a.ensure_sendable("brief-1", &changed, &k),
+            a.ensure_sendable("brief-1", b"brief v2", &k),
             Err(DeliverableError::NotApproved)
         );
         // Another deliverable.
         assert_eq!(
-            a.ensure_sendable("brief-2", &hash, &k),
+            a.ensure_sendable("brief-2", b"brief v1", &k),
+            Err(DeliverableError::NotApproved)
+        );
+        // The gate hashes the content itself: handing it the stored hash as if it were the
+        // content does not get through.
+        assert_eq!(
+            a.ensure_sendable("brief-1", a.deliverable_hash.as_bytes(), &k),
             Err(DeliverableError::NotApproved)
         );
     }
 
     #[test]
     fn only_the_key_holder_can_approve() {
-        let (hash, a) = approved(b"brief", &key(1));
+        let a = approved(b"brief", &key(1));
         assert_eq!(
-            a.ensure_sendable("brief-1", &hash, &key(2)),
+            a.ensure_sendable("brief-1", b"brief", &key(2)),
             Err(DeliverableError::NotApproved)
         );
         let mut forged = a.clone();
         forged.signature = "0".repeat(64);
         assert_eq!(
-            forged.ensure_sendable("brief-1", &hash, &key(1)),
+            forged.ensure_sendable("brief-1", b"brief", &key(1)),
             Err(DeliverableError::NotApproved)
         );
         // Swapping the reviewer or the decision breaks the signature.
         let mut other = a.clone();
         other.reviewer = "agent".to_string();
         assert_eq!(
-            other.ensure_sendable("brief-1", &hash, &key(1)),
+            other.ensure_sendable("brief-1", b"brief", &key(1)),
             Err(DeliverableError::NotApproved)
         );
     }
@@ -221,7 +227,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            refused.ensure_sendable("b", &hash, &k),
+            refused.ensure_sendable("b", b"brief", &k),
             Err(DeliverableError::Refused("prix hors catalogue".into()))
         );
     }
@@ -229,16 +235,17 @@ mod tests {
     #[test]
     fn a_proposal_token_is_not_a_deliverable_signature() {
         let k = key(1);
-        let token = crate::PatchProposal::token_for("brief-1", "h", &k);
+        let hash = deliverable_hash(b"brief");
+        let token = crate::PatchProposal::token_for("brief-1", &hash, &k);
         let a = DeliverableApproval {
             deliverable_id: "brief-1".into(),
-            deliverable_hash: "h".into(),
+            deliverable_hash: hash,
             reviewer: "r".into(),
             decision: DeliverableDecision::Approved,
             signature: token,
         };
         assert_eq!(
-            a.ensure_sendable("brief-1", "h", &k),
+            a.ensure_sendable("brief-1", b"brief", &k),
             Err(DeliverableError::NotApproved)
         );
     }

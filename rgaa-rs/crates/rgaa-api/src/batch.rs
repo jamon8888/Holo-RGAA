@@ -740,6 +740,35 @@ pub async fn restore_handler_license_headers(
     response
 }
 
+/// DNS lookups run in parallel (`CONCURRENCY` at a time) under one
+/// deadline: sequential, a slow resolver made the request last minutes.
+/// Fails closed: one bad URL, a panicked check or the deadline refuses the batch.
+async fn all_urls_allowed(urls: &[String]) -> bool {
+    const CONCURRENCY: usize = 16;
+    const DEADLINE: std::time::Duration = std::time::Duration::from_secs(15);
+    let check = async {
+        for chunk in urls.chunks(CONCURRENCY) {
+            let mut set = tokio::task::JoinSet::new();
+            for url in chunk {
+                let url = url.clone();
+                set.spawn(async move { crate::routes::validate_audit_url(&url).await.is_ok() });
+            }
+            while let Some(done) = set.join_next().await {
+                match done {
+                    Ok(true) => {}
+                    Ok(false) => return false,
+                    Err(e) => {
+                        tracing::error!(error = %e, "URL validation task failed; refusing the batch");
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    };
+    tokio::time::timeout(DEADLINE, check).await.unwrap_or(false)
+}
+
 pub async fn create_batch(
     State(service): State<BatchService>,
     auth: Option<Extension<crate::routes::AuthContext>>,
@@ -757,12 +786,8 @@ pub async fn create_batch(
     if let Some(duplicate) = first_duplicate(&payload.urls) {
         return bad_request(&format!("duplicate url: {duplicate}")).into_response();
     }
-    if auth.is_some() {
-        for url in &payload.urls {
-            if crate::routes::validate_audit_url(url).await.is_err() {
-                return bad_request("url is not an allowed audit target").into_response();
-            }
-        }
+    if auth.is_some() && !all_urls_allowed(&payload.urls).await {
+        return bad_request("url is not an allowed audit target").into_response();
     }
     // Two identical URLs would compete for one slot: the second outcome
     // would overwrite the first and the batch could never tell them apart.
@@ -1121,6 +1146,17 @@ pub fn batch_router(service: BatchService) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn one_private_url_among_many_refuses_the_whole_batch() {
+        // IP literals: no DNS, so the test stays offline.
+        let mut urls: Vec<String> = (1..=40)
+            .map(|i| format!("http://93.184.216.{i}/"))
+            .collect();
+        assert!(all_urls_allowed(&urls).await);
+        urls[37] = "http://127.0.0.1/".to_string();
+        assert!(!all_urls_allowed(&urls).await);
+    }
 
     fn record_at(now: DateTime<Utc>) -> BatchRecord {
         BatchRecord::new(

@@ -19,7 +19,11 @@
 //! fixture files is checked separately, without a browser, in
 //! `rgaa-test-corpus/tests/registry_invariants.rs`.
 
-use rgaa_core::{registry::Outcome, CriterionStatus, MechanismKind, MechanismRegistry};
+use rgaa_core::{
+    registry::Outcome, AutomatedVerdict, Classification, CriterionResult, CriterionStatus,
+    MechanismKind, MechanismRegistry,
+};
+use rgaa_holo::HoloClient;
 use rgaa_obscura::ObscuraBridge;
 use rgaa_rules::{AxeMapper, GapFixRules};
 use std::collections::HashMap;
@@ -27,6 +31,58 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+const GOLDEN_ACCOUNT: &str =
+    include_str!("../../rgaa-test-corpus/golden-accounts/atelier-accessible.json");
+const GOLDEN_CASSETTE: &str =
+    include_str!("../../rgaa-test-corpus/golden-accounts/atelier-accessible.cassette.json");
+
+fn assert_golden_verdict(
+    expected: rgaa_test_corpus::ExpectedVerdict,
+    actual: &CriterionStatus,
+) -> Result<(), String> {
+    let expected = match expected {
+        rgaa_test_corpus::ExpectedVerdict::Pass => CriterionStatus::Pass,
+        rgaa_test_corpus::ExpectedVerdict::Fail => CriterionStatus::Fail,
+        rgaa_test_corpus::ExpectedVerdict::NotApplicable => CriterionStatus::NotApplicable,
+    };
+    if *actual == expected {
+        Ok(())
+    } else {
+        Err(format!("expected {expected:?}, got {actual:?}"))
+    }
+}
+
+fn model_candidate(criterion_id: &str, response: &rgaa_holo::HoloResponse) -> CriterionResult {
+    let parsed = HoloClient::extract_json(
+        &serde_json::to_string(response).expect("cassette response serializes as JSON"),
+    )
+    .expect("replayed response parses through the production Holo parser");
+    CriterionResult {
+        criterion_id: criterion_id.to_string(),
+        title: rgaa_core::RgaaCatalog::title(criterion_id)
+            .unwrap_or("golden criterion")
+            .to_string(),
+        classification: Classification::IaAssiste,
+        status: rgaa_agent::verify::map_verdict(&parsed),
+        violations: Vec::new(),
+        raw_confidence: Some(parsed.confidence),
+        confidence: None,
+        justification: Some(parsed.justification),
+        source: "agent".to_string(),
+        citations: Vec::new(),
+        considered_sources: Vec::new(),
+        tests: Vec::new(),
+        automated_verdict: None,
+        verdict_basis: Vec::new(),
+        evidence: Vec::new(),
+        confidence_calibration_version: None,
+        review_required: false,
+        review_reason: None,
+        verified_status: None,
+        review_events: Vec::new(),
+    }
+}
 
 fn corpus_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../rgaa-test-corpus/criteria")
@@ -259,6 +315,7 @@ async fn registry_fixtures_are_classified_under_obscura() {
     // Several mechanisms may name the same fixture (axe-12-8 and probe-12-8-tab-order):
     // each page is evaluated once and its result read by every case that names it.
     let mut urls: Vec<String> = cases.iter().map(url_of).collect();
+    urls.push(format!("http://127.0.0.1:{port}/1.1-image-alt-fail.html"));
     urls.sort();
     urls.dedup();
 
@@ -374,6 +431,57 @@ async fn registry_fixtures_are_classified_under_obscura() {
                 evidence.join("; ")
             ));
         }
+    }
+
+    let golden =
+        rgaa_test_corpus::run_golden_account(GOLDEN_ACCOUNT, GOLDEN_CASSETTE, &corpus_dir())
+            .await
+            .expect("golden account and cassette are valid");
+    for golden_case in &golden.results {
+        let image_tag = golden_case
+            .fixture_html
+            .split_once("<img")
+            .and_then(|(_, image)| image.split_once('>').map(|(tag, _)| tag));
+        assert!(
+            image_tag.is_some_and(|tag| !tag.contains("alt=")),
+            "{} must contain the announced informative image without alt text",
+            golden_case.fixture
+        );
+
+        let fixture_url = format!(
+            "http://127.0.0.1:{port}/{}.html",
+            golden_case.fixture.trim_end_matches(".html")
+        );
+        let axe_json = axe_by_url
+            .get(&fixture_url)
+            .expect("golden fixture was classified by the browser batch");
+        let deterministic_candidate = AxeMapper::map(axe_json)
+            .expect("axe result parses")
+            .shift_remove(&golden_case.criterion_id)
+            .expect("axe found the golden criterion");
+        assert_eq!(
+            deterministic_candidate.status,
+            CriterionStatus::Fail,
+            "the deterministic axe rule must find the fixture defect"
+        );
+
+        let model = model_candidate(&golden_case.criterion_id, &golden_case.response);
+        assert_eq!(
+            model.status,
+            CriterionStatus::Pass,
+            "cassette prediction is intentionally wrong"
+        );
+        let merged = rgaa_orchestrator::merge_candidates(vec![deterministic_candidate, model])
+            .expect("the axe and replayed model candidates merge");
+        if let Err(error) = assert_golden_verdict(golden_case.expected_verdict, &merged.status) {
+            wrong.push(format!("{}: {error}", golden_case.case_id));
+        }
+        assert_eq!(merged.status, CriterionStatus::Fail);
+        assert_eq!(merged.automated_verdict, Some(AutomatedVerdict::Fail));
+        assert!(
+            assert_golden_verdict(rgaa_test_corpus::ExpectedVerdict::Pass, &merged.status).is_err(),
+            "a verdict expectation that disagrees with the real merged result must fail"
+        );
     }
     assert!(
         wrong.is_empty(),

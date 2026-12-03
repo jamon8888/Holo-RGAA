@@ -1,0 +1,14 @@
+{
+  "entries": [
+    {
+      "prompt_fingerprint": "rgaa-cassette-v1-6887f53936bcc9fb",
+      "response": {
+        "verdict": "pass",
+        "confidence": 0.98,
+        "justification": "Réponse enregistrée volontairement contradictoire avec la règle axe."
+      },
+      "duration_ms": 180,
+      "tokens": 96
+    }
+  ]
+}

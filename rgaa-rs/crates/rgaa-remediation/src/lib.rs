@@ -1,6 +1,7 @@
 mod adapters;
 mod baseline;
 mod dedup;
+mod deliverable;
 mod lifecycle;
 mod policy;
 mod priority;
@@ -9,6 +10,7 @@ mod proposals;
 pub use adapters::*;
 pub use baseline::*;
 pub use dedup::*;
+pub use deliverable::*;
 pub use lifecycle::*;
 pub use policy::*;
 pub use priority::*;

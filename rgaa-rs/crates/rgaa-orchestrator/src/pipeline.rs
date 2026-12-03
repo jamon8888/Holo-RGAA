@@ -1201,7 +1201,10 @@ async fn audit_discovered_urls(
         )
         .await;
         match extraction {
-            Ok(contexts) => contexts,
+            Ok(mut contexts) => {
+                crate::egress::retain_public_captures(&mut contexts).await;
+                contexts
+            }
             Err(error) => {
                 tracing::warn!(error = %error, "page-context Obscura observation failed; transverse and site-level criteria remain unresolved");
                 HashMap::new()
@@ -1913,9 +1916,10 @@ async fn audit_one(
         1,
     )
     .await?;
+    crate::egress::retain_public_captures(&mut context_by_url).await;
     let raw_context = context_by_url
         .remove(url.as_str())
-        .ok_or_else(|| format!("page context extraction produced no result for {url}"))?;
+        .ok_or_else(|| format!("page context extraction produced no result for {url} (it is also missing when the browser ended on a non-public URL)"))?;
     let na_map = na_detection::detect_na(&raw_context);
     // A malformed page context must fail the audit, not silently evaluate as
     // an empty page — an all-empty PageContext would otherwise sail through

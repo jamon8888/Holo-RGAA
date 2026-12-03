@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use rgaa_spider::{forbidden_domain, is_forbidden_ip};
 
-/// One DNS answer must not hold an audit for long: a resolver that does not answer is treated
+/// One DNS lookup must not hold a batch for long: a resolver that does not answer is treated
 /// like one that refuses (fail closed).
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 

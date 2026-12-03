@@ -196,6 +196,23 @@ try {
     exit 1
 }
 
+# The release publishes <archive>.sha256 ("<hash>  <name>"). Refuse anything that does not match it.
+try {
+    Invoke-WebRequest -Uri "$rgaaUrl.sha256" -OutFile "$outPath.sha256" -UserAgent "rgaa-install"
+} catch {
+    Remove-Item $outPath -Force -ErrorAction SilentlyContinue
+    Write-Host "Could not fetch $rgaaUrl.sha256; refusing to install an unverified archive." -ForegroundColor Red
+    exit 1
+}
+$want = ((Get-Content "$outPath.sha256" -Raw).Trim() -split '\s+')[0].ToLower()
+$got = (Get-FileHash -Algorithm SHA256 $outPath).Hash.ToLower()
+if (-not $want -or $got -ne $want) {
+    Remove-Item $outPath -Force -ErrorAction SilentlyContinue
+    Write-Host "  ERROR: rgaa checksum mismatch: want $want, got $got. Refusing to install." -ForegroundColor Red
+    exit 1
+}
+Write-Host "  rgaa checksum verified"
+
 Write-Step "Extracting..."
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 Expand-Archive -Path $outPath -DestinationPath $InstallDir -Force

@@ -12,6 +12,7 @@ This directory contains workflow guides for common RGAA auditing tasks.
 | [04-remediation-workflow](04-remediation-workflow.md) | Fix accessibility issues |
 | [05-guided-testing](05-guided-testing.md) | Run guided manual tests |
 | [06-network-isolation](06-network-isolation.md) | Isolate the audit browser's network egress (SSRF) |
+| [07-instance-agence](07-instance-agence.md) | Provision, sauvegarder, restaurer, purger et révoquer une instance agence |
 
 ## Workflow Overview
 

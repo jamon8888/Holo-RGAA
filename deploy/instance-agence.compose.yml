@@ -6,8 +6,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
-    networks: [instance]
+      - ${AGENCY_DATA_DIR:?set by lifecycle script}/postgres_data:/var/lib/postgresql/data
+    networks: [database]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 5s
@@ -18,20 +18,20 @@ services:
   api:
     image: ${API_IMAGE:?set API_IMAGE to a pinned API image}
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      DATABASE_URL: ${DATABASE_URL:?generated from protected environment file}
+      LISTEN_ADDR: 0.0.0.0:3000
+      RGAA_BOOTSTRAP_SECRET: ${RGAA_BOOTSTRAP_SECRET-}
+      RGAA_LLM_PROVIDER: ${RGAA_LLM_PROVIDER-myia}
+      RGAA_LLM_API_KEY: ${RGAA_LLM_API_KEY-}
     depends_on:
       postgres:
         condition: service_healthy
-    networks: [instance]
+    networks: [database, egress]
     ports:
-      - "127.0.0.1:${API_PORT:?set API_PORT}:8080"
+      - "127.0.0.1:${API_PORT:?set API_PORT}:3000"
     restart: unless-stopped
 
 networks:
-  instance:
-    name: ${COMPOSE_PROJECT_NAME:?set by lifecycle script}_private
+  database:
     internal: true
-
-volumes:
-  postgres_data:
-    name: ${COMPOSE_PROJECT_NAME:?set by lifecycle script}_postgres
+  egress: {}

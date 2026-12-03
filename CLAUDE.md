@@ -1,10 +1,10 @@
 # Claude Code - rgaa-rs Project Guidelines
 
-RGAA 4.1.2 accessibility audit platform — Rust workspace with 7 crates.
+RGAA 4.1.2 accessibility audit platform — Rust workspace.
 
 ## Project Overview
 
-See documentation: [docs/CODEMAP.md](CODEMAP.md)
+See documentation: [docs/CODEMAP.md](docs/CODEMAP.md)
 
 This workspace contains 32 crates (count: `ls rgaa-rs/crates | wc -l`).
 

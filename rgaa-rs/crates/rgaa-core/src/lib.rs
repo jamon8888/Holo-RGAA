@@ -14,6 +14,7 @@ pub mod na_detection;
 pub mod non_conformity;
 pub mod provider;
 pub mod registry;
+pub mod review_decision;
 pub mod test_plan;
 pub mod types;
 
@@ -43,6 +44,7 @@ pub use provider::{
     ModeStatus, Provider, FORBIDDEN_AGENT_HOSTS, PROVIDERS,
 };
 pub use registry::{Mechanism, MechanismKind, MechanismRegistry, Outcome};
+pub use review_decision::{ReviewDecision, ReviewTarget};
 pub use test_plan::{CoverageLevel, TestRoute, TestRoutePlan};
 pub use types::{
     is_deterministic_source, is_site_level_criterion, pages_with_site_criteria,

@@ -143,6 +143,24 @@ Agents must neither calculate nor receive the approval token. `remediate` and
 `rgaa audit verify` return the proposal ID, hash, and approval state only. The
 reviewer keeps the token and uses it in the approval step.
 
+## Client deliverable handoff
+
+For a client-facing file, obtain a signed `DeliverableApproval` JSON from the
+human reviewer, covering the file's exact bytes and its basename as the
+deliverable ID. Keep the JSON in a private file and run:
+
+```bash
+rgaa deliver --file ./rapport.html --approval ./rapport.approval.json
+```
+
+The command checks the existing `RGAA_APPROVAL_KEY_FILE` key (or the same
+default key used by `rgaa approve`), verifies the signature, basename and
+content fingerprint, then writes a timestamped JSON-lines trace under `logs/`
+before copying the approved bytes to stdout. Any missing, invalid, refused,
+wrong-file or stale approval fails without a trace or output. This is a local
+handoff point only: it performs no network or email delivery. A future F-COM-3
+sender can be connected after this gate and trace succeed.
+
 ### State: `not_required`
 
 The patch can be applied automatically:

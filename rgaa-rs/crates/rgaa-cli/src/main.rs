@@ -31,6 +31,8 @@ enum TopCommand {
     Metrics(MetricsArgs),
     #[command(about = "Export commands")]
     Export(ExportArgs),
+    /// Hand off a deliverable only after its signed approval is verified.
+    Deliver(rgaa_cli::commands::deliver::DeliverArgs),
     /// Serve the RGAA tools over MCP (HTTP + SSE, or stdio).
     ///
     /// The flags live in `rgaa_mcp_http::McpServerArgs` rather than here so
@@ -98,6 +100,7 @@ async fn main() {
         TopCommand::Status => None,
         TopCommand::Audit(args) => args.command.common().log_file.clone(),
         TopCommand::Export(args) => args.command.common().log_file.clone(),
+        TopCommand::Deliver(_) => None,
         // Internal pilot metrics do not open an audit monitoring log.
         TopCommand::Metrics(_) => None,
         TopCommand::McpServer(_) => None,
@@ -120,6 +123,7 @@ async fn main() {
         },
         TopCommand::Audit(args) => Action::Audit(args.command),
         TopCommand::Export(args) => Action::Export(args.command),
+        TopCommand::Deliver(args) => exit_with(rgaa_cli::commands::deliver::run(args)),
         TopCommand::Metrics(args) => {
             let result = match args.command {
                 MetricsCommand::Reouverture(reouverture) => {
@@ -294,5 +298,19 @@ mod tests {
             },
             other => panic!("expected export grille, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn deliver_is_a_top_level_command() {
+        let cli = Cli::try_parse_from([
+            "rgaa",
+            "deliver",
+            "--file",
+            "rapport.html",
+            "--approval",
+            "approval.json",
+        ])
+        .expect("rgaa deliver --file --approval must parse");
+        assert!(matches!(cli.command, TopCommand::Deliver(_)));
     }
 }

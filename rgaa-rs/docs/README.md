@@ -32,7 +32,8 @@ docs/
     ├── 02-ci-integration.md
     ├── 03-policy-configuration.md
     ├── 04-remediation-workflow.md
-    └── 05-guided-testing.md
+    ├── 05-guided-testing.md
+    └── 06-network-isolation.md
 ```
 
 ---
@@ -61,6 +62,7 @@ docs/
 - [API Reference](api/README.md) — HTTP API deployment
 - [Docker Deployment](api/README.md#docker) — Container orchestration
 - [Policy Configuration](runbooks/03-policy-configuration.md) — Compliance gates
+- [Browser Network Isolation](runbooks/06-network-isolation.md) — Block SSRF egress from the audit browser
 
 ---
 

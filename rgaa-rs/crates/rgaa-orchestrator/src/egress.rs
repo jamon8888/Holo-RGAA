@@ -29,7 +29,13 @@ pub async fn final_url_is_public(raw: &str) -> bool {
             if forbidden_domain(host) {
                 return false;
             }
-            let port = url.port_or_known_default().unwrap_or(80);
+            // Always Some for http(s); fail closed if it ever is not.
+            let Some(port) = url.port_or_known_default() else {
+                return false;
+            };
+            // Fail closed on a lookup error too: a name we cannot resolve is not known to be
+            // public, and a caller who can make resolution fail must not get a free pass.
+            // The cost is a dropped capture during a DNS outage, reported by the warning below.
             match tokio::net::lookup_host((host, port)).await {
                 Ok(addrs) => {
                     let addrs: Vec<_> = addrs.collect();

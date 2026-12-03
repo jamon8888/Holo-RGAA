@@ -1919,7 +1919,7 @@ async fn audit_one(
     crate::egress::retain_public_captures(&mut context_by_url).await;
     let raw_context = context_by_url
         .remove(url.as_str())
-        .ok_or_else(|| format!("page context extraction produced no result for {url} (or the browser ended on a non-public URL)"))?;
+        .ok_or_else(|| format!("page context extraction produced no result for {url} (it is also missing when the browser ended on a non-public URL)"))?;
     let na_map = na_detection::detect_na(&raw_context);
     // A malformed page context must fail the audit, not silently evaluate as
     // an empty page — an all-empty PageContext would otherwise sail through

@@ -81,7 +81,11 @@ impl DeliverableApproval {
         key: &ApprovalKey,
     ) -> Result<Self, DeliverableError> {
         let reason_missing = matches!(&decision, DeliverableDecision::Refused { reason } if reason.trim().is_empty());
-        if reviewer.trim().is_empty() || reason_missing {
+        if deliverable_id.trim().is_empty()
+            || deliverable_hash.trim().is_empty()
+            || reviewer.trim().is_empty()
+            || reason_missing
+        {
             return Err(DeliverableError::Invalid);
         }
         let signature =
@@ -200,6 +204,23 @@ mod tests {
             other.ensure_sendable("brief-1", b"brief", &key(1)),
             Err(DeliverableError::NotApproved)
         );
+    }
+
+    #[test]
+    fn an_approval_needs_an_id_and_a_hash() {
+        let k = key(1);
+        let hash = deliverable_hash(b"brief");
+        for (id, h) in [
+            ("", hash.as_str()),
+            (" ", hash.as_str()),
+            ("b", ""),
+            ("b", " "),
+        ] {
+            assert_eq!(
+                DeliverableApproval::sign(id, h, "r", DeliverableDecision::Approved, &k),
+                Err(DeliverableError::Invalid)
+            );
+        }
     }
 
     #[test]

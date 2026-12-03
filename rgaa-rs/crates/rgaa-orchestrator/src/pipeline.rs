@@ -519,6 +519,14 @@ fn criterion_has_routed_mechanism(criterion_id: &str, mechanism_id: &str) -> boo
     })
 }
 
+fn mechanism_is_routed_for_audit(
+    audit_type: AuditType,
+    criterion_id: &str,
+    mechanism_id: &str,
+) -> bool {
+    audit_type.contains(criterion_id) && criterion_has_routed_mechanism(criterion_id, mechanism_id)
+}
+
 fn mechanism_id(prefix: &str, criterion_id: &str) -> String {
     format!("{prefix}-{}", criterion_id.replace('.', "-"))
 }
@@ -1802,8 +1810,11 @@ async fn audit_one(
     // observation is shared by criteria 12.8 and 12.9; no activation key or
     // pointer click is sent.
     let keyboard_is_routed = ["12.8", "12.9"].iter().any(|criterion_id| {
-        audit_type.contains(criterion_id)
-            && criterion_has_routed_mechanism(criterion_id, &mechanism_id("keyboard", criterion_id))
+        mechanism_is_routed_for_audit(
+            audit_type,
+            criterion_id,
+            &mechanism_id("keyboard", criterion_id),
+        )
     });
     let keyboard_results = if keyboard_is_routed {
         match bridge.observe_keyboard(&url).await {
@@ -1831,7 +1842,8 @@ async fn audit_one(
 
     // 13.1 redirects by script (#265): a hook installed before the page's scripts, then ~6 s
     // of observation without interaction. Only runs when the plan routes it.
-    let redirect_is_routed = criterion_has_routed_mechanism("13.1", "probe-13-1-script-redirect");
+    let redirect_is_routed =
+        mechanism_is_routed_for_audit(audit_type, "13.1", "probe-13-1-script-redirect");
     let script_hook_results = if redirect_is_routed {
         match bridge
             .observe_with_hook(
@@ -1855,7 +1867,8 @@ async fn audit_one(
     };
 
     // 13.2 popups without user action (#266), same hook infrastructure as 13.1.
-    let popup_is_routed = criterion_has_routed_mechanism("13.2", "probe-13-2-popup-hook");
+    let popup_is_routed =
+        mechanism_is_routed_for_audit(audit_type, "13.2", "probe-13-2-popup-hook");
     let popup_results = if popup_is_routed {
         match bridge
             .observe_with_hook(
@@ -1882,7 +1895,8 @@ async fn audit_one(
     let listeners_are_routed = ["12.10", "13.10", "13.11", "13.12"]
         .iter()
         .any(|criterion_id| {
-            criterion_has_routed_mechanism(
+            mechanism_is_routed_for_audit(
+                audit_type,
                 criterion_id,
                 &format!(
                     "probe-{}-listener-inventory",
@@ -1912,7 +1926,7 @@ async fn audit_one(
 
     // 13.9 portrait/landscape (#268): render at two viewports and compare the visible content.
     let orientation_is_routed =
-        criterion_has_routed_mechanism("13.9", "probe-13-9-orientation-render");
+        mechanism_is_routed_for_audit(audit_type, "13.9", "probe-13-9-orientation-render");
     let orientation_results = if orientation_is_routed {
         match bridge
             .observe_viewports(
@@ -1937,7 +1951,8 @@ async fn audit_one(
 
     // 13.8 automatic movement by script (#267): DOM mutations without interaction. CSS
     // animations are not detectable on Obscura 0.2.4 and are left to the existing mechanisms.
-    let motion_is_routed = criterion_has_routed_mechanism("13.8", "probe-13-8-script-motion");
+    let motion_is_routed =
+        mechanism_is_routed_for_audit(audit_type, "13.8", "probe-13-8-script-motion");
     let motion_results = if motion_is_routed {
         match bridge
             .observe_with_hook(
@@ -2493,6 +2508,25 @@ mod routing_tests {
         );
         assert!(!snippets.contains_key("1.9"));
         assert!(!criterion_has_routed_mechanism("12.8", "keyboard-12-8"));
+    }
+
+    #[test]
+    fn browser_probes_are_skipped_when_their_criteria_are_out_of_scope() {
+        assert!(!mechanism_is_routed_for_audit(
+            AuditType::Rapide,
+            "13.1",
+            "probe-13-1-script-redirect"
+        ));
+        assert!(mechanism_is_routed_for_audit(
+            AuditType::Complementaire,
+            "13.1",
+            "probe-13-1-script-redirect"
+        ));
+        assert!(!mechanism_is_routed_for_audit(
+            AuditType::Complementaire,
+            "13.2",
+            "probe-13-2-popup-hook"
+        ));
     }
 
     #[test]

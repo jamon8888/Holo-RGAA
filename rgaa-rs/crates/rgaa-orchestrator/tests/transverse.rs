@@ -326,6 +326,39 @@ fn target_in_two_repeated_landmarks_is_ambiguous_and_stays_local() {
 }
 
 #[test]
+fn missing_page_contexts_count_toward_the_transverse_threshold() {
+    let mut results = (0..5)
+        .map(|index| page_with_fail(&format!("https://example.test/{index}"), "image-alt"))
+        .collect::<Vec<_>>();
+    let mut landmarks = sample_pages(3, &["accueil"]);
+    let header = TransverseSignature::new("banner", normalized_subtree_hash(&banner()));
+    for (page, observed) in results.iter_mut().take(3).zip(&mut landmarks) {
+        observed.url = page.url.clone();
+        page.criteria[0].violations[0].targets = vec![Some(ViolationTarget {
+            page_url: None,
+            selector: "header img".into(),
+        })];
+        observed
+            .target_landmarks
+            .insert("0:0:0".into(), vec![header.clone()]);
+    }
+    // Obscura omitted two contexts; those crawled pages still count in the sample.
+    landmarks.extend(results.iter().skip(3).map(|page| PageLandmarks {
+        url: page.url.clone(),
+        landmarks: Vec::new(),
+        target_landmarks: Default::default(),
+    }));
+
+    let signatures = detect_transverse_landmarks(&landmarks);
+    assert!(signatures.is_empty());
+    apply_transverse_pages(&mut results, &signatures, &landmarks, AuditType::Complet);
+    assert_eq!(results.len(), 5);
+    assert!(results
+        .iter()
+        .all(|page| page.criteria[0].violations.len() == 1));
+}
+
+#[test]
 fn findings_without_target_provenance_stay_local_even_with_repeated_landmarks() {
     let mut pages = vec![
         page_with_fail("https://example.test/a", "image-alt"),

@@ -225,7 +225,7 @@ pub fn compute_audit_metrics(pages: &[PageResult]) -> AuditMetrics {
                             })
                             .flatten()
                     })
-                    .and_then(|c| verified_status_for(c)),
+                    .and_then(verified_status_for),
             );
         }
     }

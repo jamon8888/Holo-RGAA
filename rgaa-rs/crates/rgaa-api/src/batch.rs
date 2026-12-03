@@ -740,7 +740,7 @@ pub async fn restore_handler_license_headers(
     response
 }
 
-/// DNS lookups run in parallel (up to `MAX_BATCH_URLS` of them) under one
+/// DNS lookups run in parallel (`CONCURRENCY` at a time) under one
 /// deadline: sequential, a slow resolver made the request last minutes.
 /// Fails closed: one bad URL, a panicked check or the deadline refuses the batch.
 async fn all_urls_allowed(urls: &[String]) -> bool {
@@ -754,8 +754,13 @@ async fn all_urls_allowed(urls: &[String]) -> bool {
                 set.spawn(async move { crate::routes::validate_audit_url(&url).await.is_ok() });
             }
             while let Some(done) = set.join_next().await {
-                if !matches!(done, Ok(true)) {
-                    return false;
+                match done {
+                    Ok(true) => {}
+                    Ok(false) => return false,
+                    Err(e) => {
+                        tracing::error!(error = %e, "URL validation task failed; refusing the batch");
+                        return false;
+                    }
                 }
             }
         }

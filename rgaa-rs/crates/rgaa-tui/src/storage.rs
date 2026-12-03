@@ -226,6 +226,7 @@ mod tests {
     fn audit(url: &str, taux: f64) -> rgaa_core::AuditResult {
         rgaa_core::AuditResult {
             audit_id: "pipeline-id".to_string(),
+            navigateur_audit: None,
             url: url.to_string(),
             pages: Vec::new(),
             site_criteria: Vec::new(),

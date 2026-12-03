@@ -77,6 +77,7 @@ pub struct AuditRequest {
 pub struct AuditResponse {
     pub audit_id: String,
     pub url: String,
+    pub navigateur_audit: Option<String>,
     pub taux_global: f64,
     pub coverage_percent: f64,
     pub automatic_verdict_coverage_percent: f64,
@@ -98,6 +99,7 @@ impl From<AuditResult> for AuditResponse {
         Self {
             audit_id: result.audit_id,
             url: result.url,
+            navigateur_audit: result.navigateur_audit,
             taux_global: result.taux_global,
             coverage_percent: result.coverage_percent,
             automatic_verdict_coverage_percent: result.automatic_verdict_coverage_percent,
@@ -201,6 +203,7 @@ mod tests {
     fn audit_response_from_audit_result() {
         let result = AuditResult {
             audit_id: "test-id".to_string(),
+            navigateur_audit: Some("obscura 0.2.4".to_string()),
             url: "https://example.com".to_string(),
             pages: vec![],
             site_criteria: Vec::new(),
@@ -229,12 +232,14 @@ mod tests {
         assert_eq!(response.na, result.na);
         assert_eq!(response.audit_type, AuditType::Complet);
         assert_eq!(response.audit_notice, None);
+        assert_eq!(response.navigateur_audit.as_deref(), Some("obscura 0.2.4"));
     }
 
     #[test]
     fn partial_audit_exposes_the_mandatory_notice() {
         let mut result = AuditResult {
             audit_id: "test-id".to_string(),
+            navigateur_audit: None,
             url: "https://example.com".to_string(),
             pages: vec![],
             site_criteria: Vec::new(),

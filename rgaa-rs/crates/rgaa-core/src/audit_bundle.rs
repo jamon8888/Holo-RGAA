@@ -345,7 +345,7 @@ impl From<AuditResult> for AuditBundle {
             audit_id: result.audit_id,
             url: result.url,
             audit_complete: Some(result.audit_complete),
-            navigateur_audit: None,
+            navigateur_audit: result.navigateur_audit,
             config: AuditConfig {
                 audit_type: result.audit_type,
                 ..AuditConfig::default()
@@ -525,6 +525,7 @@ mod tests {
         crate::AuditResult {
             audit_id: "audit-1".into(),
             url: "https://example.test".into(),
+            navigateur_audit: None,
             pages: vec![crate::PageResult {
                 url: "https://example.test".into(),
                 title: Some("Home".into()),
@@ -579,10 +580,12 @@ mod tests {
 
     #[test]
     fn from_audit_result_populates_bundle() {
-        let result = sample_audit_result();
+        let mut result = sample_audit_result();
+        result.navigateur_audit = Some("obscura 0.2.4".into());
         let bundle = AuditBundle::from(result);
 
         assert_eq!(bundle.schema_version, CURRENT_SCHEMA_VERSION);
+        assert_eq!(bundle.navigateur_audit.as_deref(), Some("obscura 0.2.4"));
         assert_eq!(bundle.audit_id, "audit-1");
         assert_eq!(bundle.pages.len(), 1);
         assert_eq!(bundle.pages[0].criteria.len(), 1);

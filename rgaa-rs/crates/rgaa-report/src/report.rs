@@ -8,12 +8,27 @@ use crate::format::ReportFormat;
 use crate::ReportError;
 
 pub fn render(bundle: &AuditBundle, format: ReportFormat) -> Result<String, ReportError> {
+    let navigateur = bundle
+        .navigateur_audit
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or("navigateur non enregistré");
     match format {
-        ReportFormat::Json => serde_json::to_string_pretty(bundle)
-            .map_err(|error| ReportError::execution(error.to_string())),
+        ReportFormat::Json => {
+            let mut json = serde_json::to_value(bundle)
+                .map_err(|error| ReportError::execution(error.to_string()))?;
+            if let Some(object) = json.as_object_mut() {
+                object.insert(
+                    "report_properties".into(),
+                    serde_json::json!({ "navigateur_audit": navigateur }),
+                );
+            }
+            serde_json::to_string_pretty(&json)
+                .map_err(|error| ReportError::execution(error.to_string()))
+        }
         ReportFormat::Markdown => Ok(render_markdown(bundle)),
-        ReportFormat::Sarif => Ok(render_sarif(bundle)),
-        ReportFormat::Junit => Ok(render_junit(bundle)),
+        ReportFormat::Sarif => Ok(render_sarif(bundle, navigateur)),
+        ReportFormat::Junit => Ok(render_junit(bundle, navigateur)),
         ReportFormat::Html => Ok(html::generate_html_report(bundle)),
     }
 }
@@ -23,6 +38,11 @@ fn render_markdown(bundle: &AuditBundle) -> String {
     let _ = writeln!(out, "# RGAA Audit Report: {}", bundle.audit_id);
     let _ = writeln!(out);
     let _ = writeln!(out, "- URL: {}", bundle.url);
+    let _ = writeln!(
+        out,
+        "- Navigateur : {navigateur}",
+        navigateur = navigateur_audit(bundle)
+    );
     let _ = writeln!(
         out,
         "- Audit type: {} ({} criteria)",
@@ -125,7 +145,7 @@ fn write_markdown_sources(out: &mut String, bundle: &AuditBundle) {
     let _ = writeln!(out);
 }
 
-fn render_sarif(bundle: &AuditBundle) -> String {
+fn render_sarif(bundle: &AuditBundle, navigateur: &str) -> String {
     let findings = all_findings(bundle);
     let mut rules = Vec::new();
     let mut results = Vec::new();
@@ -163,12 +183,13 @@ fn render_sarif(bundle: &AuditBundle) -> String {
         "runs": [{
             "tool": { "driver": { "name": "rgaa", "informationUri": "https://rgaa.test", "rules": rules } },
             "results": results,
+            "properties": { "navigateur_audit": navigateur },
         }],
     });
     serde_json::to_string_pretty(&sarif).unwrap_or_else(|_| "{}".into())
 }
 
-fn render_junit(bundle: &AuditBundle) -> String {
+fn render_junit(bundle: &AuditBundle, navigateur: &str) -> String {
     let findings = all_findings(bundle);
     let mut failures = 0usize;
     let mut errors = 0usize;
@@ -210,10 +231,11 @@ fn render_junit(bundle: &AuditBundle) -> String {
     }
 
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites>\n  <testsuite name=\"rgaa\" tests=\"{}\" failures=\"{}\" errors=\"{}\">\n{}</testsuite>\n</testsuites>\n",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites>\n  <testsuite name=\"rgaa\" tests=\"{}\" failures=\"{}\" errors=\"{}\">\n    <properties><property name=\"navigateur_audit\" value=\"{}\"/></properties>\n{}</testsuite>\n</testsuites>\n",
         findings.len(),
         failures,
         errors,
+        escape_xml(navigateur),
         cases,
     )
 }
@@ -224,6 +246,14 @@ fn all_findings(bundle: &AuditBundle) -> Vec<&Finding> {
         .iter()
         .chain(bundle.pages.iter().flat_map(|page| page.findings.iter()))
         .collect()
+}
+
+fn navigateur_audit(bundle: &AuditBundle) -> &str {
+    bundle
+        .navigateur_audit
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or("navigateur non enregistré")
 }
 
 fn status_str(status: &CriterionStatus) -> &'static str {
@@ -571,5 +601,37 @@ mod tests {
         assert!(output.contains("<testsuite name=\"rgaa\""));
         assert!(output.contains("<failure"));
         assert!(output.contains("tests=\"1\""));
+    }
+
+    #[test]
+    fn every_report_names_the_verified_engine_or_marks_it_unregistered() {
+        let formats = [
+            ReportFormat::Json,
+            ReportFormat::Markdown,
+            ReportFormat::Sarif,
+            ReportFormat::Junit,
+            ReportFormat::Html,
+        ];
+        let mut bundle = sample_bundle();
+        bundle.navigateur_audit = Some("obscura 0.2.4".into());
+        for format in formats {
+            let output = render(&bundle, format).expect("report");
+            assert!(output.contains("obscura 0.2.4"), "{format:?}: {output}");
+        }
+
+        let mut legacy: serde_json::Value =
+            serde_json::to_value(sample_bundle()).expect("bundle JSON");
+        legacy
+            .as_object_mut()
+            .expect("bundle object")
+            .remove("navigateur_audit");
+        let legacy: AuditBundle = serde_json::from_value(legacy).expect("legacy bundle");
+        for format in formats {
+            let output = render(&legacy, format).expect("legacy report");
+            assert!(
+                output.contains("navigateur non enregistré"),
+                "{format:?}: {output}"
+            );
+        }
     }
 }

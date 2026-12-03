@@ -328,6 +328,7 @@ mod tests {
     fn an_incomplete_audit_exits_nonzero_even_though_it_is_rendered() {
         let mut result = rgaa_core::AuditResult {
             audit_id: "a".into(),
+            navigateur_audit: None,
             url: "https://a.test".into(),
             pages: vec![],
             site_criteria: vec![],

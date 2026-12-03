@@ -180,6 +180,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("rgaa-export-{}.html", std::process::id()));
         let audit = rgaa_core::AuditResult {
             audit_id: "test".into(),
+            navigateur_audit: None,
             url: "https://example.test".into(),
             pages: vec![],
             site_criteria: vec![CriterionResult {

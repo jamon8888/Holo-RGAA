@@ -412,6 +412,7 @@ pub fn assemble_site_audit(
 
     AuditResult {
         audit_id: uuid::Uuid::new_v4().to_string(),
+        navigateur_audit: None,
         url,
         pages: all_pages,
         site_criteria,
@@ -870,7 +871,7 @@ impl Orchestrator {
         config: &CrawlConfig,
         observer: BatchObserver,
     ) -> Result<HashMap<String, AuditResult>, String> {
-        let (results, failures) = self
+        let (results, failures, _) = self
             .run_batch_observed_scoped(urls, config, observer, None)
             .await?;
         if !failures.is_empty() {
@@ -890,7 +891,7 @@ impl Orchestrator {
         if self.storage.is_none() {
             return Err("tenant-scoped batch requires storage".to_string());
         }
-        let (_, failures) = self
+        let (_, failures, _) = self
             .run_batch_observed_scoped(urls, config, observer, Some(org_id))
             .await?;
         if failures.is_empty() {
@@ -906,7 +907,14 @@ impl Orchestrator {
         config: &CrawlConfig,
         observer: BatchObserver,
         org_id: Option<uuid::Uuid>,
-    ) -> Result<(HashMap<String, AuditResult>, Vec<(String, String)>), String> {
+    ) -> Result<
+        (
+            HashMap<String, AuditResult>,
+            Vec<(String, String)>,
+            Option<String>,
+        ),
+        String,
+    > {
         use futures::stream::{self, StreamExt};
 
         let bridge = {
@@ -916,6 +924,9 @@ impl Orchestrator {
             b.start_server().await?;
             b
         };
+
+        let navigateur_audit = bridge.verified_version().map(str::to_owned);
+        let result_navigateur_audit = navigateur_audit.clone();
 
         let agent_config = rgaa_agent::config::AgentConfig::from_env()
             .map_err(|e| format!("invalid agent configuration: {e}"))?;
@@ -936,6 +947,7 @@ impl Orchestrator {
                 let storage = storage.clone();
                 let config = config.clone();
                 let observer = Arc::clone(&observer);
+                let navigateur_audit = navigateur_audit.clone();
                 async move {
                     let _permit = semaphore
                         .acquire()
@@ -943,7 +955,12 @@ impl Orchestrator {
                         .expect("semaphore is never closed");
 
                     let audit_outcome =
-                        audit_one(agent, tool_ctx, url.clone(), config, Arc::new(|_| {})).await;
+                        audit_one(agent, tool_ctx, url.clone(), config, Arc::new(|_| {}))
+                            .await
+                            .map(|mut audit| {
+                                audit.navigateur_audit = navigateur_audit;
+                                audit
+                            });
 
                     let save = match (&audit_outcome, &storage) {
                         (Ok(audit), Some(storage)) => Some(match org_id {
@@ -992,7 +1009,7 @@ impl Orchestrator {
                 }
             }
         }
-        Ok((results, persistence_failures))
+        Ok((results, persistence_failures, result_navigateur_audit))
     }
 
     /// Audit a single URL with progress reporting.
@@ -1028,6 +1045,7 @@ impl Orchestrator {
             b.start_server().await?;
             b
         };
+        let navigateur_audit = bridge.verified_version().map(str::to_owned);
 
         let session = BrowserSession::new(bridge);
         let tool_ctx = ToolContext::new(session);
@@ -1049,10 +1067,12 @@ impl Orchestrator {
             let config = config.clone();
             let url = url.clone();
             let on_phase = on_phase.clone();
+            let navigateur_audit = navigateur_audit.clone();
             handles.push(tokio::spawn(async move {
                 let _permit = permit;
                 let url_for_result = url.clone();
-                let audit = audit_one(Arc::new(agent), tool_ctx, url, config, on_phase).await?;
+                let mut audit = audit_one(Arc::new(agent), tool_ctx, url, config, on_phase).await?;
+                audit.navigateur_audit = navigateur_audit;
                 Ok::<(String, AuditResult), String>((url_for_result, audit))
             }));
         }
@@ -1159,7 +1179,7 @@ async fn audit_discovered_urls(
             }
         }
     });
-    let (mut batch_results, persistence_failures) = orchestrator
+    let (mut batch_results, persistence_failures, navigateur_audit) = orchestrator
         .run_batch_observed_scoped(&urls, config, observer, None)
         .await?;
     let mut failures = failures
@@ -1356,12 +1376,14 @@ async fn audit_discovered_urls(
         }
     }
 
-    Ok(assemble_site_audit(
+    let mut audit = assemble_site_audit(
         url.to_string(),
         all_pages,
         start.elapsed().as_millis() as u64,
         audit_type,
-    ))
+    );
+    audit.navigateur_audit = navigateur_audit;
+    Ok(audit)
 }
 
 fn failed_page_result(url: &str, error: &str, audit_type: AuditType) -> PageResult {

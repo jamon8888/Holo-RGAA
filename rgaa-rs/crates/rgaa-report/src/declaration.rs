@@ -203,6 +203,18 @@ pub fn environnements_en_texte(environnements: &[TestEnvironment]) -> String {
         .filter_map(format_environnement)
         .collect();
     let mut texte = declares.join(" ; ");
+    let navigateur_enregistre = environnements.iter().any(|environment| {
+        environment
+            .navigateur
+            .as_deref()
+            .is_some_and(|value| !value.trim().is_empty())
+    });
+    if !navigateur_enregistre {
+        if !texte.is_empty() {
+            texte.push_str(" ; ");
+        }
+        texte.push_str("navigateur non enregistré");
+    }
     let avec_assistance = environnements.iter().any(|e| {
         e.technologie_assistance
             .as_deref()
@@ -856,6 +868,21 @@ mod tests {
             "{html}"
         );
         assert!(!html.contains("Firefox + NVDA"), "{html}");
+    }
+
+    #[test]
+    fn la_declaration_indique_quand_le_navigateur_n_est_pas_enregistre() {
+        let metrics = metrics_80();
+        let contact = contact_test();
+        let html = render_declaration_fr(&input_avec_environnements(
+            &metrics,
+            &[],
+            &contact,
+            None,
+            &[],
+        ))
+        .expect("rendu");
+        assert!(html.contains("navigateur non enregistré"), "{html}");
     }
 
     // ---- P-10.a : environnement déclaré par une preuve screenreader ----

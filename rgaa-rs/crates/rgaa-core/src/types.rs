@@ -353,6 +353,9 @@ pub struct PageResult {
 pub struct AuditResult {
     pub audit_id: String,
     pub url: String,
+    /// Automation engine and version verified for this audit, e.g. `obscura 0.2.4`.
+    #[serde(default)]
+    pub navigateur_audit: Option<String>,
     pub pages: Vec<PageResult>,
     /// Criteria whose RGAA statement concerns a "set of pages" (see
     /// [`SITE_LEVEL_CRITERIA`]): decided once for the whole site and removed from

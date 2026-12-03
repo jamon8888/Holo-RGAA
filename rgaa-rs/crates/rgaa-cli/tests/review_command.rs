@@ -75,6 +75,7 @@ fn audit(page_urls: &[&str], criterion_ids: &[&str]) -> AuditResult {
         .collect();
     AuditResult {
         audit_id: "audit-1".to_owned(),
+        navigateur_audit: None,
         url: page_urls
             .first()
             .copied()

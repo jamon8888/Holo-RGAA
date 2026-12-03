@@ -14,6 +14,7 @@ use rgaa_storage::PostgresStorage;
 fn audit(url: &str) -> AuditResult {
     AuditResult {
         audit_id: format!("audit-for-{url}"),
+        navigateur_audit: None,
         url: url.to_string(),
         pages: vec![],
         site_criteria: Vec::new(),

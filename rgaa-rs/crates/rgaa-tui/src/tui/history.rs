@@ -355,6 +355,7 @@ mod tests {
     fn audit(statuses: &[rgaa_core::CriterionStatus]) -> rgaa_core::AuditResult {
         rgaa_core::AuditResult {
             audit_id: "a".to_string(),
+            navigateur_audit: None,
             url: "https://example.com".to_string(),
             pages: vec![rgaa_core::PageResult {
                 url: "https://example.com".to_string(),

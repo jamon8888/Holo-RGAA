@@ -162,6 +162,7 @@ impl AxeMapper {
                             }
                             let selector = target[0].as_str()?.trim();
                             (!selector.is_empty()).then(|| rgaa_core::ViolationTarget {
+                                // page_url is set when this target is routed transversely.
                                 page_url: None,
                                 selector: selector.to_owned(),
                             })
@@ -452,7 +453,7 @@ mod tests {
     }
 
     #[test]
-    fn axe_targets_are_kept_per_node_and_ambiguous_targets_stay_unresolved() {
+    fn axe_targets_preserve_nodes_and_skip_ambiguous_selectors() {
         let results = AxeMapper::map(
             r#"[{"id":"image-alt","impact":"critical","description":"Missing alt","nodes":[
                 {"html":"<img>","target":["header img:nth-child(1)"]},

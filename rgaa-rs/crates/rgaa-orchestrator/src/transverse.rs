@@ -90,6 +90,9 @@ pub struct TransverseSignature {
     pub hash: String,
 }
 
+/// Key correlating a target's selector with its transverse membership.
+///
+/// The string encodes `criterion_index:violation_index:node_index` within one page.
 pub(crate) fn target_id(
     criterion_index: usize,
     violation_index: usize,

@@ -75,6 +75,13 @@ static AXE_CORE_CACHE: OnceLock<String> = OnceLock::new();
 /// `install.sh` / `install.ps1` and the e2e gate in `ci.yml`.
 const OBSCURA_PINNED_VERSION: &str = "obscura 0.2.4";
 
+/// Maximum axe selectors retained per crawled page for transverse matching.
+pub const MAX_TRANSVERSE_TARGETS_PER_PAGE: usize = 32;
+/// Maximum selector length accepted for transverse matching.
+pub const MAX_TRANSVERSE_SELECTOR_LEN: usize = 256;
+/// Maximum serialized target map passed to one Obscura evaluation script.
+pub const MAX_TRANSVERSE_TARGETS_JSON_BYTES: usize = 1024 * 1024;
+
 fn escape_js_string(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('\'', "\\'")
@@ -2534,15 +2541,22 @@ impl ObscuraBridge {
       if (tag === 'footer') return 'contentinfo';
       return null;
     };
-    const transverseNodes = el => Array.from(el.querySelectorAll('*')).map(n => ({
-      tag: n.tagName.toLowerCase(),
-      role: n.getAttribute('role') || '',
-      label: n.getAttribute('aria-label') || '',
-      text: Array.from(n.childNodes)
-        .filter(c => c.nodeType === 3)
-        .map(c => c.textContent)
-        .join(' ')
-    }));
+    const transverseNodesCache = new WeakMap();
+    const transverseNodes = el => {
+      const cached = transverseNodesCache.get(el);
+      if (cached) return cached;
+      const nodes = Array.from(el.querySelectorAll('*')).map(n => ({
+        tag: n.tagName.toLowerCase(),
+        role: n.getAttribute('role') || '',
+        label: n.getAttribute('aria-label') || '',
+        text: Array.from(n.childNodes)
+          .filter(c => c.nodeType === 3)
+          .map(c => c.textContent)
+          .join(' ')
+      }));
+      transverseNodesCache.set(el, nodes);
+      return nodes;
+    };
     const normalizeTransverse = value => (value || '').split(/\s+/).filter(Boolean).join(' ').toLowerCase();
     const transverseHash = nodes => {
       const canonical = nodes.map(n => [n.tag, n.role, n.label, n.text].map(normalizeTransverse).join('\t')).join('\n');
@@ -2770,8 +2784,44 @@ impl ObscuraBridge {
     fn build_page_context_script_with_targets(
         targets: &HashMap<String, Vec<(String, String)>>,
     ) -> Result<String, String> {
+        let mut estimated_json_bytes = 2usize;
+        for (url, entries) in targets {
+            if entries.len() > MAX_TRANSVERSE_TARGETS_PER_PAGE {
+                return Err(format!(
+                    "too many transverse targets for one page: {} > {}",
+                    entries.len(),
+                    MAX_TRANSVERSE_TARGETS_PER_PAGE
+                ));
+            }
+            estimated_json_bytes = estimated_json_bytes
+                .saturating_add(url.len().saturating_mul(6))
+                .saturating_add(8);
+            for (id, selector) in entries {
+                if selector.len() > MAX_TRANSVERSE_SELECTOR_LEN {
+                    return Err(format!(
+                        "transverse target selector exceeds {} bytes",
+                        MAX_TRANSVERSE_SELECTOR_LEN
+                    ));
+                }
+                estimated_json_bytes = estimated_json_bytes
+                    .saturating_add(id.len().saturating_add(selector.len()).saturating_mul(6))
+                    .saturating_add(8);
+            }
+        }
+        if estimated_json_bytes > MAX_TRANSVERSE_TARGETS_JSON_BYTES {
+            return Err(format!(
+                "serialized transverse targets exceed {} bytes",
+                MAX_TRANSVERSE_TARGETS_JSON_BYTES
+            ));
+        }
         let json = serde_json::to_string(targets)
             .map_err(|error| format!("failed to serialize axe targets: {error}"))?;
+        if json.len() > MAX_TRANSVERSE_TARGETS_JSON_BYTES {
+            return Err(format!(
+                "serialized transverse targets exceed {} bytes",
+                MAX_TRANSVERSE_TARGETS_JSON_BYTES
+            ));
+        }
         Ok(format!(
             "globalThis.__rgaa_transverse_targets={json};\n{}",
             Self::build_page_context_script()
@@ -3722,6 +3772,7 @@ mod tests {
             script.contains("querySelectorAll('*')"),
             "sous-arbre non décrit"
         );
+        assert!(script.contains("transverseNodesCache"));
         assert!(script.contains("transverse_targets"));
         assert!(script.contains("querySelectorAll(selector)"));
         assert!(script.contains("matches.length !== 1"));
@@ -3736,6 +3787,43 @@ mod tests {
         let script = ObscuraBridge::build_page_context_script_with_targets(&targets).unwrap();
         assert!(script.starts_with("globalThis.__rgaa_transverse_targets={"));
         assert!(script.contains(r#""img[alt=\"x\"]""#));
+    }
+
+    #[test]
+    fn transverse_target_script_rejects_oversized_inputs() {
+        let too_many = HashMap::from([(
+            "https://example.test/".to_string(),
+            (0..=MAX_TRANSVERSE_TARGETS_PER_PAGE)
+                .map(|index| (index.to_string(), "img".to_string()))
+                .collect(),
+        )]);
+        assert!(ObscuraBridge::build_page_context_script_with_targets(&too_many).is_err());
+
+        let too_long = HashMap::from([(
+            "https://example.test/".to_string(),
+            vec![(
+                "0:0:0".to_string(),
+                "x".repeat(MAX_TRANSVERSE_SELECTOR_LEN + 1),
+            )],
+        )]);
+        assert!(ObscuraBridge::build_page_context_script_with_targets(&too_long).is_err());
+
+        let too_large: HashMap<_, _> = (0..100)
+            .map(|page| {
+                (
+                    format!("https://example.test/{page}"),
+                    (0..MAX_TRANSVERSE_TARGETS_PER_PAGE)
+                        .map(|index| {
+                            (
+                                format!("0:0:{index}"),
+                                "x".repeat(MAX_TRANSVERSE_SELECTOR_LEN),
+                            )
+                        })
+                        .collect(),
+                )
+            })
+            .collect();
+        assert!(ObscuraBridge::build_page_context_script_with_targets(&too_large).is_err());
     }
 
     /// Garde, et non test de comportement : `.alt` **n'est pas implémentée** comme

@@ -23,9 +23,6 @@ use tracing::info;
 
 use rgaa_obscura::ObscuraBridge;
 
-const MAX_TRANSVERSE_TARGETS: usize = 32;
-const MAX_TRANSVERSE_SELECTOR_LEN: usize = 256;
-
 /// Notified once per URL as a batch progresses, with that URL and its
 /// outcome. Shared across every in-flight audit task, hence `Arc`.
 pub type BatchObserver = Arc<dyn Fn(&str, Result<&AuditResult, &str>) + Send + Sync>;
@@ -120,6 +117,16 @@ pub fn validate_automatic_verdict_coverage(
     results: &[CriterionResult],
     audit_type: AuditType,
 ) -> Result<(), CoverageError> {
+    validate_automatic_verdict_coverage_with_transverse(results, &[], audit_type)
+}
+
+/// Validate a source page while resolving `transverse_reference` rows from the
+/// sparse virtual page. A reference without a matching transverse result stays missing.
+pub fn validate_automatic_verdict_coverage_with_transverse(
+    results: &[CriterionResult],
+    transverse_results: &[CriterionResult],
+    audit_type: AuditType,
+) -> Result<(), CoverageError> {
     let mut by_id = HashMap::with_capacity(results.len());
     let mut duplicate_ids = std::collections::HashSet::new();
     for result in results {
@@ -127,6 +134,10 @@ pub fn validate_automatic_verdict_coverage(
             duplicate_ids.insert(result.criterion_id.as_str());
         }
     }
+    let transverse_by_id: HashMap<_, _> = transverse_results
+        .iter()
+        .map(|result| (result.criterion_id.as_str(), result))
+        .collect();
 
     let mut missing = Vec::new();
     for criterion in RgaaCriteria::all() {
@@ -144,6 +155,15 @@ pub fn validate_automatic_verdict_coverage(
         let Some(result) = by_id.get(id).copied() else {
             missing.push(id.to_owned());
             continue;
+        };
+        let result = if result.source == rgaa_core::TRANSVERSE_REFERENCE_SOURCE {
+            let Some(transverse) = transverse_by_id.get(id).copied() else {
+                missing.push(id.to_owned());
+                continue;
+            };
+            transverse
+        } else {
+            result
         };
         if result.review_events.last().is_some()
             && rgaa_report::verified_status_for(result).is_some()
@@ -531,6 +551,42 @@ fn mechanism_id(prefix: &str, criterion_id: &str) -> String {
     format!("{prefix}-{}", criterion_id.replace('.', "-"))
 }
 
+fn transverse_target_selectors_by_url(
+    pages: &[PageResult],
+    audit_type: AuditType,
+) -> HashMap<String, Vec<(String, String)>> {
+    let mut targets_by_url = HashMap::new();
+    for page in pages {
+        let mut page_target_count = 0;
+        for (criterion_index, criterion) in page.criteria.iter().enumerate() {
+            if !audit_type.contains(&criterion.criterion_id) {
+                continue;
+            }
+            for (violation_index, violation) in criterion.violations.iter().enumerate() {
+                for (node_index, target) in violation.targets.iter().enumerate() {
+                    let Some(target) = target.as_ref().filter(|target| {
+                        target.selector.len() <= rgaa_obscura::MAX_TRANSVERSE_SELECTOR_LEN
+                    }) else {
+                        continue;
+                    };
+                    if page_target_count == rgaa_obscura::MAX_TRANSVERSE_TARGETS_PER_PAGE {
+                        continue;
+                    }
+                    targets_by_url
+                        .entry(page.url.clone())
+                        .or_insert_with(Vec::new)
+                        .push((
+                            transverse::target_id(criterion_index, violation_index, node_index),
+                            target.selector.clone(),
+                        ));
+                    page_target_count += 1;
+                }
+            }
+        }
+    }
+    targets_by_url
+}
+
 fn routed_gap_fix_snippets() -> HashMap<String, String> {
     GapFixRules::snippets()
         .iter()
@@ -586,10 +642,23 @@ fn format_persistence_failures(failures: &[(String, String)]) -> String {
 }
 
 fn pages_have_complete_automatic_coverage(pages: &[PageResult], audit_type: AuditType) -> bool {
-    !pages.is_empty()
-        && pages
-            .iter()
-            .all(|page| validate_automatic_verdict_coverage(&page.criteria, audit_type).is_ok())
+    let transverse_results = pages
+        .iter()
+        .find(|page| page.url == rgaa_core::TRANSVERSE_PAGE_URL)
+        .map_or(&[][..], |page| page.criteria.as_slice());
+    let real_pages: Vec<_> = pages
+        .iter()
+        .filter(|page| page.url != rgaa_core::TRANSVERSE_PAGE_URL)
+        .collect();
+    !real_pages.is_empty()
+        && real_pages.iter().all(|page| {
+            validate_automatic_verdict_coverage_with_transverse(
+                &page.criteria,
+                transverse_results,
+                audit_type,
+            )
+            .is_ok()
+        })
 }
 
 /// True only when the complete RGAA scope has one evidence-backed decision
@@ -601,20 +670,51 @@ pub fn audit_scope_is_complete(pages: &[PageResult], audit_type: AuditType) -> b
     {
         return false;
     }
+    if pages
+        .iter()
+        .find(|page| page.url == rgaa_core::TRANSVERSE_PAGE_URL)
+        .is_some_and(|page| {
+            page.criteria
+                .iter()
+                .any(|criterion| !criterion_has_decision(criterion))
+        })
+    {
+        return false;
+    }
     let expected: Vec<&str> = RgaaCriteria::all()
         .iter()
         .filter(|criterion| audit_type.contains(criterion.id))
         .map(|criterion| criterion.id)
         .collect();
-    pages.iter().all(|page| {
-        expected.iter().all(|id| {
-            let mut matches = page
-                .criteria
-                .iter()
-                .filter(|result| result.criterion_id == *id);
-            matches.next().is_some_and(criterion_has_decision) && matches.next().is_none()
+    let transverse_results = pages
+        .iter()
+        .find(|page| page.url == rgaa_core::TRANSVERSE_PAGE_URL)
+        .map_or(&[][..], |page| page.criteria.as_slice());
+    pages
+        .iter()
+        .filter(|page| page.url != rgaa_core::TRANSVERSE_PAGE_URL)
+        .all(|page| {
+            expected.iter().all(|id| {
+                let mut matches = page
+                    .criteria
+                    .iter()
+                    .filter(|result| result.criterion_id == *id);
+                let Some(result) = matches.next() else {
+                    return false;
+                };
+                if matches.next().is_some() {
+                    return false;
+                }
+                let result = if result.source == rgaa_core::TRANSVERSE_REFERENCE_SOURCE {
+                    transverse_results
+                        .iter()
+                        .find(|transverse| transverse.criterion_id == *id)
+                } else {
+                    Some(result)
+                };
+                result.is_some_and(criterion_has_decision)
+            })
         })
-    })
 }
 
 fn record_site_comparison_evidence(
@@ -1204,36 +1304,7 @@ async fn audit_discovered_urls(
     // subtrees drive transverse detection (all audit types); the same
     // observations feed the site-level criteria when they are in scope.
     // This is browser instrumentation only — it creates no Holo request.
-    let mut target_selectors_by_url: HashMap<String, Vec<(String, String)>> = HashMap::new();
-    let mut target_count = 0;
-    for page in &all_pages {
-        for (criterion_index, criterion) in page.criteria.iter().enumerate() {
-            if !audit_type.contains(&criterion.criterion_id) {
-                continue;
-            }
-            for (violation_index, violation) in criterion.violations.iter().enumerate() {
-                for (node_index, target) in violation.targets.iter().enumerate() {
-                    if let Some(target) = target
-                        .as_ref()
-                        .filter(|target| target.selector.len() <= MAX_TRANSVERSE_SELECTOR_LEN)
-                    {
-                        // shortcut: resolve only 32 selectors of at most 256 bytes per audit; raise these limits or chunk probes if needed.
-                        if target_count == MAX_TRANSVERSE_TARGETS {
-                            continue;
-                        }
-                        target_selectors_by_url
-                            .entry(page.url.clone())
-                            .or_default()
-                            .push((
-                                transverse::target_id(criterion_index, violation_index, node_index),
-                                target.selector.clone(),
-                            ));
-                        target_count += 1;
-                    }
-                }
-            }
-        }
-    }
+    let target_selectors_by_url = transverse_target_selectors_by_url(&all_pages, audit_type);
     let site_contexts = {
         let extraction = ObscuraBridge::extract_page_context_batch_with_targets(
             ObscuraBridge::from_env().binary_path().to_string(),
@@ -2530,6 +2601,48 @@ mod routing_tests {
     }
 
     #[test]
+    fn transverse_target_budget_is_applied_per_page() {
+        let pages: Vec<_> = ["a", "b"]
+            .into_iter()
+            .map(|url| {
+                let mut criterion = deterministic_result("1.1", CriterionStatus::Fail, "axe-core");
+                criterion.violations.push(rgaa_core::Violation {
+                    rule_id: "image-alt".into(),
+                    impact: "serious".into(),
+                    description: "Missing alt".into(),
+                    nodes_affected: 40,
+                    nodes: Vec::new(),
+                    targets: (0..40)
+                        .map(|index| {
+                            Some(rgaa_core::ViolationTarget {
+                                page_url: None,
+                                selector: format!("img:nth-child({index})"),
+                            })
+                        })
+                        .collect(),
+                });
+                PageResult {
+                    url: url.into(),
+                    title: None,
+                    criteria: vec![criterion],
+                    compliance_rate: 0.0,
+                    crawl_depth: 0,
+                }
+            })
+            .collect();
+
+        let targets = transverse_target_selectors_by_url(&pages, AuditType::Complet);
+        assert_eq!(
+            targets["a"].len(),
+            rgaa_obscura::MAX_TRANSVERSE_TARGETS_PER_PAGE
+        );
+        assert_eq!(
+            targets["b"].len(),
+            rgaa_obscura::MAX_TRANSVERSE_TARGETS_PER_PAGE
+        );
+    }
+
+    #[test]
     fn multi_page_audit_is_complete_only_when_every_page_passes_coverage_gate() {
         let complete = PageResult {
             url: "https://example.test/complete".into(),
@@ -2981,5 +3094,82 @@ mod routing_tests {
             crawl_depth: 0,
         }];
         assert!(audit_scope_is_complete(&pages, AuditType::Complet));
+    }
+
+    #[test]
+    fn reviewed_transverse_reference_completes_source_page_and_sparse_virtual_page() {
+        let mut criteria = complete_decision_set();
+        let mut transverse_criterion = criteria
+            .iter()
+            .find(|criterion| criterion.criterion_id == "1.1")
+            .expect("criterion 1.1 exists")
+            .clone();
+        let mut pending_transverse = transverse_criterion.clone();
+        pending_transverse.status = CriterionStatus::NeedsReview;
+        pending_transverse.review_required = true;
+        pending_transverse.review_events.clear();
+        let pending_page = PageResult {
+            url: rgaa_core::TRANSVERSE_PAGE_URL.into(),
+            title: None,
+            criteria: vec![pending_transverse],
+            compliance_rate: 0.0,
+            crawl_depth: 0,
+        };
+        let complete_source = PageResult {
+            url: "https://example.test".into(),
+            title: None,
+            criteria: criteria.clone(),
+            compliance_rate: 100.0,
+            crawl_depth: 0,
+        };
+        assert!(!audit_scope_is_complete(
+            &[complete_source.clone(), pending_page],
+            AuditType::Complet
+        ));
+        transverse_criterion.review_required = false;
+        transverse_criterion
+            .review_events
+            .push(rgaa_core::ReviewEvent {
+                status: CriterionStatus::Pass,
+                author: "auditor".into(),
+                reviewed_at: "2026-12-03T10:00:00Z".into(),
+                reason: "shared header reviewed".into(),
+                evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:header")],
+            });
+        let reference = criteria
+            .iter_mut()
+            .find(|criterion| criterion.criterion_id == "1.1")
+            .expect("criterion 1.1 exists");
+        reference.status = CriterionStatus::NeedsReview;
+        reference.source = rgaa_core::TRANSVERSE_REFERENCE_SOURCE.into();
+        reference.automated_verdict = None;
+        reference.verdict_basis.clear();
+        reference.evidence.clear();
+        reference.tests.clear();
+        reference.review_required = false;
+        reference.review_events.clear();
+
+        let source = PageResult {
+            url: "https://example.test".into(),
+            title: None,
+            criteria,
+            compliance_rate: 100.0,
+            crawl_depth: 0,
+        };
+        let transverse = PageResult {
+            url: rgaa_core::TRANSVERSE_PAGE_URL.into(),
+            title: None,
+            criteria: vec![transverse_criterion],
+            compliance_rate: 100.0,
+            crawl_depth: 0,
+        };
+        assert!(!audit_scope_is_complete(
+            std::slice::from_ref(&source),
+            AuditType::Complet
+        ));
+        assert!(audit_scope_is_complete(
+            &[source, transverse],
+            AuditType::Complet
+        ));
     }
 }

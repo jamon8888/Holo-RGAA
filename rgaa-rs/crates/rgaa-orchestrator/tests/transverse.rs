@@ -209,9 +209,10 @@ fn repeated_header_finding_is_moved_once_and_pages_become_review_references() {
     let header = TransverseSignature::new("banner", normalized_subtree_hash(&banner()));
     for (page, observed) in pages.iter_mut().zip(&mut landmarks) {
         observed.url = page.url.clone();
+        let page_suffix = page.url.rsplit('/').next().unwrap();
         page.criteria[0].violations[0].targets = vec![Some(ViolationTarget {
             page_url: None,
-            selector: "header img".into(),
+            selector: format!("header img.{page_suffix}"),
         })];
         observed
             .target_landmarks
@@ -220,6 +221,7 @@ fn repeated_header_finding_is_moved_once_and_pages_become_review_references() {
     let signatures = detect_transverse_landmarks(&landmarks);
     assert_eq!(signatures.len(), 3);
 
+    apply_transverse_pages(&mut pages, &signatures, &landmarks, AuditType::Complet);
     apply_transverse_pages(&mut pages, &signatures, &landmarks, AuditType::Complet);
 
     assert_eq!(pages.len(), 4);
@@ -261,9 +263,10 @@ fn same_rule_in_page_content_stays_local_while_header_findings_move() {
     let header = TransverseSignature::new("banner", normalized_subtree_hash(&banner()));
     for (page, observed) in pages.iter_mut().zip(&mut landmarks) {
         observed.url = page.url.clone();
+        let page_suffix = page.url.rsplit('/').next().unwrap();
         page.criteria[0].violations[0].targets = vec![Some(ViolationTarget {
             page_url: None,
-            selector: "header img".into(),
+            selector: format!("header img.{page_suffix}"),
         })];
         if page.url.ends_with("/a") {
             page.criteria[0].violations[0].nodes_affected = 2;
@@ -290,6 +293,22 @@ fn same_rule_in_page_content_stays_local_while_header_findings_move() {
         .unwrap();
     assert_eq!(transverse.criteria[0].violations.len(), 1);
     assert_eq!(transverse.criteria[0].violations[0].nodes_affected, 3);
+    let selectors: Vec<_> = transverse.criteria[0].violations[0]
+        .targets
+        .iter()
+        .map(|target| target.as_ref().unwrap().selector.as_str())
+        .collect();
+    assert!(selectors.contains(&"header img.a"));
+    assert!(selectors.contains(&"header img.b"));
+    assert!(selectors.contains(&"header img.c"));
+    let source_urls: Vec<_> = transverse.criteria[0].violations[0]
+        .targets
+        .iter()
+        .map(|target| target.as_ref().unwrap().page_url.as_deref().unwrap())
+        .collect();
+    assert!(source_urls.contains(&"https://example.test/a"));
+    assert!(source_urls.contains(&"https://example.test/b"));
+    assert!(source_urls.contains(&"https://example.test/c"));
 }
 
 #[test]
@@ -356,6 +375,79 @@ fn missing_page_contexts_count_toward_the_transverse_threshold() {
     assert!(results
         .iter()
         .all(|page| page.criteria[0].violations.len() == 1));
+}
+
+#[test]
+fn incomplete_target_provenance_keeps_the_entire_finding_local() {
+    let mut pages = vec![
+        page_with_fail("https://example.test/a", "image-alt"),
+        page_with_fail("https://example.test/b", "image-alt"),
+    ];
+    let mut landmarks = sample_pages(2, &["accueil"]);
+    let header = TransverseSignature::new("banner", normalized_subtree_hash(&banner()));
+    for (page, observed) in pages.iter_mut().zip(&mut landmarks) {
+        observed.url = page.url.clone();
+        let violation = &mut page.criteria[0].violations[0];
+        violation.nodes_affected = 2;
+        violation.targets = vec![Some(ViolationTarget {
+            page_url: None,
+            selector: "header img".into(),
+        })];
+        observed
+            .target_landmarks
+            .insert("0:0:0".into(), vec![header.clone()]);
+    }
+
+    let signatures = detect_transverse_landmarks(&landmarks);
+    apply_transverse_pages(&mut pages, &signatures, &landmarks, AuditType::Complet);
+    assert!(pages.iter().all(|page| page.url != TRANSVERSE_PAGE_URL));
+    assert!(pages.iter().all(|page| {
+        let violation = &page.criteria[0].violations[0];
+        violation.nodes_affected == 2 && violation.targets.len() == 1
+    }));
+}
+
+#[test]
+fn unresolved_node_target_stays_local_when_sibling_moves() {
+    let mut pages = vec![
+        page_with_fail("https://example.test/a", "image-alt"),
+        page_with_fail("https://example.test/b", "image-alt"),
+    ];
+    let mut landmarks = sample_pages(2, &["accueil"]);
+    let header = TransverseSignature::new("banner", normalized_subtree_hash(&banner()));
+    for (page, observed) in pages.iter_mut().zip(&mut landmarks) {
+        observed.url = page.url.clone();
+        let violation = &mut page.criteria[0].violations[0];
+        violation.nodes_affected = 2;
+        violation.targets = vec![
+            Some(ViolationTarget {
+                page_url: None,
+                selector: "header img".into(),
+            }),
+            None,
+        ];
+        observed
+            .target_landmarks
+            .insert("0:0:0".into(), vec![header.clone()]);
+    }
+
+    let signatures = detect_transverse_landmarks(&landmarks);
+    apply_transverse_pages(&mut pages, &signatures, &landmarks, AuditType::Complet);
+    let local_total: usize = pages
+        .iter()
+        .filter(|page| page.url != TRANSVERSE_PAGE_URL)
+        .map(|page| page.criteria[0].violations[0].nodes_affected)
+        .sum();
+    let transverse = pages
+        .iter()
+        .find(|page| page.url == TRANSVERSE_PAGE_URL)
+        .unwrap();
+    let moved_total = transverse.criteria[0].violations[0].nodes_affected;
+    assert_eq!(local_total + moved_total, 4);
+    assert!(pages
+        .iter()
+        .filter(|page| page.url != TRANSVERSE_PAGE_URL)
+        .all(|page| page.criteria[0].violations[0].targets == vec![None]));
 }
 
 #[test]

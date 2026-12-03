@@ -28,7 +28,7 @@ fn key_path() -> Result<PathBuf, CliError> {
     }
     rgaa_license::LicenseCache::default_dir()
         .map(|d| d.join("approval.key"))
-        .ok_or_else(|| CliError::execution("no config directory: set RGAA_APPROVAL_KEY_FILE to a private file path, e.g. /secure/rgaa-approval.key"))
+        .ok_or_else(|| CliError::execution("no config directory: set RGAA_APPROVAL_KEY_FILE to a private file path, e.g. ~/.config/rgaa/approval.key"))
 }
 
 /// Loads the reviewer's key, creating it (32 random bytes, mode 0600) on first use.

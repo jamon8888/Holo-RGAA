@@ -55,7 +55,7 @@ tracing-subscriber = { workspace = true, features = ["json"] }
 tracing-appender = "0.2"
 reqwest = { workspace = true, features = ["stream"] }
 futures = { workspace = true }
-getrandom = "0.2"
+getrandom = { workspace = true }
 
 [dev-dependencies]
 rgaa-agent = { path = "../rgaa-agent" }

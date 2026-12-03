@@ -1,5 +1,6 @@
 pub mod e2e;
 
+use rgaa_core::Classification;
 use rgaa_holo::{Cassette, CassetteBackend, LlmBackend};
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -132,8 +133,6 @@ pub struct GoldenReport {
     pub account_id: String,
     pub results: Vec<GoldenCaseResult>,
 }
-
-use rgaa_core::Classification;
 
 /// Versioned, explicitly annotated examples used to evaluate model estimates.
 #[derive(Debug, Clone, Deserialize)]

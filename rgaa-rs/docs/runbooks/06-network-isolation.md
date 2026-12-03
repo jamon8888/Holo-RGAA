@@ -47,6 +47,9 @@ table inet rgaa_browser_egress {
 
     chain output {
         type filter hook output priority filter; policy accept;
+        # Les réponses d'Obscura aux clients locaux (API sur 127.0.0.1:9222) sont des paquets
+        # sortants : ne couper que les NOUVELLES connexions, jamais les connexions déjà établies.
+        meta skuid $OBSCURA_UID ct state established,related accept
         # DNS doit rester possible : autoriser uniquement le résolveur, avant les drops
         meta skuid $OBSCURA_UID ip daddr 127.0.0.53 udp dport 53 accept
         meta skuid $OBSCURA_UID ip6 daddr @blocked_v6 drop
@@ -62,6 +65,10 @@ Valider puis charger avec `nft -c -f /etc/nftables.d/rgaa-browser-egress.nft` et
 ```bash
 OBSCURA_UID=$(id -u obscura)
 RESOLVER=127.0.0.53
+
+# Réponses aux connexions entrantes (API -> Obscura sur le loopback) : à laisser passer d'abord
+iptables -A OUTPUT -m owner --uid-owner "$OBSCURA_UID" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+ip6tables -A OUTPUT -m owner --uid-owner "$OBSCURA_UID" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 
 # Exceptions étroites, ajoutées avant les refus
 iptables -A OUTPUT -m owner --uid-owner "$OBSCURA_UID" -d "$RESOLVER" -p udp --dport 53 -j ACCEPT
@@ -94,7 +101,16 @@ done
 
 # Le sous-réseau du bridge est dans 172.16.0.0/12 : l'exempter en tête de chaîne
 iptables -I DOCKER-USER 1 -i "$BR" -d 172.30.0.0/16 -j ACCEPT
+
+# Le trafic du conteneur vers l'hôte lui-même (adresse du bridge, ex. 172.30.0.1, services qui
+# écoutent sur l'hôte) ne traverse PAS DOCKER-USER : il passe par INPUT. Le refuser aussi.
+# Insertion en tête : la dernière règle insérée devient la première.
+iptables -I INPUT -i "$BR" -j DROP
+iptables -I INPUT -i "$BR" -p udp --dport 53 -j ACCEPT   # DNS vers l'hôte, si le résolveur y est
+iptables -I INPUT -i "$BR" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 ```
+
+Contrôle : depuis un conteneur de ce réseau, `curl --max-time 3 http://172.30.0.1:<port d'un service de l'hôte>/` doit échouer.
 
 Le `-I` (insertion en tête) garantit que les règles passent avant le `RETURN` de `DOCKER-USER` ; l'exception du sous-réseau du bridge est donc insérée **en dernier** pour rester devant les `DROP`. Ajouter de la même façon une exception UDP/TCP 53 pour le résolveur utilisé par le conteneur. Ne pas utiliser `--network internal`, qui couperait aussi l'accès aux sites à auditer.
 

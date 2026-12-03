@@ -75,6 +75,13 @@ static AXE_CORE_CACHE: OnceLock<String> = OnceLock::new();
 /// `install.sh` / `install.ps1` and the e2e gate in `ci.yml`.
 const OBSCURA_PINNED_VERSION: &str = "obscura 0.2.4";
 
+/// Maximum axe selectors retained per crawled page for transverse matching.
+pub const MAX_TRANSVERSE_TARGETS_PER_PAGE: usize = 32;
+/// Maximum selector length accepted for transverse matching.
+pub const MAX_TRANSVERSE_SELECTOR_LEN: usize = 256;
+/// Maximum serialized target map passed to one Obscura evaluation script.
+pub const MAX_TRANSVERSE_TARGETS_JSON_BYTES: usize = 1024 * 1024;
+
 fn escape_js_string(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('\'', "\\'")
@@ -2183,7 +2190,27 @@ impl ObscuraBridge {
         urls: Vec<String>,
         concurrency: usize,
     ) -> Result<HashMap<String, serde_json::Value>, String> {
-        let script = Self::build_page_context_script();
+        Self::extract_page_context_batch_with_targets(
+            binary_path,
+            urls,
+            concurrency,
+            HashMap::new(),
+        )
+        .await
+    }
+
+    /// Extract page context and resolve axe targets against their transverse ancestors.
+    pub async fn extract_page_context_batch_with_targets(
+        binary_path: String,
+        urls: Vec<String>,
+        concurrency: usize,
+        targets: HashMap<String, Vec<(String, String)>>,
+    ) -> Result<HashMap<String, serde_json::Value>, String> {
+        let script = if targets.is_empty() {
+            Self::build_page_context_script().to_string()
+        } else {
+            Self::build_page_context_script_with_targets(&targets)?
+        };
 
         info!(
             urls = urls.len(),
@@ -2531,22 +2558,58 @@ impl ObscuraBridge {
       if (tag === 'footer') return 'contentinfo';
       return null;
     };
+    const transverseNodesCache = new WeakMap();
+    const transverseNodes = el => {
+      const cached = transverseNodesCache.get(el);
+      if (cached) return cached;
+      const nodes = Array.from(el.querySelectorAll('*')).map(n => ({
+        tag: n.tagName.toLowerCase(),
+        role: n.getAttribute('role') || '',
+        label: n.getAttribute('aria-label') || '',
+        text: Array.from(n.childNodes)
+          .filter(c => c.nodeType === 3)
+          .map(c => c.textContent)
+          .join(' ')
+      }));
+      transverseNodesCache.set(el, nodes);
+      return nodes;
+    };
+    const normalizeTransverse = value => (value || '').split(/\s+/).filter(Boolean).join(' ').toLowerCase();
+    const transverseHash = nodes => {
+      const canonical = nodes.map(n => [n.tag, n.role, n.label, n.text].map(normalizeTransverse).join('\t')).join('\n');
+      let hash = 0xcbf29ce484222325n;
+      for (const byte of new TextEncoder().encode(canonical)) {
+        hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
+      }
+      return `fnv1a64:${hash.toString(16).padStart(16, '0')}`;
+    };
     const transverse_landmarks = Array.from(document.querySelectorAll('header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"]'))
       .map(el => {
         const kind = transverseKind(el);
         if (!kind) return null;
-        const nodes = Array.from(el.querySelectorAll('*')).map(n => ({
-          tag: n.tagName.toLowerCase(),
-          role: n.getAttribute('role') || '',
-          label: n.getAttribute('aria-label') || '',
-          text: Array.from(n.childNodes)
-            .filter(c => c.nodeType === 3)
-            .map(c => c.textContent)
-            .join(' ')
-        }));
+        const nodes = transverseNodes(el);
         return { kind, nodes };
       })
       .filter(Boolean);
+    const targetEntry = Object.entries(globalThis.__rgaa_transverse_targets || {}).find(([url]) => {
+      try { return new URL(url).href === location.href; } catch (_) { return false; }
+    });
+    const transverse_targets = (targetEntry?.[1] || []).map(([id, selector]) => {
+      try {
+        if (typeof selector !== 'string' || selector.length > 256) return { id, landmarks: [] };
+        const matches = document.querySelectorAll(selector);
+        if (matches.length !== 1) return { id, landmarks: [] };
+        const landmarks = [];
+        for (let el = matches[0]; el; el = el.parentElement) {
+          const kind = transverseKind(el);
+          if (!kind) continue;
+          landmarks.push({ kind, hash: transverseHash(transverseNodes(el)) });
+        }
+        return { id, landmarks };
+      } catch (_) {
+        return { id, landmarks: [] };
+      }
+    });
     // Les sept porteurs d'alternative du critere RGAA 1.3 (tests 1.3.1 a 1.3.8).
     // On lit l'ATTRIBUT alt, jamais la propriete IDL `.alt` : elle n'est pas
     // implementee sous obscura 0.2.4 (`typeof img.alt === 'undefined'`, verifie sur
@@ -2730,9 +2793,56 @@ impl ObscuraBridge {
       headings, landmarks, tables, transverse_landmarks, images, iframes, media, links, navigation, forms,
       navigation_systems, navigation_positions, sitemap_access, search_access, nodes,
       texts:cssTexts, components, images_for_plugins:imageNodes, elements:colorElements,
-      documents:[{nodes:colorElements}], page });
+      documents:[{nodes:colorElements}], transverse_targets, page });
   })()
   "#
+    }
+
+    fn build_page_context_script_with_targets(
+        targets: &HashMap<String, Vec<(String, String)>>,
+    ) -> Result<String, String> {
+        let mut estimated_json_bytes = 2usize;
+        for (url, entries) in targets {
+            if entries.len() > MAX_TRANSVERSE_TARGETS_PER_PAGE {
+                return Err(format!(
+                    "too many transverse targets for one page: {} > {}",
+                    entries.len(),
+                    MAX_TRANSVERSE_TARGETS_PER_PAGE
+                ));
+            }
+            estimated_json_bytes = estimated_json_bytes
+                .saturating_add(url.len().saturating_mul(6))
+                .saturating_add(8);
+            for (id, selector) in entries {
+                if selector.len() > MAX_TRANSVERSE_SELECTOR_LEN {
+                    return Err(format!(
+                        "transverse target selector exceeds {} bytes",
+                        MAX_TRANSVERSE_SELECTOR_LEN
+                    ));
+                }
+                estimated_json_bytes = estimated_json_bytes
+                    .saturating_add(id.len().saturating_add(selector.len()).saturating_mul(6))
+                    .saturating_add(8);
+            }
+        }
+        if estimated_json_bytes > MAX_TRANSVERSE_TARGETS_JSON_BYTES {
+            return Err(format!(
+                "serialized transverse targets exceed {} bytes",
+                MAX_TRANSVERSE_TARGETS_JSON_BYTES
+            ));
+        }
+        let json = serde_json::to_string(targets)
+            .map_err(|error| format!("failed to serialize axe targets: {error}"))?;
+        if json.len() > MAX_TRANSVERSE_TARGETS_JSON_BYTES {
+            return Err(format!(
+                "serialized transverse targets exceed {} bytes",
+                MAX_TRANSVERSE_TARGETS_JSON_BYTES
+            ));
+        }
+        Ok(format!(
+            "globalThis.__rgaa_transverse_targets={json};\n{}",
+            Self::build_page_context_script()
+        ))
     }
 
     /// Send a CDP command (browser-level, no session) and get the result
@@ -3679,6 +3789,58 @@ mod tests {
             script.contains("querySelectorAll('*')"),
             "sous-arbre non décrit"
         );
+        assert!(script.contains("transverseNodesCache"));
+        assert!(script.contains("transverse_targets"));
+        assert!(script.contains("querySelectorAll(selector)"));
+        assert!(script.contains("matches.length !== 1"));
+    }
+
+    #[test]
+    fn target_selectors_are_json_encoded_before_page_script_evaluation() {
+        let targets = HashMap::from([(
+            "https://example.test/".to_string(),
+            vec![("0:0:0".to_string(), "img[alt=\"x\"]".to_string())],
+        )]);
+        let script = ObscuraBridge::build_page_context_script_with_targets(&targets).unwrap();
+        assert!(script.starts_with("globalThis.__rgaa_transverse_targets={"));
+        assert!(script.contains(r#""img[alt=\"x\"]""#));
+    }
+
+    #[test]
+    fn transverse_target_script_rejects_oversized_inputs() {
+        let too_many = HashMap::from([(
+            "https://example.test/".to_string(),
+            (0..=MAX_TRANSVERSE_TARGETS_PER_PAGE)
+                .map(|index| (index.to_string(), "img".to_string()))
+                .collect(),
+        )]);
+        assert!(ObscuraBridge::build_page_context_script_with_targets(&too_many).is_err());
+
+        let too_long = HashMap::from([(
+            "https://example.test/".to_string(),
+            vec![(
+                "0:0:0".to_string(),
+                "x".repeat(MAX_TRANSVERSE_SELECTOR_LEN + 1),
+            )],
+        )]);
+        assert!(ObscuraBridge::build_page_context_script_with_targets(&too_long).is_err());
+
+        let too_large: HashMap<_, _> = (0..100)
+            .map(|page| {
+                (
+                    format!("https://example.test/{page}"),
+                    (0..MAX_TRANSVERSE_TARGETS_PER_PAGE)
+                        .map(|index| {
+                            (
+                                format!("0:0:{index}"),
+                                "x".repeat(MAX_TRANSVERSE_SELECTOR_LEN),
+                            )
+                        })
+                        .collect(),
+                )
+            })
+            .collect();
+        assert!(ObscuraBridge::build_page_context_script_with_targets(&too_large).is_err());
     }
 
     /// Garde, et non test de comportement : `.alt` **n'est pas implémentée** comme

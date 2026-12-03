@@ -297,6 +297,18 @@ pub struct Violation {
     /// created before this field existed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nodes: Vec<serde_json::Value>,
+    /// One optional axe selector per affected node; absent on older bundles and
+    /// empty for mechanisms that do not expose DOM targets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<Option<ViolationTarget>>,
+}
+
+/// A unique axe target selector and the page it came from after transverse routing.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ViolationTarget {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_url: Option<String>,
+    pub selector: String,
 }
 
 /// Criteria whose statement is about an "ensemble de pages" (RGAA 12.1-12.5): they
@@ -471,6 +483,7 @@ mod tests {
         )?;
         assert_eq!(decoded.nodes_affected, 1);
         assert!(decoded.nodes.is_empty());
+        assert!(decoded.targets.is_empty());
         Ok(())
     }
 

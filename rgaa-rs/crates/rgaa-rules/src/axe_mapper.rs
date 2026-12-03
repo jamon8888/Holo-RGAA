@@ -152,6 +152,22 @@ impl AxeMapper {
                     } else {
                         Vec::new()
                     },
+                    targets: violation
+                        .nodes
+                        .iter()
+                        .map(|node| {
+                            let target = node.get("target")?.as_array()?;
+                            if target.len() != 1 {
+                                return None;
+                            }
+                            let selector = target[0].as_str()?.trim();
+                            (!selector.is_empty()).then(|| rgaa_core::ViolationTarget {
+                                // page_url is set when this target is routed transversely.
+                                page_url: None,
+                                selector: selector.to_owned(),
+                            })
+                        })
+                        .collect(),
                 });
             }
         }
@@ -434,6 +450,24 @@ mod tests {
         let r = results.get("3.3").expect("3.3 should be present");
         assert_eq!(r.status, CriterionStatus::Fail);
         assert!(!r.violations.is_empty());
+    }
+
+    #[test]
+    fn axe_targets_preserve_nodes_and_skip_ambiguous_selectors() {
+        let results = AxeMapper::map(
+            r#"[{"id":"image-alt","impact":"critical","description":"Missing alt","nodes":[
+                {"html":"<img>","target":["header img:nth-child(1)"]},
+                {"html":"<img>","target":["img:nth-child(2)","img:nth-child(3)"]}
+            ]}]"#,
+        )
+        .unwrap();
+        let targets = &results.get("1.1").unwrap().violations[0].targets;
+        assert_eq!(targets.len(), 2);
+        assert_eq!(
+            targets[0].as_ref().map(|target| target.selector.as_str()),
+            Some("header img:nth-child(1)")
+        );
+        assert!(targets[1].is_none());
     }
 
     #[test]

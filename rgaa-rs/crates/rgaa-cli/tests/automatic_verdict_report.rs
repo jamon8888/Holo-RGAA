@@ -253,6 +253,7 @@ fn deterministic_route_candidate(
             description: description.to_owned(),
             nodes_affected: 1,
             nodes: vec![],
+            targets: vec![],
         });
         debug_assert!(deterministic
             .tests

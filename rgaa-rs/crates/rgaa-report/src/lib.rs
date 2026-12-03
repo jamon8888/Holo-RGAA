@@ -160,20 +160,48 @@ pub fn compute_audit_metrics(pages: &[PageResult]) -> AuditMetrics {
 
     let criteria_per_page = RgaaCriteria::count();
     let tests_per_page = RgaaCatalog::all_test_keys().len();
-    let expected_criterion_pages = pages.len() * criteria_per_page;
-    let expected_tests = pages.len() * tests_per_page;
+    let transverse_page = pages
+        .iter()
+        .find(|page| page.url == rgaa_core::TRANSVERSE_PAGE_URL);
+    let real_pages: Vec<_> = pages
+        .iter()
+        .filter(|page| page.url != rgaa_core::TRANSVERSE_PAGE_URL)
+        .collect();
+    let expected_criterion_pages = real_pages.len() * criteria_per_page;
+    let expected_tests = real_pages.len() * tests_per_page;
     let known_tests: HashSet<(String, String)> = RgaaCatalog::all_test_keys().into_iter().collect();
+    let transverse_criteria: HashMap<_, _> = transverse_page.map_or_else(HashMap::new, |page| {
+        page.criteria
+            .iter()
+            .map(|criterion| (criterion.criterion_id.as_str(), criterion))
+            .collect()
+    });
     let mut automatic_slots = HashSet::new();
     let mut evidence_slots = HashSet::new();
     let mut site_statuses: HashMap<&str, Vec<Option<CriterionStatus>>> = HashMap::new();
     for criterion in RgaaCriteria::all() {
-        site_statuses.insert(criterion.id, Vec::with_capacity(pages.len()));
+        site_statuses.insert(criterion.id, Vec::with_capacity(real_pages.len()));
     }
 
-    for (page_index, page) in pages.iter().enumerate() {
+    for (page_index, page) in real_pages.iter().enumerate() {
         let mut seen_criteria = HashSet::new();
         let mut first_by_id = HashMap::new();
+        let transverse_references: HashSet<_> = page
+            .criteria
+            .iter()
+            .filter(|criterion| criterion.source == rgaa_core::TRANSVERSE_REFERENCE_SOURCE)
+            .map(|criterion| criterion.criterion_id.as_str())
+            .collect();
         for criterion in &page.criteria {
+            let Some(criterion) = (if criterion.source == rgaa_core::TRANSVERSE_REFERENCE_SOURCE {
+                transverse_criteria
+                    .get(criterion.criterion_id.as_str())
+                    .copied()
+            } else {
+                Some(criterion)
+            }) else {
+                continue;
+            };
             let known_criterion = RgaaCatalog::by_id(&criterion.criterion_id).is_some();
             if known_criterion && seen_criteria.insert(criterion.criterion_id.as_str()) {
                 first_by_id.insert(criterion.criterion_id.as_str(), criterion);
@@ -196,17 +224,27 @@ pub fn compute_audit_metrics(pages: &[PageResult]) -> AuditMetrics {
             }
         }
         for (criterion_id, statuses) in &mut site_statuses {
-            statuses.push(
-                first_by_id
-                    .get(criterion_id)
-                    .and_then(|c| verified_status_for(c)),
-            );
+            let page_status = first_by_id
+                .get(criterion_id)
+                .copied()
+                .and_then(verified_status_for);
+            let transverse_status = transverse_criteria
+                .get(*criterion_id)
+                .copied()
+                .and_then(verified_status_for);
+            statuses.push(if transverse_references.contains(criterion_id) {
+                transverse_status
+            } else if transverse_criteria.contains_key(criterion_id) {
+                combine_transverse_status(page_status, transverse_status)
+            } else {
+                page_status
+            });
         }
     }
 
     let automatic_verdicts = automatic_slots.len().min(expected_criterion_pages);
     let tests_with_non_model_evidence = evidence_slots.len().min(expected_tests);
-    let verified = site_verified_counts(&site_statuses, pages.len());
+    let verified = site_verified_counts(&site_statuses, real_pages.len());
     AuditMetrics {
         expected_criterion_pages,
         automatic_verdicts,
@@ -218,6 +256,28 @@ pub fn compute_audit_metrics(pages: &[PageResult]) -> AuditMetrics {
         tests_with_non_model_evidence,
         test_evidence_coverage_percent: percentage(tests_with_non_model_evidence, expected_tests),
         verified_compliance_percent: percentage(verified.0, verified.0 + verified.1),
+    }
+}
+
+fn combine_transverse_status(
+    page: Option<CriterionStatus>,
+    transverse: Option<CriterionStatus>,
+) -> Option<CriterionStatus> {
+    if page == Some(CriterionStatus::Fail) || transverse == Some(CriterionStatus::Fail) {
+        return Some(CriterionStatus::Fail);
+    }
+    match (page, transverse) {
+        (
+            Some(CriterionStatus::Pass),
+            Some(CriterionStatus::Pass | CriterionStatus::NotApplicable),
+        )
+        | (Some(CriterionStatus::NotApplicable), Some(CriterionStatus::Pass)) => {
+            Some(CriterionStatus::Pass)
+        }
+        (Some(CriterionStatus::NotApplicable), Some(CriterionStatus::NotApplicable)) => {
+            Some(CriterionStatus::NotApplicable)
+        }
+        _ => None,
     }
 }
 
@@ -674,6 +734,134 @@ mod tests {
         assert_eq!(metrics.expected_tests, 516);
         assert_eq!(metrics.tests_with_non_model_evidence, 1);
         assert_eq!(metrics.test_evidence_coverage_percent, 100.0 / 516.0);
+    }
+
+    #[test]
+    fn transverse_decision_supplies_the_origin_reference_slots() {
+        let mut first = assessment_page("https://example.test/1");
+        let mut second = assessment_page("https://example.test/2");
+        let mut transverse = assessment_page(rgaa_core::TRANSVERSE_PAGE_URL);
+        for page in [&mut first, &mut second] {
+            let reference = page
+                .criteria
+                .iter_mut()
+                .find(|criterion| criterion.criterion_id == "1.1")
+                .unwrap();
+            reference.status = CriterionStatus::NeedsReview;
+            reference.source = rgaa_core::TRANSVERSE_REFERENCE_SOURCE.into();
+            reference.automated_verdict = None;
+            reference.review_required = false;
+        }
+        let decision = transverse
+            .criteria
+            .iter_mut()
+            .find(|criterion| criterion.criterion_id == "1.1")
+            .unwrap();
+        decision.status = CriterionStatus::Pass;
+        decision.source = "axe-core".into();
+        decision.review_required = false;
+        decision.evidence = vec![rgaa_core::EvidenceRef::new("dom", "sha256:transverse")];
+
+        let metrics = compute_audit_metrics(&[first, second, transverse]);
+        assert_eq!(metrics.verified_compliance_percent, 100.0);
+        assert_eq!(metrics.expected_criterion_pages, 212);
+        assert_eq!(metrics.expected_tests, 516);
+        assert_eq!(metrics.automatic_verdicts, 212);
+    }
+
+    #[test]
+    fn sparse_transverse_page_does_not_add_missing_metric_slots() {
+        let passing_page = |url: &str| PageResult {
+            url: url.into(),
+            title: None,
+            criteria: RgaaCriteria::all()
+                .iter()
+                .map(|entry| {
+                    let mut criterion = result(entry.id, CriterionStatus::Pass);
+                    criterion.classification = entry.classification;
+                    criterion.source = "axe-core".into();
+                    criterion.automated_verdict = Some(AutomatedVerdict::Pass);
+                    criterion.review_required = false;
+                    criterion.evidence = vec![rgaa_core::EvidenceRef::new("dom", "sha256:pass")];
+                    if criterion.classification == Classification::Manuel {
+                        criterion.review_events.push(ReviewEvent {
+                            status: CriterionStatus::Pass,
+                            author: "auditor".into(),
+                            reviewed_at: "2026-12-03T10:00:00Z".into(),
+                            reason: "manual criterion reviewed".into(),
+                            evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:review")],
+                        });
+                    }
+                    criterion
+                })
+                .collect(),
+            compliance_rate: 100.0,
+            crawl_depth: 0,
+        };
+        let mut first = passing_page("https://example.test/1");
+        let mut second = passing_page("https://example.test/2");
+        for page in [&mut first, &mut second].into_iter().skip(1) {
+            let reference = page
+                .criteria
+                .iter_mut()
+                .find(|criterion| criterion.criterion_id == "1.1")
+                .unwrap();
+            reference.status = CriterionStatus::NeedsReview;
+            reference.source = rgaa_core::TRANSVERSE_REFERENCE_SOURCE.into();
+            reference.automated_verdict = None;
+            reference.review_required = false;
+            reference.evidence.clear();
+            reference.review_events.clear();
+        }
+        let mut decision = result("1.1", CriterionStatus::Fail);
+        decision.source = "axe-core".into();
+        decision.automated_verdict = Some(AutomatedVerdict::Fail);
+        decision.review_events.push(ReviewEvent {
+            status: CriterionStatus::Fail,
+            author: "auditor".into(),
+            reviewed_at: "2026-12-03T10:00:00Z".into(),
+            reason: "shared header failure confirmed".into(),
+            evidence: vec![rgaa_core::EvidenceRef::new("dom", "sha256:header")],
+        });
+        let transverse = PageResult {
+            url: rgaa_core::TRANSVERSE_PAGE_URL.into(),
+            title: None,
+            criteria: vec![decision],
+            compliance_rate: 0.0,
+            crawl_depth: 0,
+        };
+
+        let metrics = compute_audit_metrics(&[first, second, transverse]);
+        assert_eq!(metrics.expected_criterion_pages, 212);
+        assert_eq!(metrics.expected_tests, 516);
+        assert_eq!(metrics.automatic_verdicts, 212);
+        assert!((metrics.verified_compliance_percent - (105.0 / 106.0 * 100.0)).abs() < 0.0001);
+    }
+
+    #[test]
+    fn transverse_status_combines_with_local_status_using_ara_rules() {
+        assert_eq!(
+            combine_transverse_status(
+                Some(CriterionStatus::Pass),
+                Some(CriterionStatus::NotApplicable)
+            ),
+            Some(CriterionStatus::Pass)
+        );
+        assert_eq!(
+            combine_transverse_status(
+                Some(CriterionStatus::NotApplicable),
+                Some(CriterionStatus::NotApplicable)
+            ),
+            Some(CriterionStatus::NotApplicable)
+        );
+        assert_eq!(
+            combine_transverse_status(Some(CriterionStatus::Pass), Some(CriterionStatus::Fail)),
+            Some(CriterionStatus::Fail)
+        );
+        assert_eq!(
+            combine_transverse_status(Some(CriterionStatus::Pass), None),
+            None
+        );
     }
 
     #[test]

@@ -21,7 +21,7 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
-      - uses: alibaba/open-code-review@v1.14.1
+      - uses: alibaba/open-code-review@284ff013f0705ae6cac4c8dfbffa2f2551886d56 # v1.14.1
         with:
           llm_url: https://integrate.api.nvidia.com/v1
           llm_auth_token: ${{ secrets.NVIDIA_API_KEY }}

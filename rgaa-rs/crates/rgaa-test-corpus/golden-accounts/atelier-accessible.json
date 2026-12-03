@@ -1,0 +1,15 @@
+{
+  "account_id": "atelier-accessible",
+  "site": "https://atelier.example",
+  "cases": [
+    {
+      "case_id": "image-alt-manquant",
+      "criterion_id": "1.1",
+      "prompt": "golden:atelier-accessible:1.1",
+      "expected_verdict": "fail",
+      "fixture": "1.1-image-alt-fail.html",
+      "available_evidence": ["rgaa:1.1.1"],
+      "cited_evidence": ["rgaa:1.1.1"]
+    }
+  ]
+}

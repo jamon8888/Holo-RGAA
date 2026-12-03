@@ -1,9 +1,155 @@
 pub mod e2e;
 
-use rgaa_core::Classification;
+use rgaa_holo::{Cassette, CassetteBackend, LlmBackend};
 use serde::Deserialize;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// A compact golden-account dataset replayable without a live model.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoldenAccount {
+    pub account_id: String,
+    pub site: String,
+    pub cases: Vec<GoldenCase>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoldenCase {
+    pub case_id: String,
+    pub criterion_id: String,
+    pub prompt: String,
+    pub expected_verdict: ExpectedVerdict,
+    pub fixture: String,
+    pub available_evidence: Vec<String>,
+    pub cited_evidence: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum GoldenVerdict {
+    Pass,
+    Fail,
+    NotApplicable,
+}
+
+/// Replays one golden account through the cassette-only LLM backend and checks
+/// evidence references, corpus fixtures, and expected verdicts as hard errors.
+///
+/// # Errors
+/// Returns an error for malformed data, missing evidence/fixtures/cassette
+/// entries, or any verdict that differs from its expected value.
+pub async fn run_golden_account(
+    account_json: &str,
+    cassette_json: &str,
+    criteria_dir: &Path,
+) -> Result<GoldenReport, String> {
+    let account: GoldenAccount = serde_json::from_str(account_json)
+        .map_err(|error| format!("invalid golden account: {error}"))?;
+    if account.account_id.trim().is_empty()
+        || account.site.trim().is_empty()
+        || account.cases.is_empty()
+    {
+        return Err("golden account requires an id, site, and at least one case".into());
+    }
+    let cassette = Cassette::from_json(cassette_json).map_err(|error| error.to_string())?;
+    let backend = CassetteBackend::new("cassette", "recorded", cassette);
+    let mut results = Vec::with_capacity(account.cases.len());
+    for case in account.cases {
+        let fixture = Path::new(&case.fixture);
+        if fixture.is_absolute()
+            || fixture.components().count() != 1
+            || fixture.extension().and_then(|ext| ext.to_str()) != Some("html")
+        {
+            return Err(format!(
+                "{}: fixture must be an HTML filename",
+                case.case_id
+            ));
+        }
+        let fixture_path: PathBuf = criteria_dir.join(fixture);
+        let expected_prefix = format!("{}-", case.criterion_id);
+        if !fixture
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(&expected_prefix))
+        {
+            return Err(format!(
+                "{}: fixture belongs to a different criterion",
+                case.case_id
+            ));
+        }
+        if !fixture_path.is_file() {
+            return Err(format!(
+                "{}: fixture does not exist: {}",
+                case.case_id, case.fixture
+            ));
+        }
+        for evidence_id in &case.available_evidence {
+            let test_id = evidence_id.strip_prefix("rgaa:").unwrap_or(evidence_id);
+            if rgaa_core::RgaaMethodologies::get(test_id).is_none() {
+                return Err(format!(
+                    "{}: evidence does not exist in the RGAA catalog: {evidence_id}",
+                    case.case_id
+                ));
+            }
+        }
+        let evidence: HashSet<&str> = case.available_evidence.iter().map(String::as_str).collect();
+        for citation in &case.cited_evidence {
+            if !evidence.contains(citation.as_str()) {
+                return Err(format!(
+                    "{}: cited evidence does not exist: {citation}",
+                    case.case_id
+                ));
+            }
+        }
+        let response = backend
+            .evaluate(&case.prompt)
+            .await
+            .map_err(|error| format!("{}: {error}", case.case_id))?;
+        let actual = match response.verdict.as_str() {
+            "pass" | "conforme" => GoldenVerdict::Pass,
+            "fail" | "non_conforme" => GoldenVerdict::Fail,
+            "na" | "non_applicable" => GoldenVerdict::NotApplicable,
+            other => return Err(format!("{}: unknown verdict {other:?}", case.case_id)),
+        };
+        let expected = match case.expected_verdict {
+            ExpectedVerdict::Pass => GoldenVerdict::Pass,
+            ExpectedVerdict::Fail => GoldenVerdict::Fail,
+            ExpectedVerdict::NotApplicable => GoldenVerdict::NotApplicable,
+        };
+        if actual != expected {
+            return Err(format!(
+                "{}: expected {expected:?}, got {actual:?}",
+                case.case_id
+            ));
+        }
+        results.push(GoldenCaseResult {
+            case_id: case.case_id,
+            criterion_id: case.criterion_id,
+            verdict: actual,
+        });
+    }
+    Ok(GoldenReport {
+        account_id: account.account_id,
+        results,
+    })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct GoldenCaseResult {
+    pub case_id: String,
+    pub criterion_id: String,
+    pub verdict: GoldenVerdict,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct GoldenReport {
+    pub account_id: String,
+    pub results: Vec<GoldenCaseResult>,
+}
+
+use rgaa_core::Classification;
 
 /// Versioned, explicitly annotated examples used to evaluate model estimates.
 #[derive(Debug, Clone, Deserialize)]

@@ -1,0 +1,14 @@
+{
+  "entries": [
+    {
+      "prompt_fingerprint": "rgaa-cassette-v1-6887f53936bcc9fb",
+      "response": {
+        "verdict": "fail",
+        "confidence": 0.98,
+        "justification": "La fixture contient une image informative sans alternative textuelle."
+      },
+      "duration_ms": 180,
+      "tokens": 96
+    }
+  ]
+}

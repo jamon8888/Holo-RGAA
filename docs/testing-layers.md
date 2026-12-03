@@ -8,16 +8,32 @@ Ce qui tourne, où, et ce que chaque couche prouve — ou ne prouve pas.
 | Harnais DOM des sondes JS | `Probe harness (DOM, sans navigateur)` | Node 20 | oui |
 | E2E navigateur | `E2E (navigateur)` | binaire Obscura 0.2.4 | oui |
 | E2E du crawler | `E2E (spider, serveur local)` | — (serveur HTTP local) | oui |
+| Rejeu des comptes dorés | `rgaa-test-corpus/tests/golden_replay.rs` | cassette versionnée, zéro réseau / clé LLM | oui |
 | E2E pipeline complet | `E2E (agent + orchestrator…)` | Obscura **+ clé LLM** | **non** |
 
-Les quatre premières sont inconditionnelles : aucune variable de dépôt, aucun
+Les cinq premières sont inconditionnelles : aucune variable de dépôt, aucun
 secret à provisionner.
 
-La cinquième reste conditionnée à `vars.MYIA_E2E_ENABLED == 'true'` et au secret
+L'E2E pipeline complet reste conditionné à `vars.MYIA_E2E_ENABLED == 'true'` et au secret
 `MYIA_API_KEY`, ni l'un ni l'autre défini à ce jour. Ses deux tests
 (`full_audit`, `obscura_audit`) traversent le pipeline complet et ont réellement
 besoin d'une clé LLM : **ils ne sont donc pas vérifiés**, et ne le seront pas
 avant que la variable et le secret existent.
+
+### Rejeu des comptes dorés (cassette, sans réseau)
+
+Le runner public `rgaa_test_corpus::run_golden_account` charge le compte doré
+`atelier-accessible`, rejoue son prompt via `CassetteBackend` (aucun client HTTP
+ni repli vers un fournisseur), puis fait échouer le test si une preuve citée
+est absente, si la fixture manque ou si le verdict diffère de l'attendu.
+Lancer cette vérification seule depuis `rgaa-rs` :
+
+```bash
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test -p rgaa-test-corpus --test golden_replay
+```
+
+Le test négatif retire volontairement une preuve du compte et exige que le
+runner renvoie une erreur, ce qui vérifie que l'invariant peut faire échouer CI.
 
 `fixture_classification` (`rgaa-orchestrator`) vivait aussi dans ce job, sans
 avoir besoin de clé : il ne lit qu'Obscura et le CDN d'axe-core. Il classe sous

@@ -93,11 +93,20 @@ impl AnalyzeRequest {
                     .iter()
                     .map(|cookie| rgaa_obscura::CookieReference::from(cookie.clone()))
                     .collect(),
-                screenshot: config
-                    .screenshot
-                    .clone()
-                    .map(Into::into)
-                    .unwrap_or_default(),
+                screenshot: match &config.screenshot {
+                    Some(screenshot) => {
+                        let mut screenshot = screenshot.clone();
+                        if let Some(path) = screenshot.save_to.as_deref() {
+                            screenshot.save_to = Some(
+                                crate::tools::path_guard::output_file_path(path)?
+                                    .to_string_lossy()
+                                    .into_owned(),
+                            );
+                        }
+                        screenshot.into()
+                    }
+                    None => Default::default(),
+                },
                 advanced_rule_policy: config
                     .advanced_rules
                     .as_ref()

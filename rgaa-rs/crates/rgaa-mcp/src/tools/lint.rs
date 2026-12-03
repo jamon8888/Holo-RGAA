@@ -68,12 +68,23 @@ impl LintStaticRequest {
                  half source-mapped",
             ));
         }
-        let config_path = self.config_path.as_ref().map(PathBuf::from);
+        for source in &self.sources {
+            super::path_guard::validate_inline_document(&source.path, &source.content)?;
+        }
+        let config_path = self
+            .config_path
+            .as_deref()
+            .map(super::path_guard::file_path)
+            .transpose()?;
         let options = LintOptions::resolve(self.profile, config_path.as_deref())
             .map_err(|error| McpFailure::invalid(error.to_string()))?;
 
         if !self.source_files.is_empty() {
-            let paths: Vec<PathBuf> = self.source_files.iter().map(PathBuf::from).collect();
+            let paths: Vec<PathBuf> = self
+                .source_files
+                .iter()
+                .map(|path| super::path_guard::document_path(path))
+                .collect::<Result<_, _>>()?;
             return rgaa_linter::lint_paths(&paths, &options)
                 .map_err(|error| McpFailure::invalid(error.to_string()));
         }

@@ -8176,6 +8176,7 @@ dependencies = [
  "clap",
  "dotenvy",
  "futures",
+ "getrandom 0.2.17",
  "indexmap 2.14.2",
  "reqwest 0.12.28",
  "rgaa-agent",

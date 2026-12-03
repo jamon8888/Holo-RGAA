@@ -1,4 +1,3 @@
-use std::io::Read;
 use std::path::PathBuf;
 
 use rgaa_remediation::{ApprovalKey, PatchProposal};
@@ -29,7 +28,7 @@ fn key_path() -> Result<PathBuf, CliError> {
     }
     rgaa_license::LicenseCache::default_dir()
         .map(|d| d.join("approval.key"))
-        .ok_or_else(|| CliError::execution("no config directory: set RGAA_APPROVAL_KEY_FILE"))
+        .ok_or_else(|| CliError::execution("no config directory: set RGAA_APPROVAL_KEY_FILE to a private file path, e.g. /secure/rgaa-approval.key"))
 }
 
 /// Loads the reviewer's key, creating it (32 random bytes, mode 0600) on first use.
@@ -46,15 +45,15 @@ fn load_or_create_key(path: &std::path::Path) -> Result<ApprovalKey, CliError> {
         return Ok(ApprovalKey::new(bytes));
     }
     let mut bytes = vec![0u8; 32];
-    // shortcut: unix-only randomness (/dev/urandom); add a `getrandom` dependency for Windows support.
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut bytes))
-        .map_err(io)?;
+    getrandom::getrandom(&mut bytes)
+        .map_err(|e| CliError::execution(format!("no randomness: {e}")))?;
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(io)?;
     }
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
+    // shortcut: the owner-only mode is unix-only; on Windows the file inherits the profile's ACL
+    // (user-private by default). Set an explicit ACL if the key must live outside the profile.
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -65,6 +64,9 @@ fn load_or_create_key(path: &std::path::Path) -> Result<ApprovalKey, CliError> {
 }
 
 pub fn run(args: ApproveArgs) -> Result<i32, CliError> {
+    if args.proposal.trim().is_empty() {
+        return Err(CliError::invalid_input("proposal id must not be empty"));
+    }
     if !args.hash.starts_with("rgaa-proposal-v2-") {
         return Err(CliError::invalid_input(
             "hash must be a v2 proposal hash (rgaa-proposal-v2-...)",

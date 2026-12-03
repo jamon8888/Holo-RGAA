@@ -6,10 +6,13 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+hmac = "0.12"
 indexmap = { workspace = true }
 rgaa-core = { path = "../rgaa-core" }
 schemars = { workspace = true }
 serde = { workspace = true }
+sha2 = "0.10"
+subtle = "2"
 thiserror = "2"
 
 [dev-dependencies]

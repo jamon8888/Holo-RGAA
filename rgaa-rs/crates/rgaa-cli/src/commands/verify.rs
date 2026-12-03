@@ -92,12 +92,11 @@ fn render_outcomes(outcomes: &[RemediationOutcome]) -> String {
             RemediationOutcome::Ok(guidance) => {
                 let approval = format!("{:?}", guidance.proposal.approval_state());
                 lines.push_str(&format!(
-                    "OK {}\n  proposal={}\n  hash={}\n  approval={}\n  token={}\n",
+                    "OK {}\n  proposal={}\n  hash={}\n  approval={}\n",
                     guidance.issue_id,
                     guidance.proposal.proposal_id,
                     guidance.proposal.proposal_hash,
                     approval,
-                    guidance.proposal.approval_token(),
                 ));
             }
             RemediationOutcome::Error(error) => {
@@ -145,7 +144,8 @@ mod tests {
             .iter()
             .all(|o| matches!(o, RemediationOutcome::Ok(_))));
         let rendered = render_outcomes(&outcomes);
-        assert!(rendered.contains("rgaa-approval-v1-"));
+        // The reviewer gets the token from `approve`, not from this output.
+        assert!(!rendered.contains("token"));
         assert!(rendered.contains("Required"));
     }
 }

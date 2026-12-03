@@ -1,0 +1,124 @@
+use std::path::PathBuf;
+
+use rgaa_remediation::{ApprovalKey, PatchProposal};
+
+use crate::commands::{write_output, CommonArgs};
+use crate::CliError;
+
+/// Environment variable that overrides where the approval key lives.
+const KEY_FILE_ENV: &str = "RGAA_APPROVAL_KEY_FILE";
+
+/// Arguments for `approve`: the human step that turns a proposal into an approval token.
+#[derive(Debug, clap::Args)]
+pub struct ApproveArgs {
+    /// Shared CLI options.
+    #[clap(flatten)]
+    pub common: CommonArgs,
+    /// Proposal id, as printed by `verify`.
+    #[clap(long)]
+    pub proposal: String,
+    /// Proposal hash, as printed by `verify` (checked: the hash must look like one).
+    #[clap(long)]
+    pub hash: String,
+}
+
+fn key_path() -> Result<PathBuf, CliError> {
+    if let Some(p) = std::env::var_os(KEY_FILE_ENV).filter(|p| !p.is_empty()) {
+        return Ok(PathBuf::from(p));
+    }
+    rgaa_license::LicenseCache::default_dir()
+        .map(|d| d.join("approval.key"))
+        .ok_or_else(|| CliError::execution("no config directory: set RGAA_APPROVAL_KEY_FILE to a private file path, e.g. ~/.config/rgaa/approval.key"))
+}
+
+/// Loads the reviewer's key, creating it (32 random bytes, mode 0600) on first use.
+fn load_or_create_key(path: &std::path::Path) -> Result<ApprovalKey, CliError> {
+    let io = |e: std::io::Error| CliError::execution(format!("{}: {e}", path.display()));
+    if path.exists() {
+        let bytes = std::fs::read(path).map_err(io)?;
+        if bytes.len() < 32 {
+            return Err(CliError::execution(format!(
+                "{}: key too short",
+                path.display()
+            )));
+        }
+        return Ok(ApprovalKey::new(bytes));
+    }
+    let mut bytes = vec![0u8; 32];
+    getrandom::getrandom(&mut bytes)
+        .map_err(|e| CliError::execution(format!("no randomness: {e}")))?;
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(io)?;
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    // shortcut: the owner-only mode is unix-only; on Windows the file inherits the profile's ACL
+    // (user-private by default). Set an explicit ACL if the key must live outside the profile.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    std::io::Write::write_all(&mut opts.open(path).map_err(io)?, &bytes).map_err(io)?;
+    Ok(ApprovalKey::new(bytes))
+}
+
+pub fn run(args: ApproveArgs) -> Result<i32, CliError> {
+    if args.proposal.trim().is_empty() {
+        return Err(CliError::invalid_input("proposal id must not be empty"));
+    }
+    if !args.hash.starts_with("rgaa-proposal-v2-") {
+        return Err(CliError::invalid_input(
+            "hash must be a v2 proposal hash (rgaa-proposal-v2-...)",
+        ));
+    }
+    let key = load_or_create_key(&key_path()?)?;
+    let token = token_for(&args.proposal, &args.hash, &key);
+    write_output(&args.common.output, &format!("token={token}\n"))?;
+    Ok(0)
+}
+
+fn token_for(proposal_id: &str, proposal_hash: &str, key: &ApprovalKey) -> String {
+    PatchProposal::token_for(proposal_id, proposal_hash, key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_is_created_once_and_private() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("approval.key");
+        let a = load_or_create_key(&path).unwrap();
+        let b = load_or_create_key(&path).unwrap();
+        assert_eq!(a, b);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+    }
+
+    #[test]
+    fn token_matches_the_library_token() {
+        let p = PatchProposal::new(
+            "p",
+            vec!["f".into()],
+            "d",
+            vec!["x".into()],
+            "w",
+            vec![],
+            vec![],
+            "e",
+        );
+        let key = ApprovalKey::new(vec![7u8; 32]);
+        assert_eq!(
+            token_for(&p.proposal_id, &p.proposal_hash, &key),
+            p.approval_token(&key)
+        );
+    }
+}

@@ -1,4 +1,5 @@
 pub mod analyze;
+pub mod approve;
 #[cfg(feature = "dev-explore")]
 pub mod explore;
 pub mod export;
@@ -43,6 +44,8 @@ pub enum AuditCommand {
     Analyze(analyze::AnalyzeArgs),
     /// Run a guided accessibility test.
     Igt(igt::IgtArgs),
+    /// Turn a proposal id and hash into an approval token (the human reviewer's step).
+    Approve(approve::ApproveArgs),
     /// Verify remediation proposals.
     Verify(verify::VerifyArgs),
     /// Render an audit bundle as a report.
@@ -60,6 +63,7 @@ impl AuditCommand {
         match self {
             AuditCommand::Analyze(args) => &args.common,
             AuditCommand::Igt(args) => &args.common,
+            AuditCommand::Approve(args) => &args.common,
             AuditCommand::Verify(args) => &args.common,
             AuditCommand::Report(args) => &args.common,
             AuditCommand::Review(args) => &args.common,
@@ -90,6 +94,7 @@ pub async fn dispatch(command: AuditCommand) -> Result<i32, crate::CliError> {
     match command {
         AuditCommand::Analyze(args) => analyze::run(args).await,
         AuditCommand::Igt(args) => igt::run(args).await,
+        AuditCommand::Approve(args) => approve::run(args),
         AuditCommand::Verify(args) => verify::run(args),
         AuditCommand::Report(args) => report::run(args),
         AuditCommand::Review(args) => review::run(args),

@@ -14,6 +14,11 @@ pub fn generate_html_report(bundle: &AuditBundle) -> String {
         &bundle.audit_id,
         &bundle.url,
         bundle.config.audit_type,
+        bundle
+            .navigateur_audit
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or("navigateur non enregistré"),
     );
     write_html_summary(&mut html, bundle);
     write_html_stats(&mut html, &bundle.summary);
@@ -24,7 +29,13 @@ pub fn generate_html_report(bundle: &AuditBundle) -> String {
     html
 }
 
-fn write_html_header(html: &mut String, audit_id: &str, url: &str, audit_type: AuditType) {
+fn write_html_header(
+    html: &mut String,
+    audit_id: &str,
+    url: &str,
+    audit_type: AuditType,
+    navigateur: &str,
+) {
     let _ = writeln!(
         html,
         r#"<!DOCTYPE html>
@@ -76,6 +87,7 @@ fn write_html_header(html: &mut String, audit_id: &str, url: &str, audit_type: A
             <h1>RGAA Audit Report</h1>
             <p class="meta">ID: {} | URL: {}</p>
             <p class="meta">Type d'audit : {} ({} critères){}</p>
+            <p class="meta">Navigateur : {}</p>
         </header>"#,
         audit_id,
         audit_id,
@@ -84,7 +96,8 @@ fn write_html_header(html: &mut String, audit_id: &str, url: &str, audit_type: A
         audit_type.count(),
         audit_type
             .partial_notice()
-            .map_or_else(String::new, |notice| format!(" — {notice}"))
+            .map_or_else(String::new, |notice| format!(" — {notice}")),
+        escape_html(navigateur)
     );
 }
 

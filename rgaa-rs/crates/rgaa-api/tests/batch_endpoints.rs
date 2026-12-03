@@ -24,6 +24,7 @@ use std::time::Duration;
 fn audit(url: &str, taux: f64) -> AuditResult {
     AuditResult {
         audit_id: format!("audit-for-{url}"),
+        navigateur_audit: None,
         url: url.to_string(),
         pages: vec![],
         site_criteria: Vec::new(),

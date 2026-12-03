@@ -179,6 +179,7 @@ mod tests {
     fn audit(pages: Vec<PageResult>) -> AuditResult {
         AuditResult {
             audit_id: "audit-test".into(),
+            navigateur_audit: None,
             audit_type: AuditType::Complet,
             url: "https://example.test".into(),
             pages,

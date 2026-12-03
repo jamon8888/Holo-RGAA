@@ -104,6 +104,7 @@ async fn union_schema_supports_every_live_api_path() {
 fn sample_audit_result(audit_id: &str) -> AuditResult {
     AuditResult {
         audit_id: audit_id.to_string(),
+        navigateur_audit: None,
         url: "https://example.test".to_string(),
         pages: vec![PageResult {
             url: "https://example.test".to_string(),

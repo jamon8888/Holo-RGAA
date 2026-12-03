@@ -334,6 +334,7 @@ impl From<String> for StartFailure {
 
 pub struct ObscuraBridge {
     binary_path: String,
+    verified_version: Option<String>,
     server_port: u16,
     /// True when `server_port` was allocated by [`with_ephemeral_port`](Self::with_ephemeral_port):
     /// the port is then this bridge's alone, so any listener already on it is foreign.
@@ -353,12 +354,19 @@ impl ObscuraBridge {
     pub fn binary_path(&self) -> &str {
         &self.binary_path
     }
+
+    /// Returns the exact version checked before this bridge started its server.
+    #[must_use]
+    pub fn verified_version(&self) -> Option<&str> {
+        self.verified_version.as_deref()
+    }
 }
 
 impl Clone for ObscuraBridge {
     fn clone(&self) -> Self {
         Self {
             binary_path: self.binary_path.clone(),
+            verified_version: self.verified_version.clone(),
             server_port: self.server_port,
             owns_port: self.owns_port,
             server_process: std::sync::Mutex::new(None), // Don't clone the child process
@@ -393,6 +401,7 @@ impl ObscuraBridge {
     pub fn new() -> Self {
         Self {
             binary_path: "obscura".to_string(),
+            verified_version: None,
             server_port: 9222,
             owns_port: false,
             server_process: std::sync::Mutex::new(None),
@@ -404,6 +413,7 @@ impl ObscuraBridge {
     pub fn with_binary_path(path: String) -> Self {
         Self {
             binary_path: path,
+            verified_version: None,
             server_port: 9222,
             owns_port: false,
             server_process: std::sync::Mutex::new(None),
@@ -432,6 +442,7 @@ impl ObscuraBridge {
     pub fn handle(&self) -> Self {
         Self {
             binary_path: self.binary_path.clone(),
+            verified_version: self.verified_version.clone(),
             server_port: self.server_port,
             owns_port: self.owns_port,
             server_process: std::sync::Mutex::new(None),
@@ -1104,6 +1115,7 @@ impl ObscuraBridge {
 
     /// One attempt at [`start_server`](Self::start_server) on the current port.
     async fn start_server_once(&mut self) -> Result<(), StartFailure> {
+        self.verified_version = None;
         // A port this bridge allocated for itself (`with_ephemeral_port`) is its
         // alone, so anything already listening on it is foreign: refuse, before
         // spawning, rather than attach to a server we do not own.
@@ -1130,9 +1142,12 @@ impl ObscuraBridge {
         // Compare the `name`/`version` tokens exactly (not a substring match):
         // a binary reporting e.g. "obscura 0.2.40" must not pass as a match
         // for the pinned "obscura 0.2.4" just because it shares the prefix.
-        let mut reported = version.split_whitespace();
-        let mut pinned = OBSCURA_PINNED_VERSION.split_whitespace();
-        if (reported.next(), reported.next()) != (pinned.next(), pinned.next()) {
+        let identity = version
+            .split_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ");
+        if identity != OBSCURA_PINNED_VERSION {
             return Err(StartFailure::Fatal(format!(
                 "obscura version mismatch: got '{version}', want '{OBSCURA_PINNED_VERSION}' (binary: {})",
                 self.binary_path
@@ -1219,6 +1234,8 @@ impl ObscuraBridge {
         let ready = self.await_server_ready(&version, workers).await;
         if ready.is_err() {
             self.stop_server().await;
+        } else {
+            self.verified_version = Some(identity);
         }
         ready
     }

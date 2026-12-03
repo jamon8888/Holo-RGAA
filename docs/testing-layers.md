@@ -8,10 +8,10 @@ Ce qui tourne, où, et ce que chaque couche prouve — ou ne prouve pas.
 | Harnais DOM des sondes JS | `Probe harness (DOM, sans navigateur)` | Node 20 | oui |
 | E2E navigateur | `E2E (navigateur)` | binaire Obscura 0.2.4 | oui |
 | E2E du crawler | `E2E (spider, serveur local)` | — (serveur HTTP local) | oui |
-| Rejeu des comptes dorés | `rgaa-test-corpus/tests/golden_replay.rs` | cassette versionnée, zéro réseau / clé LLM | oui |
+| Contrôle des comptes dorés | `rgaa-orchestrator/tests/fixture_classification.rs` | Obscura 0.2.4 + CDN axe-core, cassette, sans clé LLM | oui |
 | E2E pipeline complet | `E2E (agent + orchestrator…)` | Obscura **+ clé LLM** | **non** |
 
-Les cinq premières sont inconditionnelles : aucune variable de dépôt, aucun
+Les quatre premières sont inconditionnelles : aucune variable de dépôt, aucun
 secret à provisionner.
 
 L'E2E pipeline complet reste conditionné à `vars.MYIA_E2E_ENABLED == 'true'` et au secret
@@ -20,20 +20,27 @@ L'E2E pipeline complet reste conditionné à `vars.MYIA_E2E_ENABLED == 'true'` e
 besoin d'une clé LLM : **ils ne sont donc pas vérifiés**, et ne le seront pas
 avant que la variable et le secret existent.
 
-### Rejeu des comptes dorés (cassette, sans réseau)
+### Contrôle des comptes dorés (rejeu sans modèle, classification avec navigateur)
 
-Le runner public `rgaa_test_corpus::run_golden_account` charge le compte doré
-`atelier-accessible`, rejoue son prompt via `CassetteBackend` (aucun client HTTP
-ni repli vers un fournisseur), puis fait échouer le test si une preuve citée
-est absente, si la fixture manque ou si le verdict diffère de l'attendu.
-Lancer cette vérification seule depuis `rgaa-rs` :
+Le contrôle charge le compte doré `atelier-accessible`, rejoue sa réponse via
+`CassetteBackend`, puis la fait passer par `HoloClient::extract_json`,
+`rgaa_agent::verify::map_verdict` et `rgaa_orchestrator::merge_candidates`.
+Il classifie aussi la fixture HTML réelle sous Obscura et axe-core : le test
+vérifie que la règle axe détecte l'image sans alternative et que la fusion
+déterministe conserve `Fail` face à la réponse enregistrée volontairement
+contradictoire (`Pass`). Le test négatif garde le contrôle des preuves absentes
+et vérifie qu'une attente `Pass` sur le résultat réellement fusionné est rejetée.
+
+Cette couche nécessite le binaire Obscura 0.2.4 et un accès au CDN d'axe-core,
+mais aucune connexion à un fournisseur LLM ni clé de modèle. Lancer ce contrôle
+depuis `rgaa-rs` :
 
 ```bash
-CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test -p rgaa-test-corpus --test golden_replay
+RUN_E2E=1 RGAA_E2E_REQUIRED=1 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test -p rgaa-orchestrator --test fixture_classification registry_fixtures_are_classified_under_obscura -- --exact
 ```
 
-Le test négatif retire volontairement une preuve du compte et exige que le
-runner renvoie une erreur, ce qui vérifie que l'invariant peut faire échouer CI.
+Le contrôle tourne dans le job `E2E (navigateur)` à chaque PR ; la suite
+`rgaa-test-corpus` vérifie aussi séparément le rejet d'une preuve absente.
 
 `fixture_classification` (`rgaa-orchestrator`) vivait aussi dans ce job, sans
 avoir besoin de clé : il ne lit qu'Obscura et le CDN d'axe-core. Il classe sous

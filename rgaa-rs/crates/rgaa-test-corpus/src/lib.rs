@@ -26,20 +26,13 @@ pub struct GoldenCase {
     pub cited_evidence: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum GoldenVerdict {
-    Pass,
-    Fail,
-    NotApplicable,
-}
-
 /// Replays one golden account through the cassette-only LLM backend and checks
-/// evidence references, corpus fixtures, and expected verdicts as hard errors.
+/// evidence references and fixture presence. Production code must map and
+/// merge each returned response before comparing it with the expected verdict.
 ///
 /// # Errors
 /// Returns an error for malformed data, missing evidence/fixtures/cassette
-/// entries, or any verdict that differs from its expected value.
+/// entries, or an invalid evidence/fixture reference.
 pub async fn run_golden_account(
     account_json: &str,
     cassette_json: &str,
@@ -107,27 +100,15 @@ pub async fn run_golden_account(
             .evaluate(&case.prompt)
             .await
             .map_err(|error| format!("{}: {error}", case.case_id))?;
-        let actual = match response.verdict.as_str() {
-            "pass" | "conforme" => GoldenVerdict::Pass,
-            "fail" | "non_conforme" => GoldenVerdict::Fail,
-            "na" | "non_applicable" => GoldenVerdict::NotApplicable,
-            other => return Err(format!("{}: unknown verdict {other:?}", case.case_id)),
-        };
-        let expected = match case.expected_verdict {
-            ExpectedVerdict::Pass => GoldenVerdict::Pass,
-            ExpectedVerdict::Fail => GoldenVerdict::Fail,
-            ExpectedVerdict::NotApplicable => GoldenVerdict::NotApplicable,
-        };
-        if actual != expected {
-            return Err(format!(
-                "{}: expected {expected:?}, got {actual:?}",
-                case.case_id
-            ));
-        }
+        let fixture_html = std::fs::read_to_string(&fixture_path)
+            .map_err(|error| format!("{}: failed to read fixture: {error}", case.case_id))?;
         results.push(GoldenCaseResult {
             case_id: case.case_id,
             criterion_id: case.criterion_id,
-            verdict: actual,
+            expected_verdict: case.expected_verdict,
+            fixture: case.fixture,
+            fixture_html,
+            response,
         });
     }
     Ok(GoldenReport {
@@ -136,14 +117,17 @@ pub async fn run_golden_account(
     })
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub struct GoldenCaseResult {
     pub case_id: String,
     pub criterion_id: String,
-    pub verdict: GoldenVerdict,
+    pub expected_verdict: ExpectedVerdict,
+    pub fixture: String,
+    pub fixture_html: String,
+    pub response: rgaa_holo::HoloResponse,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub struct GoldenReport {
     pub account_id: String,
     pub results: Vec<GoldenCaseResult>,

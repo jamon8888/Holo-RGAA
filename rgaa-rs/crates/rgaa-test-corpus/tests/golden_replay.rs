@@ -9,16 +9,20 @@ fn criteria_dir() -> std::path::PathBuf {
 }
 
 #[tokio::test]
-async fn golden_account_replays_without_a_live_model_and_checks_verdict_and_evidence() {
+async fn golden_account_replays_without_a_live_model_and_checks_fixture_and_evidence() {
     let report = run_golden_account(ACCOUNT, CASSETTE, &criteria_dir())
         .await
         .expect("cassette replay and deterministic invariants should pass");
     assert_eq!(report.account_id, "atelier-accessible");
     assert_eq!(report.results.len(), 1);
     assert_eq!(
-        report.results[0].verdict,
-        rgaa_test_corpus::GoldenVerdict::Fail
+        report.results[0].expected_verdict,
+        rgaa_test_corpus::ExpectedVerdict::Fail
     );
+    assert!(report.results[0]
+        .fixture_html
+        .contains("<img src=\"photo.jpg\">"));
+    assert_eq!(report.results[0].response.verdict, "pass");
 }
 
 #[tokio::test]

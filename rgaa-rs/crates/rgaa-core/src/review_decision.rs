@@ -32,15 +32,18 @@ pub enum ReviewTarget {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ReviewDecision {
     pub target: ReviewTarget,
-    /// The reviewer's personal account (R5), not free text.
-    pub account: String,
+    /// The reviewer's personal account (R5). `None` on a legacy event, whose `author` is free
+    /// text and proves nothing about who reviewed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     /// Fingerprint of the evidence, or of the deliverable, that was reviewed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence_digest: Option<String>,
     /// Version of the control or of the reference the decision was taken against.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control_version: Option<String>,
-    /// Signature made with the reviewer's key; absent on legacy events.
+    /// Signature made with the reviewer's key; absent on legacy events. Not verified by this
+    /// type: until the verifier of #573 is wired, a present value proves nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
     /// Set when the decision was carried to a later pass: the pass it was first taken on.
@@ -59,7 +62,7 @@ impl ReviewDecision {
                 criterion_id: criterion_id.to_string(),
                 test_key: None,
             },
-            account: event.author.clone(),
+            account: None,
             evidence_digest: None,
             control_version: None,
             signature: None,
@@ -108,7 +111,7 @@ mod tests {
     fn decision(target: ReviewTarget) -> ReviewDecision {
         ReviewDecision {
             target,
-            account: "relectrice@agence.test".to_string(),
+            account: Some("relectrice@agence.test".to_string()),
             evidence_digest: Some("sha256:aa".to_string()),
             control_version: Some("v1".to_string()),
             signature: None,
@@ -161,6 +164,8 @@ mod tests {
         assert_eq!(d.event, legacy);
         assert!(matches!(d.target, ReviewTarget::RgaaTest { .. }));
         assert!(d.carry_forward("sha256:aa", "v1").is_none());
+        // A free-text author is not a verified account.
+        assert_eq!(d.account, None);
         let back: ReviewDecision = serde_json::from_str(&serde_json::to_string(&d)?)?;
         assert_eq!(back, d);
         Ok(())

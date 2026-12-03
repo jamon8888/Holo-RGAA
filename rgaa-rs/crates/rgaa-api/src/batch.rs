@@ -1145,7 +1145,9 @@ mod tests {
     #[tokio::test]
     async fn one_private_url_among_many_refuses_the_whole_batch() {
         // IP literals: no DNS, so the test stays offline.
-        let mut urls: Vec<String> = (1..=40).map(|i| format!("http://93.184.216.{i}/")).collect();
+        let mut urls: Vec<String> = (1..=40)
+            .map(|i| format!("http://93.184.216.{i}/"))
+            .collect();
         assert!(all_urls_allowed(&urls).await);
         urls[37] = "http://127.0.0.1/".to_string();
         assert!(!all_urls_allowed(&urls).await);

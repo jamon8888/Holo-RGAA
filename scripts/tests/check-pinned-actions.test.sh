@@ -22,4 +22,6 @@ case_ "local action exempt"    0 "      - uses: ./local"
 case_ "lookalike owner"        1 "      - uses: some-actions/checkout@v4"
 case_ "composite action file"  1 "      - uses: vendor/act@v1" actions
 case_ "short SHA rejected"     1 "      - uses: vendor/act@0123456"
+case_ "tag hiding a fake SHA, no space" 1 "      - uses: vendor/act@v1#@$sha"
+case_ "SHA followed by junk"       1 "      - uses: vendor/act@${sha}#x"
 exit $fail

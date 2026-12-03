@@ -18,7 +18,7 @@ while IFS= read -r f; do
     v=${v%"${v##*[![:space:]]}"}          # trailing blanks
     v=${v#[\"\']}; v=${v%[\"\']}         # surrounding quotes
     [[ "$v" == ./* || "$v" == actions/* || "$v" == docker://* ]] && continue
-    [[ "$v" =~ @[0-9a-f]{40}$ ]] && continue
+    [[ "$v" =~ ^[^@[:space:]#]+@[0-9a-f]{40}$ ]] && continue
     bad+="$f:$n: $v"$'\n'
   done < "$f"
 done < <(find "$root/.github/workflows" "$root/.github/actions" -type f \( -name '*.yml' -o -name '*.yaml' \) 2>/dev/null | sort)

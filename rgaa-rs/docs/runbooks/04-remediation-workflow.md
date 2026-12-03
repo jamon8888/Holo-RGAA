@@ -120,11 +120,10 @@ const remediation = await mcp.callTool('remediate', {
     "risks": ["None - purely additive change"],
     "validation_commands": ["npm run a11y:test"],
     "expected_effect": "Passes RGAA 1.1",
-    "proposal_hash": "sha256:abc123",
+    "proposal_hash": "rgaa-proposal-v2-<64 hex>",
     "approval_state": {
       "kind": "required"
     },
-    "approval_token": "rgaa-approval-v1-sha256:abc123:required"
   }
 }
 ```
@@ -138,7 +137,11 @@ The patch needs human review before applying:
 1. Review the `diff`
 2. Check `rationale` and `risks`
 3. Validate using `validation_commands`
-4. If approved, apply patch manually or use approval token
+4. If approved, the human reviewer generates the token with `rgaa approve --proposal prop-abc123 --hash rgaa-proposal-v2-<64 hex>`.
+
+Agents must neither calculate nor receive the approval token. `remediate` and
+`rgaa audit verify` return the proposal ID, hash, and approval state only. The
+reviewer keeps the token and uses it in the approval step.
 
 ### State: `not_required`
 
@@ -164,7 +167,6 @@ Already approved by someone:
   "approval_state": {
     "kind": "approved",
     "approver": "john@example.com",
-    "token": "rgaa-approval-v1-sha256:abc123:approved:john@example.com"
   }
 }
 ```

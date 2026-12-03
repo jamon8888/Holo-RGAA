@@ -38,11 +38,12 @@ Do not add a hook to enforce it, and do not imply the file enforces anything:
   ran at all. A gate that silently no-ops is worse than an absent one, because
   it is believed.
 
-**What to write instead:** require that `remediate`'s `approval_token` be shown
-before a patch is applied. The token re-derives from the proposal's identity, so
-a patch altered after approval is detectable and a skipped approval is
-**visible**. That is weaker than a gate. State it as such in the generated text —
-a reader who takes it for enforcement has been misled.
+**What to write instead:** require that the proposal ID, hash, and approval state
+be shown before a patch is applied. The human reviewer generates the token with
+`rgaa approve --proposal <id> --hash <hash>`; it has the form
+`rgaa-approval-v2-<64 hex>`. An agent must neither calculate nor receive it.
+The reviewer keeps the token and confirms approval; the instruction file remains
+advisory, not enforcement.
 
 ## The trap rules to write
 
@@ -75,17 +76,17 @@ Keep these tight. Each one is a rule an agent breaks by default, and each fails
    person. Report that residue; never imply a conformance verdict.
 9. **Only `audit_url` spends tokens.** The whole remediation loop is free, so
    iterate it freely — and announce the cost before any `audit_url`.
-10. **Show `remediate`'s `approval_token` and get human agreement before
-   applying a patch.** The token re-derives from the proposal's identity, so a
-   patch altered after approval is detectable and a skipped approval is
-   visible. Never apply a patch that has not been shown and accepted.
+10. **Show the proposal ID, hash, and approval state, then get human agreement
+    before applying a patch.** The human reviewer runs `rgaa approve --proposal
+    <id> --hash <hash>` to generate the token and keeps it; the agent must
+    neither calculate nor receive it. Never apply a patch that has not been
+    shown and accepted.
 11. **Read the patch before applying it.** `remediate` can propose the same
    `alt=""` for criteria 1.1 and 1.2, which are opposite requirements, and
    `confidence` is a hardcoded `"high"` that signals nothing. Judge the patch
    against the `criteria` on its own outcome.
 
-Rule 10 is not optional dressing: it is the whole of what replaces the hook
-this skill deliberately does not write. Omit it and the generated file claims an
+Rule 10 records the human review step. Omit it and the generated file claims an
 approval step it never asks for.
 
 ## Targets

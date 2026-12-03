@@ -242,8 +242,9 @@ Taux Global = Conforme / (Conforme + Non Conforme) × 100
 ```
 Claude: "I found 5 missing alt attributes on the hero images"
 Claude: → Generates diff for each
-Claude: → Presents approval token for each patch
-→ You approve
+Claude: → Presents the proposal ID, hash, and approval state for each patch
+→ The human reviewer generates the token with `rgaa approve --proposal <id> --hash <hash>`
+→ The reviewer keeps the token and confirms approval; the agent never calculates or receives it
 → Patches applied with validation commands
 ```
 

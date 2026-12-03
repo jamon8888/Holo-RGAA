@@ -11,11 +11,24 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::time::Duration;
 
 use rgaa_spider::{forbidden_domain, is_forbidden_ip};
 
+/// One DNS lookup must not hold a batch for long: a resolver that does not answer is treated
+/// like one that refuses (fail closed).
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Answers already found in this pass, by host and port: most captures of a batch end on the
+/// same few hosts, so each is resolved once.
+type HostCache = HashMap<(String, u16), bool>;
+
 /// Whether the browser may have ended on `raw`. Fails closed on anything unparsable or unresolvable.
 pub async fn final_url_is_public(raw: &str) -> bool {
+    final_url_is_public_cached(raw, &mut HostCache::new()).await
+}
+
+async fn final_url_is_public_cached(raw: &str, cache: &mut HostCache) -> bool {
     let Ok(url) = url::Url::parse(raw) else {
         return false;
     };
@@ -33,16 +46,25 @@ pub async fn final_url_is_public(raw: &str) -> bool {
             let Some(port) = url.port_or_known_default() else {
                 return false;
             };
-            // Fail closed on a lookup error too: a name we cannot resolve is not known to be
-            // public, and a caller who can make resolution fail must not get a free pass.
-            // The cost is a dropped capture during a DNS outage, reported by the warning below.
-            match tokio::net::lookup_host((host, port)).await {
-                Ok(addrs) => {
-                    let addrs: Vec<_> = addrs.collect();
-                    !addrs.is_empty() && addrs.iter().all(|a| !is_forbidden_ip(a.ip()))
-                }
-                Err(_) => false,
+            if let Some(&known) = cache.get(&(host.to_string(), port)) {
+                return known;
             }
+            // Fail closed on a lookup error or a timeout too: a name we cannot resolve is not
+            // known to be public, and a caller who can make resolution fail must not get a free
+            // pass. The cost is a dropped capture during a DNS outage, reported by the warning
+            // in `retain_public_captures`.
+            let public =
+                match tokio::time::timeout(LOOKUP_TIMEOUT, tokio::net::lookup_host((host, port)))
+                    .await
+                {
+                    Ok(Ok(addrs)) => {
+                        let addrs: Vec<_> = addrs.collect();
+                        !addrs.is_empty() && addrs.iter().all(|a| !is_forbidden_ip(a.ip()))
+                    }
+                    _ => false,
+                };
+            cache.insert((host.to_string(), port), public);
+            public
         }
         None => false,
     }
@@ -52,9 +74,10 @@ pub async fn final_url_is_public(raw: &str) -> bool {
 /// `page.url` is kept: older snapshots do not carry one.
 pub async fn retain_public_captures(contexts: &mut HashMap<String, serde_json::Value>) {
     let mut refused = Vec::new();
+    let mut cache = HostCache::new();
     for (requested, ctx) in contexts.iter() {
         if let Some(final_url) = ctx.pointer("/page/url").and_then(|v| v.as_str()) {
-            if !final_url_is_public(final_url).await {
+            if !final_url_is_public_cached(final_url, &mut cache).await {
                 refused.push(requested.clone());
             }
         }
@@ -106,5 +129,27 @@ mod tests {
         assert!(!contexts.contains_key("https://public.example/"));
         assert!(contexts.contains_key("https://1.1.1.1/"));
         assert!(contexts.contains_key("https://no-final.example/"));
+    }
+
+    #[tokio::test]
+    async fn many_captures_on_one_unresolvable_host_are_all_dropped_and_resolved_once() {
+        // `.invalid` never resolves (RFC 6761): every capture on it is dropped, and the second
+        // and later ones are answered from the cache, so the whole pass stays fast.
+        let mut contexts: HashMap<String, serde_json::Value> = (0..50)
+            .map(|i| {
+                (
+                    format!("https://page{i}.example/"),
+                    json!({"page": {"url": format!("https://nowhere.invalid/{i}")}}),
+                )
+            })
+            .collect();
+        let started = std::time::Instant::now();
+        retain_public_captures(&mut contexts).await;
+        assert!(contexts.is_empty());
+        assert!(
+            started.elapsed() < LOOKUP_TIMEOUT * 2,
+            "{:?}",
+            started.elapsed()
+        );
     }
 }

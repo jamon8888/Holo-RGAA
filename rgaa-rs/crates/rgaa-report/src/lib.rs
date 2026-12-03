@@ -163,6 +163,15 @@ pub fn compute_audit_metrics(pages: &[PageResult]) -> AuditMetrics {
     let expected_criterion_pages = pages.len() * criteria_per_page;
     let expected_tests = pages.len() * tests_per_page;
     let known_tests: HashSet<(String, String)> = RgaaCatalog::all_test_keys().into_iter().collect();
+    let transverse_page = pages
+        .iter()
+        .find(|page| page.url == rgaa_core::TRANSVERSE_PAGE_URL)
+        .map(|page| {
+            page.criteria
+                .iter()
+                .map(|criterion| (criterion.criterion_id.as_str(), criterion))
+                .collect::<HashMap<_, _>>()
+        });
     let mut automatic_slots = HashSet::new();
     let mut evidence_slots = HashSet::new();
     let mut site_statuses: HashMap<&str, Vec<Option<CriterionStatus>>> = HashMap::new();
@@ -174,6 +183,9 @@ pub fn compute_audit_metrics(pages: &[PageResult]) -> AuditMetrics {
         let mut seen_criteria = HashSet::new();
         let mut first_by_id = HashMap::new();
         for criterion in &page.criteria {
+            if criterion.source == rgaa_core::TRANSVERSE_REFERENCE_SOURCE {
+                continue;
+            }
             let known_criterion = RgaaCatalog::by_id(&criterion.criterion_id).is_some();
             if known_criterion && seen_criteria.insert(criterion.criterion_id.as_str()) {
                 first_by_id.insert(criterion.criterion_id.as_str(), criterion);
@@ -196,9 +208,23 @@ pub fn compute_audit_metrics(pages: &[PageResult]) -> AuditMetrics {
             }
         }
         for (criterion_id, statuses) in &mut site_statuses {
+            let is_transverse_reference = page.criteria.iter().any(|criterion| {
+                criterion.criterion_id == *criterion_id
+                    && criterion.source == rgaa_core::TRANSVERSE_REFERENCE_SOURCE
+            });
             statuses.push(
                 first_by_id
                     .get(criterion_id)
+                    .copied()
+                    .or_else(|| {
+                        is_transverse_reference
+                            .then(|| {
+                                transverse_page
+                                    .as_ref()
+                                    .and_then(|criteria| criteria.get(*criterion_id).copied())
+                            })
+                            .flatten()
+                    })
                     .and_then(|c| verified_status_for(c)),
             );
         }
@@ -674,6 +700,37 @@ mod tests {
         assert_eq!(metrics.expected_tests, 516);
         assert_eq!(metrics.tests_with_non_model_evidence, 1);
         assert_eq!(metrics.test_evidence_coverage_percent, 100.0 / 516.0);
+    }
+
+    #[test]
+    fn transverse_decision_supplies_the_origin_reference_slots() {
+        let mut first = assessment_page("https://example.test/1");
+        let mut second = assessment_page("https://example.test/2");
+        let mut transverse = assessment_page(rgaa_core::TRANSVERSE_PAGE_URL);
+        for page in [&mut first, &mut second] {
+            let reference = page
+                .criteria
+                .iter_mut()
+                .find(|criterion| criterion.criterion_id == "1.1")
+                .unwrap();
+            reference.status = CriterionStatus::NeedsReview;
+            reference.source = rgaa_core::TRANSVERSE_REFERENCE_SOURCE.into();
+            reference.automated_verdict = None;
+            reference.review_required = false;
+        }
+        let decision = transverse
+            .criteria
+            .iter_mut()
+            .find(|criterion| criterion.criterion_id == "1.1")
+            .unwrap();
+        decision.status = CriterionStatus::Pass;
+        decision.source = "axe-core".into();
+        decision.review_required = false;
+        decision.evidence = vec![rgaa_core::EvidenceRef::new("dom", "sha256:transverse")];
+
+        let metrics = compute_audit_metrics(&[first, second, transverse]);
+        assert_eq!(metrics.verified_compliance_percent, 100.0);
+        assert_eq!(metrics.automatic_verdicts, 316);
     }
 
     #[test]

@@ -6,7 +6,7 @@
 //! page, C if C or NA everywhere with at least one C"), not from the code.
 
 use rgaa_core::{AuditType, CriterionStatus};
-use rgaa_core::{Classification, CriterionResult, PageResult, Violation};
+use rgaa_core::{Classification, CriterionResult, PageResult, Violation, ViolationTarget};
 use rgaa_orchestrator::assemble_site_audit;
 use rgaa_orchestrator::transverse::{
     apply_transverse_pages, detect_transverse_landmarks, normalized_subtree_hash,
@@ -64,6 +64,7 @@ fn sample_pages(count: usize, last_nav_items: &[&str]) -> Vec<PageLandmarks> {
                 navigation(last_nav_items[index % last_nav_items.len()]),
                 footer(),
             ],
+            target_landmarks: Default::default(),
         })
         .collect()
 }
@@ -106,6 +107,7 @@ fn threshold_is_strictly_greater_than_eighty_percent() {
             navigation("unique"),
             footer_with_text("unique"),
         ],
+        target_landmarks: Default::default(),
     };
     assert!(detect_transverse_landmarks(&pages).is_empty());
     // 5/6 ≈ 83 % is.
@@ -143,6 +145,7 @@ fn detection_requires_at_least_two_pages_and_known_landmarks() {
             kind: "complementary".into(),
             nodes: vec![node("aside", "complementary", "", "")],
         }],
+        target_landmarks: Default::default(),
     }];
     assert!(detect_transverse_landmarks(&pages).is_empty());
 }
@@ -172,6 +175,7 @@ fn page_with_fail(url: &str, rule: &str) -> PageResult {
                 description: "Missing alt".into(),
                 nodes_affected: 1,
                 nodes: Vec::new(),
+                targets: Vec::new(),
             }],
             confidence: None,
             raw_confidence: None,
@@ -195,54 +199,142 @@ fn page_with_fail(url: &str, rule: &str) -> PageResult {
 }
 
 #[test]
-fn repeated_rule_findings_stay_page_local_without_target_identity() {
+fn repeated_header_finding_is_moved_once_and_pages_become_review_references() {
     let mut pages = vec![
         page_with_fail("https://example.test/a", "image-alt"),
         page_with_fail("https://example.test/b", "image-alt"),
         page_with_fail("https://example.test/c", "image-alt"),
     ];
-    let signatures = detect_transverse_landmarks(&sample_pages(3, &["accueil"]));
+    let mut landmarks = sample_pages(3, &["accueil"]);
+    let header = TransverseSignature::new("banner", normalized_subtree_hash(&banner()));
+    for (page, observed) in pages.iter_mut().zip(&mut landmarks) {
+        observed.url = page.url.clone();
+        page.criteria[0].violations[0].targets = vec![Some(ViolationTarget {
+            page_url: None,
+            selector: "header img".into(),
+        })];
+        observed
+            .target_landmarks
+            .insert("0:0:0".into(), vec![header.clone()]);
+    }
+    let signatures = detect_transverse_landmarks(&landmarks);
     assert_eq!(signatures.len(), 3);
 
-    apply_transverse_pages(&mut pages, &signatures, AuditType::Complet);
+    apply_transverse_pages(&mut pages, &signatures, &landmarks, AuditType::Complet);
 
-    assert_eq!(pages.len(), 3);
-    assert!(pages.iter().all(|page| {
-        page.criteria[0].violations.len() == 1
-            && page.criteria[0].violations[0].rule_id == "image-alt"
-    }));
+    assert_eq!(pages.len(), 4);
+    let transverse = pages
+        .iter()
+        .find(|page| page.url == TRANSVERSE_PAGE_URL)
+        .unwrap();
+    assert_eq!(transverse.criteria.len(), 1);
+    assert!(transverse.criteria[0].review_required);
+    assert_eq!(transverse.criteria[0].violations.len(), 1);
+    assert_eq!(transverse.criteria[0].violations[0].nodes_affected, 3);
+    assert_eq!(transverse.criteria[0].violations[0].targets.len(), 3);
+    assert!(pages
+        .iter()
+        .filter(|page| page.url != TRANSVERSE_PAGE_URL)
+        .all(|page| {
+            page.criteria[0].violations.is_empty()
+                && page.criteria[0].source == rgaa_core::TRANSVERSE_REFERENCE_SOURCE
+                && !page.criteria[0].review_required
+        }));
+    let transverse = pages
+        .iter_mut()
+        .find(|page| page.url == TRANSVERSE_PAGE_URL)
+        .unwrap();
+    transverse.criteria[0].review_required = false;
+    transverse.criteria[0].verified_status = Some(CriterionStatus::Fail);
+    let (_, _, site_status) = rgaa_orchestrator::aggregate_site_compliance(&pages);
+    assert_eq!(site_status, "non conforme");
 }
 
 #[test]
-fn the_transverse_page_takes_its_finding_from_any_page_not_only_the_first() {
+fn same_rule_in_page_content_stays_local_while_header_findings_move() {
     let mut pages = vec![
-        page_with_fail("https://example.test/a", "local-only"),
         page_with_fail("https://example.test/b", "image-alt"),
         page_with_fail("https://example.test/c", "image-alt"),
-        page_with_fail("https://example.test/d", "image-alt"),
-        page_with_fail("https://example.test/e", "image-alt"),
-        page_with_fail("https://example.test/f", "image-alt"),
+        page_with_fail("https://example.test/a", "image-alt"),
     ];
-    let signatures = detect_transverse_landmarks(&sample_pages(6, &["accueil"]));
-    apply_transverse_pages(&mut pages, &signatures, AuditType::Complet);
+    let mut landmarks = sample_pages(3, &["accueil"]);
+    let header = TransverseSignature::new("banner", normalized_subtree_hash(&banner()));
+    for (page, observed) in pages.iter_mut().zip(&mut landmarks) {
+        observed.url = page.url.clone();
+        page.criteria[0].violations[0].targets = vec![Some(ViolationTarget {
+            page_url: None,
+            selector: "header img".into(),
+        })];
+        if page.url.ends_with("/a") {
+            page.criteria[0].violations[0].nodes_affected = 2;
+            page.criteria[0].violations[0]
+                .targets
+                .push(Some(ViolationTarget {
+                    page_url: None,
+                    selector: "main img".into(),
+                }));
+        }
+        observed
+            .target_landmarks
+            .insert("0:0:0".into(), vec![header.clone()]);
+    }
+    let signatures = detect_transverse_landmarks(&landmarks);
+    apply_transverse_pages(&mut pages, &signatures, &landmarks, AuditType::Complet);
 
-    assert_eq!(pages.len(), 6);
-    // Both page-local and repeated-rule findings stay where they were found.
-    assert_eq!(pages[0].criteria[0].violations[0].rule_id, "local-only");
-    assert!(pages[1..]
+    let local = &pages[2].criteria[0].violations;
+    assert_eq!(local.len(), 1);
+    assert_eq!(local[0].targets[0].as_ref().unwrap().selector, "main img");
+    let transverse = pages
         .iter()
-        .all(|page| { page.criteria[0].violations[0].rule_id == "image-alt" }));
+        .find(|page| page.url == TRANSVERSE_PAGE_URL)
+        .unwrap();
+    assert_eq!(transverse.criteria[0].violations.len(), 1);
+    assert_eq!(transverse.criteria[0].violations[0].nodes_affected, 3);
 }
 
 #[test]
-fn a_finding_below_the_threshold_stays_on_every_page() {
+fn target_in_two_repeated_landmarks_is_ambiguous_and_stays_local() {
+    let mut pages = vec![
+        page_with_fail("https://example.test/a", "image-alt"),
+        page_with_fail("https://example.test/b", "image-alt"),
+    ];
+    let mut landmarks = sample_pages(2, &["accueil"]);
+    let memberships = vec![
+        TransverseSignature::new("banner", normalized_subtree_hash(&banner())),
+        TransverseSignature::new(
+            "navigation",
+            normalized_subtree_hash(&navigation("accueil")),
+        ),
+    ];
+    for (page, observed) in pages.iter_mut().zip(&mut landmarks) {
+        observed.url = page.url.clone();
+        page.criteria[0].violations[0].targets = vec![Some(ViolationTarget {
+            page_url: None,
+            selector: "header nav img".into(),
+        })];
+        observed
+            .target_landmarks
+            .insert("0:0:0".into(), memberships.clone());
+    }
+    let signatures = detect_transverse_landmarks(&landmarks);
+    apply_transverse_pages(&mut pages, &signatures, &landmarks, AuditType::Complet);
+
+    assert!(pages.iter().all(|page| page.url != TRANSVERSE_PAGE_URL));
+    assert!(pages
+        .iter()
+        .all(|page| page.criteria[0].violations.len() == 1));
+}
+
+#[test]
+fn findings_without_target_provenance_stay_local_even_with_repeated_landmarks() {
     let mut pages = vec![
         page_with_fail("https://example.test/a", "image-alt"),
         page_with_fail("https://example.test/b", "image-alt"),
         page_with_fail("https://example.test/c", "local-only"),
     ];
-    let signatures = detect_transverse_landmarks(&sample_pages(3, &["accueil"]));
-    apply_transverse_pages(&mut pages, &signatures, AuditType::Complet);
+    let landmarks = sample_pages(3, &["accueil"]);
+    let signatures = detect_transverse_landmarks(&landmarks);
+    apply_transverse_pages(&mut pages, &signatures, &landmarks, AuditType::Complet);
 
     assert!(pages.iter().all(|page| page.url != TRANSVERSE_PAGE_URL));
     assert!(pages
@@ -259,7 +351,7 @@ fn no_transverse_landmark_means_no_transverse_page() {
         page_with_fail("https://example.test/a", "image-alt"),
         page_with_fail("https://example.test/b", "image-alt"),
     ];
-    apply_transverse_pages(&mut pages, &[], AuditType::Complet);
+    apply_transverse_pages(&mut pages, &[], &[], AuditType::Complet);
     assert_eq!(pages.len(), 2);
 }
 
@@ -304,21 +396,29 @@ fn site_rate_includes_the_transverse_page_and_accepts_pass_plus_na() {
         }
     }
 
-    // Criterion 1.1 passes on both real pages but fails on the transverses:
-    // it must be counted non-conforming for the whole site.
+    // The real pages refer to a single failing transverse decision; reference
+    // placeholders must not leave the whole site unresolved.
     let pages = vec![
         PageResult {
             url: "a".into(),
             title: None,
-            criteria: vec![criterion("1.1", CriterionStatus::Pass, "axe-core")],
-            compliance_rate: 100.0,
+            criteria: vec![criterion(
+                "1.1",
+                CriterionStatus::NeedsReview,
+                rgaa_core::TRANSVERSE_REFERENCE_SOURCE,
+            )],
+            compliance_rate: 0.0,
             crawl_depth: 0,
         },
         PageResult {
             url: "b".into(),
             title: None,
-            criteria: vec![criterion("1.1", CriterionStatus::Pass, "axe-core")],
-            compliance_rate: 100.0,
+            criteria: vec![criterion(
+                "1.1",
+                CriterionStatus::NeedsReview,
+                rgaa_core::TRANSVERSE_REFERENCE_SOURCE,
+            )],
+            compliance_rate: 0.0,
             crawl_depth: 0,
         },
         PageResult {
@@ -329,11 +429,12 @@ fn site_rate_includes_the_transverse_page_and_accepts_pass_plus_na() {
             crawl_depth: 0,
         },
     ];
-    let (taux, _, _) = rgaa_orchestrator::aggregate_site_compliance(&pages);
+    let (taux, _, status) = rgaa_orchestrator::aggregate_site_compliance(&pages);
     assert_eq!(
         taux, 0.0,
         "one NC on the transverses makes the criterion NC"
     );
+    assert_eq!(status, "non conforme");
 
     // C or NA everywhere with at least one C is C (Ara rule).
     let pages = vec![

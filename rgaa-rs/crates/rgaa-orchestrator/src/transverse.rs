@@ -8,9 +8,8 @@
 //!    `navigation` et `contentinfo` par la structure normalisée de leur sous-arbre ;
 //! 2. [`detect_transverse_landmarks`] retient les signatures présentes sur
 //!    **plus de 80 %** des pages (le seuil est strict, et il faut au moins deux pages) ;
-//! 3. le déplacement des findings reste désactivé tant que leurs cibles DOM ne
-//!    sont pas conservées avec les résultats : une règle répétée ne prouve pas
-//!    que les erreurs appartiennent au landmark détecté.
+//! 3. une violation n'est déplacée que si chaque nœud possède un sélecteur
+//!    unique, résolu dans un seul landmark répété du même échantillon.
 //!
 //! La normalisation ignore les attributs volatils (`id`, classes générées,
 //! états d'interface) : elle ne retient que les balises, rôles, libellés et
@@ -19,9 +18,9 @@
 //! évite de masquer un défaut propre à une page.
 
 use indexmap::IndexMap;
-use rgaa_core::{AuditType, PageResult};
+use rgaa_core::{AuditType, CriterionResult, CriterionStatus, PageResult, Violation};
 use serde::Deserialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub use rgaa_core::{TRANSVERSE_PAGE_URL, TRANSVERSE_REFERENCE_SOURCE};
 
@@ -63,6 +62,16 @@ pub struct LandmarkSubtree {
 pub struct PageTransverseContext {
     #[serde(default)]
     pub transverse_landmarks: Vec<LandmarkSubtree>,
+    #[serde(default)]
+    pub transverse_targets: Vec<TargetLandmarkMatch>,
+}
+
+/// Repeated landmarks containing one unique axe target on the extracted page.
+#[derive(Debug, Clone, Deserialize)]
+pub struct TargetLandmarkMatch {
+    pub id: String,
+    #[serde(default)]
+    pub landmarks: Vec<TransverseSignature>,
 }
 
 /// Points de repère observés sur une page de l'échantillon.
@@ -70,14 +79,23 @@ pub struct PageTransverseContext {
 pub struct PageLandmarks {
     pub url: String,
     pub landmarks: Vec<LandmarkSubtree>,
+    pub target_landmarks: HashMap<String, Vec<TransverseSignature>>,
 }
 
 /// Identité d'un bloc répété : son genre de point de repère et le hash de son
 /// sous-arbre normalisé.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TransverseSignature {
     pub kind: String,
     pub hash: String,
+}
+
+pub(crate) fn target_id(
+    criterion_index: usize,
+    violation_index: usize,
+    node_index: usize,
+) -> String {
+    format!("{criterion_index}:{violation_index}:{node_index}")
 }
 
 impl TransverseSignature {
@@ -199,18 +217,183 @@ pub fn transverse_page_from(pages: &[PageResult], criterion_id: &str) -> Option<
     })
 }
 
-/// Déplace les findings sur une page `transverses` lorsque leur cible est prouvée.
-///
-/// `Violation` ne conserve pas les sélecteurs de nœuds d'axe-core : un finding
-/// ne peut donc pas être relié au sous-arbre transverse sans risquer d'effacer
-/// des défauts locaux. L'échantillon reste inchangé jusqu'à ce que ces cibles
-/// soient transportées dans le modèle de résultat.
+/// Déplace uniquement les violations dont tous les nœuds pointent vers un unique
+/// landmark répété, et conserve les preuves originales avec leur URL source.
 pub fn apply_transverse_pages(
-    _pages: &mut Vec<PageResult>,
-    _signatures: &[TransverseSignature],
-    _audit_type: AuditType,
+    pages: &mut Vec<PageResult>,
+    signatures: &[TransverseSignature],
+    page_landmarks: &[PageLandmarks],
+    audit_type: AuditType,
 ) {
-    // Violation drops axe's target selectors, so a repeated rule cannot prove
-    // that its nodes belong to a detected landmark. Keep findings page-local
-    // until that provenance is carried through the result model.
+    let repeated: HashSet<_> = signatures.iter().cloned().collect();
+    if repeated.is_empty() {
+        return;
+    }
+    let observations: HashMap<_, _> = page_landmarks
+        .iter()
+        .map(|page| (page.url.as_str(), &page.target_landmarks))
+        .collect();
+    let mut transverse_criteria: IndexMap<String, CriterionResult> = IndexMap::new();
+
+    for page in pages
+        .iter_mut()
+        .filter(|page| page.url != TRANSVERSE_PAGE_URL)
+    {
+        let page_url = page.url.clone();
+        let Some(targets) = observations.get(page_url.as_str()).copied() else {
+            continue;
+        };
+        for (criterion_index, criterion) in page.criteria.iter_mut().enumerate() {
+            if !audit_type.contains(&criterion.criterion_id) {
+                continue;
+            }
+            let mut moved_any = false;
+            let original = std::mem::take(&mut criterion.violations);
+            for (violation_index, violation) in original.into_iter().enumerate() {
+                let (moved, local) = split_transverse_violation(
+                    &violation,
+                    criterion_index,
+                    violation_index,
+                    targets,
+                    &repeated,
+                    &page_url,
+                );
+                if let Some(local) = local {
+                    criterion.violations.push(local);
+                }
+                let Some(moved) = moved else { continue };
+                moved_any = true;
+                let transverse = transverse_criteria
+                    .entry(criterion.criterion_id.clone())
+                    .or_insert_with(|| {
+                        let mut result = criterion.clone();
+                        result.violations.clear();
+                        result.review_required = true;
+                        result.review_reason = Some(TRANSVERSE_DECISION_REASON.to_string());
+                        result.verified_status = None;
+                        result.review_events.clear();
+                        result
+                    });
+                // One transverse finding keeps every page's selectors and evidence.
+                merge_violation(&mut transverse.violations, moved);
+            }
+            if criterion.violations.is_empty() && moved_any {
+                criterion.status = CriterionStatus::NeedsReview;
+                criterion.automated_verdict = None;
+                criterion.verdict_basis.clear();
+                criterion.source = TRANSVERSE_REFERENCE_SOURCE.to_string();
+                criterion.justification = Some(TRANSVERSE_DECISION_REASON.to_string());
+                criterion.review_required = false;
+                criterion.review_reason = None;
+                criterion.verified_status = None;
+                criterion.review_events.clear();
+            }
+        }
+        page.compliance_rate = rgaa_report::compliance_rate(&page.criteria);
+    }
+
+    if transverse_criteria.is_empty() {
+        return;
+    }
+    let mut transverse_page = PageResult {
+        url: TRANSVERSE_PAGE_URL.to_string(),
+        title: Some(TRANSVERSE_TITLE.to_string()),
+        compliance_rate: 0.0,
+        criteria: transverse_criteria.into_values().collect(),
+        crawl_depth: 0,
+    };
+    transverse_page.compliance_rate = rgaa_report::compliance_rate(&transverse_page.criteria);
+    if let Some(existing) = pages
+        .iter_mut()
+        .find(|page| page.url == TRANSVERSE_PAGE_URL)
+    {
+        for criterion in transverse_page.criteria {
+            if let Some(previous) = existing
+                .criteria
+                .iter_mut()
+                .find(|candidate| candidate.criterion_id == criterion.criterion_id)
+            {
+                for violation in criterion.violations {
+                    merge_violation(&mut previous.violations, violation);
+                }
+            } else {
+                existing.criteria.push(criterion);
+            }
+        }
+        existing.compliance_rate = rgaa_report::compliance_rate(&existing.criteria);
+    } else {
+        pages.push(transverse_page);
+    }
+}
+
+fn split_transverse_violation(
+    violation: &Violation,
+    criterion_index: usize,
+    violation_index: usize,
+    observed: &HashMap<String, Vec<TransverseSignature>>,
+    repeated: &HashSet<TransverseSignature>,
+    page_url: &str,
+) -> (Option<Violation>, Option<Violation>) {
+    if violation.targets.len() != violation.nodes_affected
+        || violation.targets.is_empty()
+        || (!violation.nodes.is_empty() && violation.nodes.len() != violation.targets.len())
+    {
+        return (None, Some(violation.clone()));
+    }
+
+    let mut moved = violation.clone();
+    moved.nodes_affected = 0;
+    moved.nodes.clear();
+    moved.targets.clear();
+    let mut local = violation.clone();
+    local.nodes_affected = 0;
+    local.nodes.clear();
+    local.targets.clear();
+    for (node_index, target) in violation.targets.iter().enumerate() {
+        let is_transverse = target.as_ref().is_some_and(|target| {
+            target.page_url.is_none()
+                && observed
+                    .get(&target_id(criterion_index, violation_index, node_index))
+                    .is_some_and(|memberships| {
+                        memberships
+                            .iter()
+                            .filter(|signature| repeated.contains(*signature))
+                            .count()
+                            == 1
+                    })
+        });
+        if is_transverse {
+            let mut target = target.clone().expect("checked above");
+            target.page_url = Some(page_url.to_owned());
+            moved.targets.push(Some(target));
+            if !violation.nodes.is_empty() {
+                moved.nodes.push(violation.nodes[node_index].clone());
+            }
+            moved.nodes_affected += 1;
+        } else {
+            local.targets.push(target.clone());
+            if !violation.nodes.is_empty() {
+                local.nodes.push(violation.nodes[node_index].clone());
+            }
+            local.nodes_affected += 1;
+        }
+    }
+    (
+        (moved.nodes_affected > 0).then_some(moved),
+        (local.nodes_affected > 0).then_some(local),
+    )
+}
+
+fn merge_violation(violations: &mut Vec<Violation>, mut incoming: Violation) {
+    if let Some(existing) = violations.iter_mut().find(|candidate| {
+        candidate.rule_id == incoming.rule_id
+            && candidate.impact == incoming.impact
+            && candidate.description == incoming.description
+    }) {
+        existing.nodes_affected += incoming.nodes_affected;
+        existing.nodes.append(&mut incoming.nodes);
+        existing.targets.append(&mut incoming.targets);
+    } else {
+        violations.push(incoming);
+    }
 }

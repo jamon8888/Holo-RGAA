@@ -635,6 +635,7 @@ impl GapFixRules {
                         description: details.to_string(),
                         nodes_affected: nodes,
                         nodes: vec![],
+                        targets: vec![],
                     }],
                     Some(format!("gap-fix mechanism: {details}")),
                 ),
@@ -657,6 +658,7 @@ impl GapFixRules {
                             description: text.clone(),
                             nodes_affected: nodes,
                             nodes: vec![],
+                            targets: vec![],
                         }],
                         Some(format!("gap-fix review: {text}")),
                     )

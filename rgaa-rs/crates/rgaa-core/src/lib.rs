@@ -50,6 +50,6 @@ pub use types::{
     is_deterministic_source, is_site_level_criterion, pages_with_site_criteria,
     reduce_test_outcomes, AuditResult, AutomatedVerdict, Classification, ConformityStatus,
     CrawlConfig, CriterionResult, CriterionStatus, PageResult, ReviewEvent, TestOutcome,
-    VerdictBasis, Violation, SITE_LEVEL_CRITERIA, SITE_LEVEL_NOT_EVALUATED,
+    VerdictBasis, Violation, ViolationTarget, SITE_LEVEL_CRITERIA, SITE_LEVEL_NOT_EVALUATED,
     SITE_LEVEL_TOO_FEW_PAGES, TRANSVERSE_PAGE_URL, TRANSVERSE_REFERENCE_SOURCE,
 };

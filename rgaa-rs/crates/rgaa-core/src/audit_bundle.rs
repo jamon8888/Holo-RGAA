@@ -539,6 +539,7 @@ mod tests {
                         description: "Missing alt".into(),
                         nodes_affected: 2,
                         nodes: vec![],
+                        targets: vec![],
                     }],
                     confidence: None,
                     raw_confidence: None,

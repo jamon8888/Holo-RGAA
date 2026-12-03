@@ -23,6 +23,9 @@ use tracing::info;
 
 use rgaa_obscura::ObscuraBridge;
 
+const MAX_TRANSVERSE_TARGETS: usize = 32;
+const MAX_TRANSVERSE_SELECTOR_LEN: usize = 256;
+
 /// Notified once per URL as a batch progresses, with that URL and its
 /// outcome. Shared across every in-flight audit task, hence `Arc`.
 pub type BatchObserver = Arc<dyn Fn(&str, Result<&AuditResult, &str>) + Send + Sync>;
@@ -1193,11 +1196,42 @@ async fn audit_discovered_urls(
     // subtrees drive transverse detection (all audit types); the same
     // observations feed the site-level criteria when they are in scope.
     // This is browser instrumentation only — it creates no Holo request.
+    let mut target_selectors_by_url: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    let mut target_count = 0;
+    for page in &all_pages {
+        for (criterion_index, criterion) in page.criteria.iter().enumerate() {
+            if !audit_type.contains(&criterion.criterion_id) {
+                continue;
+            }
+            for (violation_index, violation) in criterion.violations.iter().enumerate() {
+                for (node_index, target) in violation.targets.iter().enumerate() {
+                    if let Some(target) = target
+                        .as_ref()
+                        .filter(|target| target.selector.len() <= MAX_TRANSVERSE_SELECTOR_LEN)
+                    {
+                        // shortcut: resolve only 32 selectors of at most 256 bytes per audit; raise these limits or chunk probes if needed.
+                        if target_count == MAX_TRANSVERSE_TARGETS {
+                            continue;
+                        }
+                        target_selectors_by_url
+                            .entry(page.url.clone())
+                            .or_default()
+                            .push((
+                                transverse::target_id(criterion_index, violation_index, node_index),
+                                target.selector.clone(),
+                            ));
+                        target_count += 1;
+                    }
+                }
+            }
+        }
+    }
     let site_contexts = {
-        let extraction = ObscuraBridge::extract_page_context_batch(
+        let extraction = ObscuraBridge::extract_page_context_batch_with_targets(
             ObscuraBridge::from_env().binary_path().to_string(),
             urls.clone(),
             1,
+            target_selectors_by_url,
         )
         .await;
         match extraction {
@@ -1217,17 +1251,28 @@ async fn audit_discovered_urls(
     // queue holds a single decision for the whole sample (R5).
     let mut page_landmarks = Vec::new();
     for page_url in &urls {
-        if let Some(value) = site_contexts.get(page_url) {
+        let context = site_contexts.get(page_url).and_then(|value| {
             match serde_json::from_value::<transverse::PageTransverseContext>(value.clone()) {
-                Ok(context) => page_landmarks.push(transverse::PageLandmarks {
-                    url: page_url.clone(),
-                    landmarks: context.transverse_landmarks,
-                }),
+                Ok(context) => Some(context),
                 Err(error) => {
-                    tracing::warn!(page_url, error = %error, "invalid transverse landmark context")
+                    tracing::warn!(page_url, error = %error, "invalid transverse landmark context");
+                    None
                 }
             }
-        }
+        });
+        page_landmarks.push(transverse::PageLandmarks {
+            url: page_url.clone(),
+            landmarks: context
+                .as_ref()
+                .map_or_else(Vec::new, |context| context.transverse_landmarks.clone()),
+            target_landmarks: context.map_or_else(HashMap::new, |context| {
+                context
+                    .transverse_targets
+                    .into_iter()
+                    .map(|target| (target.id, target.landmarks))
+                    .collect()
+            }),
+        });
     }
     let transverse_signatures = transverse::detect_transverse_landmarks(&page_landmarks);
     if !transverse_signatures.is_empty() {
@@ -1235,7 +1280,12 @@ async fn audit_discovered_urls(
             blocks = transverse_signatures.len(),
             "transverse elements detected on the sample"
         );
-        transverse::apply_transverse_pages(&mut all_pages, &transverse_signatures, audit_type);
+        transverse::apply_transverse_pages(
+            &mut all_pages,
+            &transverse_signatures,
+            &page_landmarks,
+            audit_type,
+        );
     }
 
     // RGAA 12.1/12.2/12.4/12.5 are scoped to a set of pages. A partial audit
@@ -1569,6 +1619,9 @@ pub fn aggregate_site_compliance(page_results: &[PageResult]) -> (f64, f64, Stri
 
     for page in page_results {
         for criterion in &page.criteria {
+            if criterion.source == rgaa_core::TRANSVERSE_REFERENCE_SOURCE {
+                continue;
+            }
             if !criterion_has_decision(criterion) {
                 unresolved.insert(criterion.criterion_id.clone());
             }

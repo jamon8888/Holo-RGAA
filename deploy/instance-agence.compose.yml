@@ -28,6 +28,7 @@ services:
         condition: service_healthy
     networks: [database, egress]
     ports:
+      # API_PORT is the host port; the container listener stays fixed at 3000.
       - "127.0.0.1:${API_PORT:?set API_PORT}:3000"
     restart: unless-stopped
 

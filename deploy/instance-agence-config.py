@@ -23,7 +23,10 @@ def read_env(path: str) -> dict[str, str]:
         if value.startswith("'") and value.endswith("'") and len(value) >= 2:
             value = value[1:-1]
         elif value.startswith('"') and value.endswith('"') and len(value) >= 2:
-            value = json.loads(value)
+            try:
+                value = json.loads(value)
+            except json.JSONDecodeError as error:
+                raise ValueError(f"invalid JSON value on line {number}: {error.msg} at column {error.colno}") from error
         elif "#" in value:
             value = value.split(" #", 1)[0].rstrip()
         values[key] = value

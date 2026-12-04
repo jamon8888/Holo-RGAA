@@ -14,7 +14,7 @@ action=$1
 shift
 case "$action" in create|destroy|backup|restore|purge|revoke|update|status) ;; *) usage ;; esac
 [ "$#" -le 1 ] || usage
-: "${AGENCY_ID:?set AGENCY_ID (lowercase letters, digits and hyphens)}"
+[ -n "${AGENCY_ID:-}" ] || { echo "AGENCY_ID is required and must not be empty" >&2; exit 2; }
 case "$AGENCY_ID" in
   .|..|''|*[!a-z0-9-]*|-*|*-) echo "invalid AGENCY_ID" >&2; exit 2 ;;
 esac
@@ -31,11 +31,17 @@ helper=$script_dir/instance-agence-config.py
 lock_dir=$agency_dir/.lifecycle.lock
 work_dir=
 restore_file=
+restore_active=0
 lock_held=0
 
 cleanup() {
   if [ -n "$work_dir" ]; then rm -rf "$work_dir" || :; fi
   if [ -n "$restore_file" ]; then rm -f "$restore_file" || :; fi
+  if [ "$restore_active" -eq 1 ]; then
+    for candidate in "$agency_dir"/.restore.*; do
+      [ -f "$candidate" ] && rm -f "$candidate" || :
+    done
+  fi
   if [ "$lock_held" -eq 1 ]; then rmdir "$lock_dir" || :; fi
 }
 trap cleanup 0
@@ -87,7 +93,7 @@ check_password_unchanged() {
   marker=$agency_dir/.postgres-password.sha256
   current=$(password_hash)
   if [ -f "$agency_dir/postgres_data/PG_VERSION" ] && [ ! -f "$marker" ]; then
-    echo "database password state is untracked; refuse create/update until it is reconciled manually" >&2
+    echo "database password state is untracked; verify the existing role password and restore its matching env file, or provision a new instance; do not write a marker before verification" >&2
     exit 1
   fi
   if [ -f "$marker" ] && [ "$(cat "$marker")" != "$current" ]; then
@@ -162,11 +168,13 @@ case "$action" in
       check_password_unchanged
       gzip -t "$backup_file"
       umask 077
+      restore_active=1
       restore_file=$(mktemp "$agency_dir/.restore.XXXXXX")
       gzip -dc "$backup_file" > "$restore_file"
       [ -s "$restore_file" ] && grep -q '^-- PostgreSQL database dump' "$restore_file" || { echo "backup is not a plain pg_dump SQL archive" >&2; exit 1; }
-      staging_db=rgaa_restore_$$_$(date -u +%s)
-      previous_db=rgaa_previous_$$_$(date -u +%s)
+      restore_nonce=${restore_file##*.restore.}
+      staging_db=rgaa_restore_${AGENCY_ID}_${restore_nonce}
+      previous_db=rgaa_previous_${AGENCY_ID}_${restore_nonce}
       compose exec -T postgres createdb -U "$POSTGRES_USER" --owner="$POSTGRES_USER" "$staging_db"
       # shellcheck disable=SC2016
       compose exec -T postgres psql -U "$POSTGRES_USER" -d "$staging_db" -v ON_ERROR_STOP=1 --single-transaction -f - < "$restore_file"

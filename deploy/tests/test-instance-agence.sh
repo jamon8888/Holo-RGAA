@@ -4,7 +4,7 @@ set -eu
 root=$(CDPATH= cd "$(dirname "$0")/../.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/instance-agence-test.XXXXXX")
 trap 'rm -rf "$tmp"' 0
-trap 'exit 1' HUP INT TERM
+trap 'rm -rf "$tmp"; exit 1' HUP INT TERM
 mkdir -p "$tmp/bin" "$tmp/data"
 cat > "$tmp/bin/docker" <<'EOF'
 #!/bin/sh
@@ -40,6 +40,13 @@ export DOCKER_LOG
 url=$(python3 "$root/deploy/instance-agence-config.py" url "$tmp/env")
 test "$url" = 'postgres://user%40%2F:p%40ss%3A%2F%3F%23%24@postgres:5432/db%3Aname'
 
+printf '%s\n' 'POSTGRES_USER=test' 'BROKEN="bad\q"' > "$tmp/invalid.env"
+if python3 "$root/deploy/instance-agence-config.py" url "$tmp/invalid.env" > "$tmp/config-out" 2> "$tmp/config-error"; then
+  echo "malformed quoted env value was accepted" >&2
+  exit 1
+fi
+grep -F 'line 2' "$tmp/config-error" >/dev/null
+
 PATH="$tmp/bin:$PATH" AGENCY_ID=agence-test AGENCY_ENV_FILE=$tmp/env AGENCY_DATA_DIR=$tmp/data \
   "$root/deploy/instance-agence.sh" --dry-run create > "$tmp/create"
 expected="DRY-RUN: 'docker' 'compose' '--project-name' 'holo-agence-test' '--env-file' '$tmp/env' '-f' '$root/deploy/instance-agence.compose.yml' 'up' '--detach'"
@@ -54,7 +61,7 @@ PATH="$tmp/bin:$PATH" AGENCY_ID=agence-test AGENCY_ENV_FILE=$tmp/env AGENCY_DATA
   "$root/deploy/instance-agence.sh" --dry-run backup > "$tmp/backup"
 grep -F "'exec' '-T' 'postgres' 'sh' '-c' 'pg_dump" "$tmp/backup" >/dev/null
 
-printf '%s\n' '-- PostgreSQL database dump' | gzip > "$tmp/backup.sql.gz"
+printf '%s\n' '-- PostgreSQL database dump' 'SELECT 1;' | gzip > "$tmp/backup.sql.gz"
 PATH="$tmp/bin:$PATH" AGENCY_ID=agence-test AGENCY_ENV_FILE=$tmp/env AGENCY_DATA_DIR=$tmp/data \
   "$root/deploy/instance-agence.sh" --dry-run restore "$tmp/backup.sql.gz" > "$tmp/restore" 2>&1
 grep -F 'refuse restore if API is running' "$tmp/restore" >/dev/null
@@ -89,8 +96,10 @@ if find "$root/deploy" -type f ! -name 'test-instance-agence.sh' -exec grep -iEn
 fi
 
 # Exercise one real script path against a recording docker shim.
+# The shim records a successful compose exit; it does not start containers.
 PATH="$tmp/bin:$PATH" AGENCY_ID=agence-test AGENCY_ENV_FILE=$tmp/env AGENCY_DATA_DIR=$tmp/data \
   "$root/deploy/instance-agence.sh" create
+# The shim records successful commands but intentionally does not run Compose.
 grep -F "compose --project-name holo-agence-test" "$DOCKER_LOG" >/dev/null
 test -f "$tmp/data/agence-test/.postgres-password.sha256"
 
@@ -149,6 +158,7 @@ fi
 PATH="$tmp/bin:$PATH" AGENCY_ID=agence-test AGENCY_ENV_FILE=$tmp/env AGENCY_DATA_DIR=$tmp/data \
   "$root/deploy/instance-agence.sh" restore "$1"
 grep -F -- '--single-transaction' "$DOCKER_LOG" >/dev/null
+grep -E 'createdb .*rgaa_restore_agence-test_[[:alnum:]]{6}' "$DOCKER_LOG" >/dev/null
 if find "$tmp/data/agence-test" -name '.restore.*' -print | grep . >/dev/null; then
   echo "restore temp file was not cleaned" >&2
   exit 1

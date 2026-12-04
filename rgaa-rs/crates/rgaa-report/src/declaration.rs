@@ -295,7 +295,7 @@ pub struct DeclarationFrInput<'a> {
     pub plan_action_url: Option<&'a str>,
 }
 
-fn echappe(value: &str) -> String {
+pub(crate) fn echappe(value: &str) -> String {
     value
         .replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -340,6 +340,19 @@ pub fn refuse_partial_declaration(audit_type: AuditType) -> Result<(), ReportErr
 /// Fails when no feedback destination exists: a declaration without
 /// feedback is invalid on its face. Also fails for a partial audit scope.
 pub fn render_declaration_fr(input: &DeclarationFrInput) -> Result<String, ReportError> {
+    render_declaration_fr_with_brand(input, None)
+}
+
+/// Renders the French declaration with an optional validated cabinet identity.
+///
+/// # Errors
+///
+/// Returns [`ReportError::InvalidInput`] if the declaration cannot be generated from `input`.
+#[must_use = "traiter les erreurs de validation de la déclaration"]
+pub fn render_declaration_fr_with_brand(
+    input: &DeclarationFrInput,
+    brand: Option<&crate::CabinetBrand>,
+) -> Result<String, ReportError> {
     refuse_partial_declaration(input.audit_type)?;
     let destination = crate::guard::destination_contact(input.contact).ok_or_else(|| {
         ReportError::invalid_input(
@@ -350,12 +363,23 @@ pub fn render_declaration_fr(input: &DeclarationFrInput) -> Result<String, Repor
     let _ = writeln!(out, "<!DOCTYPE html>");
     let _ = writeln!(out, "<html lang=\"fr\">");
     let _ = writeln!(out, "<head><meta charset=\"utf-8\">");
+    if let Some(brand) = brand {
+        let _ = writeln!(out, "<style>header {{ background: linear-gradient(135deg, {}, {}); color: #fff; padding: 1rem; }} .brand-logo {{ max-height: 3rem; max-width: 12rem; }}</style>", brand.primary_color, brand.secondary_color);
+    }
     let _ = writeln!(
         out,
         "<title>Déclaration d'accessibilité — {}</title></head>",
         echappe(input.service)
     );
     let _ = writeln!(out, "<body><main>");
+    if let Some(brand) = brand {
+        let logo = brand
+            .logo_data_uri
+            .as_ref()
+            .map(|uri| format!("<img class=\"brand-logo\" alt=\"\" src=\"{uri}\"> "))
+            .unwrap_or_default();
+        let _ = writeln!(out, "<header>{logo}{}</header>", echappe(&brand.name));
+    }
     let _ = writeln!(out, "<h1>Déclaration d'accessibilité</h1>");
     let _ = writeln!(
         out,
@@ -553,6 +577,27 @@ mod tests {
             delai_reponse: None,
         };
         render_declaration_fr(&input(&metrics, &ncs, &contact)).expect("rendu")
+    }
+
+    #[test]
+    fn declaration_accepts_brand_and_escapes_its_name() {
+        let metrics = metrics_80();
+        let ncs: Vec<NcEntry> = Vec::new();
+        let contact = Contact {
+            canal: "email".into(),
+            email: Some("aide@example.test".into()),
+            telephone: None,
+            formulaire: None,
+            delai_reponse: None,
+        };
+        let declaration = input(&metrics, &ncs, &contact);
+        let brand = crate::CabinetBrand::new("<script>", None, "#123456", "#234567")
+            .expect("marque valide");
+        let html =
+            render_declaration_fr_with_brand(&declaration, Some(&brand)).expect("déclaration");
+        assert!(html.contains("&lt;script&gt;"));
+        assert!(!html.contains("<header><script>"));
+        assert!(html.contains("linear-gradient(135deg, #123456, #234567)"));
     }
 
     fn metrics_80() -> SiteMetrics {

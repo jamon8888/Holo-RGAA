@@ -8429,7 +8429,9 @@ dependencies = [
 name = "rgaa-report"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
+ "image",
  "indexmap 2.14.2",
  "krilla",
  "rgaa-analysis",

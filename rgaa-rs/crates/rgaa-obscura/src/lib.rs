@@ -42,7 +42,8 @@ pub struct AnalysisPageCapture {
 /// One request observed through CDP Network events.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct NetworkRequest {
-    /// CDP `requestId`, unique within the journal.
+    /// CDP `requestId`; an unfinished document may use the `Page.navigate` command ID if Obscura
+    /// has not emitted its network event by the capture deadline.
     pub id: String,
     /// Request URL (final URL when a response was observed).
     pub url: String,
@@ -50,9 +51,9 @@ pub struct NetworkRequest {
     pub status: Option<u16>,
     /// CDP resource type, such as `Document`, `Image` or `Fetch`.
     pub resource_type: Option<String>,
-    /// Encoded response bytes reported by `loadingFinished`.
+    /// On-wire bytes transferred, unavailable from Obscura 0.2.4.
     pub transferred_bytes: Option<u64>,
-    /// Decoded response bytes; unavailable in Obscura 0.2.4 network events.
+    /// Decoded body bytes reported as `encodedDataLength` by `loadingFinished`.
     pub decoded_bytes: Option<u64>,
     /// Whether the URL host differs from the document host.
     pub third_party: bool,
@@ -438,16 +439,25 @@ impl ObscuraBridge {
                 Some(&session_id),
             )
             .await?;
+            let mut navigation_loader_id = None;
             let mut requests = HashMap::<String, NetworkRequest>::new();
+            let mut request_hosts = HashMap::<String, String>::new();
             let mut denied = std::collections::HashSet::new();
+            let mut pending = std::collections::HashSet::new();
+            let mut final_document_host = None;
             let deadline = Instant::now() + Duration::from_secs(30);
+            let mut deadline_reached = false;
             let mut loaded = false;
             let mut quiet_until = None;
             loop {
                 if Instant::now() >= deadline {
-                    return Err("timed out capturing network requests".to_owned());
+                    deadline_reached = true;
+                    break;
                 }
-                if loaded && quiet_until.is_some_and(|until| Instant::now() >= until) {
+                if loaded
+                    && pending.is_empty()
+                    && quiet_until.is_some_and(|until| Instant::now() >= until)
+                {
                     break;
                 }
                 let wait = quiet_until
@@ -468,6 +478,10 @@ impl ObscuraBridge {
                 };
                 let Some(message) = message else { continue };
                 if message.get("id").and_then(|v| v.as_u64()) == Some(nav_id) {
+                    navigation_loader_id = message
+                        .pointer("/result/loaderId")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned);
                     continue;
                 }
                 let method = message
@@ -475,33 +489,42 @@ impl ObscuraBridge {
                     .and_then(|v| v.as_str())
                     .unwrap_or_default();
                 let params = &message["params"];
-                let id = params
-                    .get("requestId")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default();
+                if method == "Page.loadEventFired" {
+                    loaded = true;
+                    quiet_until = Some(Instant::now() + Duration::from_millis(500));
+                    continue;
+                }
+                let Some(id) = params.get("requestId").and_then(|v| v.as_str()) else {
+                    continue;
+                };
                 match method {
-                    "Page.loadEventFired" => {
-                        loaded = true;
-                        quiet_until = Some(Instant::now() + Duration::from_millis(500));
-                    }
                     "Network.requestWillBeSent" => {
                         let Some(request_url) =
                             params.pointer("/request/url").and_then(|v| v.as_str())
                         else {
                             continue;
                         };
-                        let allowed = reqwest::Url::parse(request_url)
+                        let Some(host) = reqwest::Url::parse(request_url)
                             .ok()
-                            .and_then(|u| u.host_str().map(host_is_public))
-                            .unwrap_or(false);
-                        if !allowed {
+                            .and_then(|parsed| parsed.host_str().map(str::to_owned))
+                        else {
                             denied.insert(id.to_owned());
                             requests.remove(id);
+                            pending.remove(id);
+                            continue;
+                        };
+                        if !host_is_public(&host) {
+                            denied.insert(id.to_owned());
+                            requests.remove(id);
+                            request_hosts.remove(id);
+                            pending.remove(id);
                             continue;
                         }
-                        let host = reqwest::Url::parse(request_url)
-                            .ok()
-                            .and_then(|u| u.host_str().map(str::to_owned));
+                        let resource_type = params.get("type").and_then(|v| v.as_str());
+                        if resource_type == Some("Document") {
+                            final_document_host = Some(host.clone());
+                        }
+                        request_hosts.insert(id.to_owned(), host);
                         requests
                             .entry(id.to_owned())
                             .and_modify(|r| r.url = request_url.to_owned())
@@ -509,27 +532,45 @@ impl ObscuraBridge {
                                 id: id.to_owned(),
                                 url: request_url.to_owned(),
                                 status: None,
-                                resource_type: params
-                                    .get("type")
-                                    .and_then(|v| v.as_str())
-                                    .map(str::to_owned),
+                                resource_type: resource_type.map(str::to_owned),
                                 transferred_bytes: None,
                                 decoded_bytes: None,
-                                third_party: host.as_deref() != Some(page_host.as_str()),
-                                response_headers: HashMap::new(),
+                                third_party: false,
+                                response_headers: HashMap::with_capacity(4),
                             });
+                        pending.insert(id.to_owned());
                         quiet_until = Some(Instant::now() + Duration::from_millis(500));
                     }
                     "Network.responseReceived" if !denied.contains(id) => {
+                        let Some(response) = params.get("response") else {
+                            continue;
+                        };
+                        let response_url = response
+                            .get("url")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default();
+                        let Some(response_host) = reqwest::Url::parse(response_url)
+                            .ok()
+                            .and_then(|parsed| parsed.host_str().map(str::to_owned))
+                        else {
+                            denied.insert(id.to_owned());
+                            requests.remove(id);
+                            request_hosts.remove(id);
+                            pending.remove(id);
+                            continue;
+                        };
+                        if !host_is_public(&response_host) {
+                            denied.insert(id.to_owned());
+                            requests.remove(id);
+                            request_hosts.remove(id);
+                            pending.remove(id);
+                            continue;
+                        }
+                        request_hosts.insert(id.to_owned(), response_host.clone());
                         let Some(request) = requests.get_mut(id) else {
                             continue;
                         };
-                        let response = &params["response"];
-                        request.url = response
-                            .get("url")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or(&request.url)
-                            .to_owned();
+                        request.url = response_url.to_owned();
                         request.status = response
                             .get("status")
                             .and_then(|v| v.as_u64())
@@ -538,8 +579,9 @@ impl ObscuraBridge {
                             .get("type")
                             .and_then(|v| v.as_str())
                             .map(str::to_owned);
-                        request.transferred_bytes =
-                            response.get("encodedDataLength").and_then(|v| v.as_u64());
+                        if request.resource_type.as_deref() == Some("Document") {
+                            final_document_host = Some(response_host);
+                        }
                         if let Some(headers) = response.get("headers").and_then(|v| v.as_object()) {
                             for key in ["content-type", "content-length", "cache-control", "server"]
                             {
@@ -561,16 +603,50 @@ impl ObscuraBridge {
                     }
                     "Network.loadingFinished" if !denied.contains(id) => {
                         if let Some(request) = requests.get_mut(id) {
-                            request.transferred_bytes =
+                            request.decoded_bytes =
                                 params.get("encodedDataLength").and_then(|v| v.as_u64());
                         }
+                        pending.remove(id);
                         quiet_until = Some(Instant::now() + Duration::from_millis(500));
                     }
-                    "Network.loadingFailed" => {
+                    "Network.loadingFailed" if !denied.contains(id) => {
+                        pending.remove(id);
                         quiet_until = Some(Instant::now() + Duration::from_millis(500))
                     }
                     _ => {}
                 }
+            }
+            if deadline_reached
+                && !requests
+                    .values()
+                    .any(|request| request.resource_type.as_deref() == Some("Document"))
+            {
+                let id = navigation_loader_id.unwrap_or_else(|| format!("navigation-{nav_id}"));
+                let host = reqwest::Url::parse(url)
+                    .ok()
+                    .and_then(|parsed| parsed.host_str().map(str::to_owned));
+                if let Some(host) = host.filter(|host| host_is_public(host)) {
+                    request_hosts.insert(id.clone(), host.clone());
+                    final_document_host.get_or_insert(host);
+                    requests.insert(
+                        id.clone(),
+                        NetworkRequest {
+                            id,
+                            url: url.to_owned(),
+                            status: None,
+                            resource_type: Some("Document".into()),
+                            transferred_bytes: None,
+                            decoded_bytes: None,
+                            third_party: false,
+                            response_headers: HashMap::new(),
+                        },
+                    );
+                }
+            }
+            let document_host = final_document_host.as_deref().unwrap_or(&page_host);
+            for request in requests.values_mut() {
+                request.third_party =
+                    request_hosts.get(&request.id).map(String::as_str) != Some(document_host);
             }
             let mut requests = requests.into_values().collect::<Vec<_>>();
             requests.sort_by(|left, right| left.url.cmp(&right.url));

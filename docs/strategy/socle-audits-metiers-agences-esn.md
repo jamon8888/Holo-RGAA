@@ -120,18 +120,27 @@ API officielles, pas par du scraping de plateformes qui l'interdisent.
   `Network.enable` est accepté et émet `requestWillBeSent`, `responseReceived` (`type`, `status`, en-têtes de
   réponse) et `loadingFinished` (`encodedDataLength`) pour **toutes** les ressources, `fetch()` compris. Limites
   observées : chaque événement arrive **en double** (dédupliquer par `requestId`) ; les **en-têtes de requête sont
-  vides** ; `performance.getEntriesByType("resource")` renvoie `[]`, donc **une sonde JS ne peut pas mesurer le poids**
+  vides** ; `encodedDataLength` est la taille **décompressée**, pas la taille transférée sur le réseau, et
+  `content-encoding` n'est pas exposé. Il doit donc alimenter `decoded_bytes` ; `transferred_bytes` reste inconnu.
+  `performance.getEntriesByType("resource")` renvoie `[]`, donc **une sonde JS ne peut pas mesurer le poids**
   — la capture doit se faire côté CDP dans `rgaa-obscura`. Non vérifié : ressources tierces en HTTPS et détails TLS
   (`securityDetails`).
 
   Le test navigateur `rgaa-obscura/tests/network_capture.rs` reprend ce cas sur le corpus local : document,
-  CSS, JS, SVG et `fetch()` donnent cinq requêtes distinctes, avec statut, type, octets transférés et les en-têtes
+  CSS, JS, SVG et `fetch()` donnent cinq requêtes distinctes, avec statut, type, octets décompressés et les en-têtes
   de réponse `content-type`, `content-length` et `cache-control` lorsqu'ils existent. Le sous-appel vers
   `127.0.0.2:9` est refusé par le prédicat injecté et absent du journal ; sans prédicat, la capture rend une liste
-  vide. Les événements observés ne fournissent pas d'octets décodés, donc `decoded_bytes` reste `None`. Les IDs
+  vide. Une réponse SVG `max-age=3600` réutilisée lors d'une seconde navigation locale n'émet ni
+  `Network.requestServedFromCache` ni `response.fromDiskCache` sous Obscura 0.2.4 ; le test compte les accès du
+  serveur local pour établir que le corps n'est téléchargé qu'une fois. Les IDs
   des documents changent d'une navigation à l'autre : le test compare la liste stable par URL, statut, type et poids,
   puis vérifie séparément l'unicité des `requestId` au sein d'une capture. Le marqueur « tiers » compare les hôtes
-  littéraux au document ; la classification par site enregistrable reste à faire avant un usage métier.
+  littéraux au document final ; la classification par site enregistrable reste à faire avant un usage métier.
+  Une redirection locale `127.0.0.1` → `127.0.0.2` confirme que les ressources du document final ne sont pas
+  classées tierces. Sur une navigation locale dont le serveur retarde la réponse de 31 s, Obscura 0.2.4 n'émet
+  aucun événement `Network` avant l'échéance globale de 30 s. La capture conserve alors l'entrée `Document` avec
+  `status: None`, en utilisant l'identifiant de commande `Page.navigate` comme repli ; pour les requêtes dont
+  `requestWillBeSent` est émis, elle attend `loadingFinished` ou `loadingFailed` avant de terminer.
 
 Recommandation : **RGESN en deuxième**. C'est le plus proche structurellement du RGAA (critères numérotés,
 référentiel public français, même cible), donc le test le moins cher de l'abstraction A1–A3. Commencer par ses

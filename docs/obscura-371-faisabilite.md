@@ -16,7 +16,7 @@ Les points d’entrée observés sont crates/obscura-render/src/paint.rs::non_ge
 |---|---|---:|---|
 | A — valeurs CSSOM initiales | Petite correction dans le snapshot calculé. Le renderer conserve déjà les états par défaut (None/valeurs par défaut) ; le CSSOM les omet. Le diff ci-dessous renvoie les quatre valeurs initiales quand aucun état auteur ne les remplace. Il reste à sérialiser complètement les cas non initiaux avant d’en faire une correction de conformité générale. | 0,5–1 j | Le faux « image de fond » ne devient pas un faux Pass : le collecteur traite "" comme inconnu, et renvoie review si l’absence d’image n’est pas prouvée. Le calcul des couleurs sur les cas simples existe dans Holo. Le CSSOM amont reste non conforme tant que le correctif n’y est pas livré. |
 | B — rendu texte Canvas | Changement de moteur, pas une correction locale. fillText dessine actuellement une grille pseudo-aléatoire de 5×7 par caractère, avance constante, et measureText retourne 6 × taille × nombre de caractères. Il faut intégrer shaping, fontes et métriques, puis respecter baseline/alignement/transform/clipping et cohérence avec getImageData. | 2–4 semaines, avec validation de parité | Le shim de #456 contourne Canvas pour le texte DOM qu’il peut mesurer, via styles calculés et ratio WCAG en Rust. Il ne répare pas axe.commons.text.isIconLigature ni la règle axe color-contrast d’origine; il ne voit pas le texte peint dans un <canvas>. L’incertitude de fond, d’image, filtre, opacité ou composition reste classée review, jamais fail fabriqué. |
-| C — DOM des tableaux | Faisable, mais multi-interface : classes HTMLTableElement, HTMLTableRowElement, HTMLTableCellElement, collections, index, sections et réflexion des spans. Le diff ci-dessous est une sonde minimale (rows/tBodies/caption/cells/index/spans) ; la conformité complète demande aussi les collections vivantes, les insertions/suppressions, sectionRowIndex, createTHead/createTFoot/createCaption, et les bornes de réflexion exactes. | 2–4 j | Non corrigée par #456. td-headers-attr, th-has-data-cells et empty-table-header restent dépendants des APIs DOM de tableau manquantes et peuvent rendre incomplete. |
+| C — DOM des tableaux | Faisable, mais multi-interface : classes HTMLTableElement, HTMLTableRowElement, HTMLTableCellElement, collections, index, sections et réflexion des spans. Le diff ci-dessous est une sonde minimale (rows/tBodies/caption/cells/index/spans) ; la conformité complète demande aussi les collections vivantes, les insertions/suppressions, sectionRowIndex, createTHead/createTFoot/createCaption, et les bornes de réflexion exactes. | 2–4 j | Non corrigée par #456. td-headers-attr, th-has-data-cells et td-has-header (les trois règles mappées à 5.7 dans axe_mapper.rs) restent dépendants des APIs DOM de tableau manquantes et peuvent rendre incomplete. |
 
 ### Alternative côté Holo pour B
 
@@ -95,10 +95,21 @@ Le POC ajoute des prototypes spécialisés et les sélectionne dans _elementClas
         return table ? Array.from(table.rows).indexOf(this) : -1;
       }
     };
+    function _parseTableSpan(value, fallback, max, zeroAllowed) {
+      const digits = String(value ?? "").replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "");
+      if (!/^[0-9]+$/.test(digits)) return fallback;
+      const parsed = Number(digits);
+      if (!Number.isFinite(parsed)) return max;
+      const bounded = Math.min(parsed, max);
+      return zeroAllowed ? bounded : Math.max(1, bounded);
+    }
     globalThis.HTMLTableCellElement = class HTMLTableCellElement extends Element {
-      get cellIndex() { return this.parentElement ? Array.from(this.parentElement.cells).indexOf(this) : -1; }
-      get colSpan() { const n = parseInt(this.getAttribute("colspan"), 10); return Number.isFinite(n) && n > 0 ? Math.min(n, 1000) : 1; }
-      get rowSpan() { const n = parseInt(this.getAttribute("rowspan"), 10); return Number.isFinite(n) && n >= 0 ? Math.min(n, 65534) : 1; }
+      get cellIndex() {
+        const row = this.parentElement;
+        return row instanceof HTMLTableRowElement ? Array.from(row.cells).indexOf(this) : -1;
+      }
+      get colSpan() { return _parseTableSpan(this.getAttribute("colspan"), 1, 1000, false); }
+      get rowSpan() { return _parseTableSpan(this.getAttribute("rowspan"), 1, 65534, true); }
     };
 
 Test dans obscura-js/src/runtime.rs :
@@ -112,8 +123,23 @@ Test dans obscura-js/src/runtime.rs :
         document.createElement('td') instanceof HTMLTableCellElement];
     })()"#).unwrap();
     assert_eq!(out, serde_json::json!([2, 1, "Data", 2, 0, 1, 2, 0, true, true, true]));
+    let edge_cases = rt.evaluate(r#"(() => {
+      const parent = document.createElement('div'), orphan = document.createElement('td');
+      parent.appendChild(orphan);
+      const cell = document.createElement('td');
+      cell.setAttribute('colspan', '2junk');
+      const badColSpan = cell.colSpan;
+      cell.setAttribute('colspan', '1001');
+      const cappedColSpan = cell.colSpan;
+      cell.setAttribute('rowspan', '2junk');
+      const badRowSpan = cell.rowSpan;
+      cell.setAttribute('rowspan', '65535');
+      const cappedRowSpan = cell.rowSpan;
+      return [orphan.cellIndex, badColSpan, cappedColSpan, badRowSpan, cappedRowSpan];
+    })()"#).unwrap();
+    assert_eq!(edge_cases, serde_json::json!([-1, 1, 1000, 1, 65534]));
 
-Le branchement des trois classes dans _elementClassFor et _elementClassForKnownName fait également partie du diff. Le POC reste incomplet : les collections doivent devenir vivantes et les règles de réflexion des attributs doivent être complétées avant livraison amont.
+Le branchement des trois classes dans _elementClassFor et _elementClassForKnownName fait également partie du diff. Le POC reste incomplet : les collections doivent devenir vivantes, et les setters ainsi que les autres règles de réflexion des attributs doivent être complétés avant livraison amont. Le parseur ci-dessus rejette désormais les suffixes non numériques et applique les valeurs par défaut/plafonds testés.
 
 ## Recommandation
 

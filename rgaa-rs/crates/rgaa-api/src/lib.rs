@@ -348,6 +348,7 @@ pub fn build_app_with_api_keys(
             "/v1/admin/keys/:key_id",
             axum::routing::delete(routes::revoke_api_key),
         )
+        .route("/v1/admin/comptes/purge", post(compte::purge))
         .route_layer(middleware::from_fn_with_state(
             admin_auth,
             routes::auth_middleware,

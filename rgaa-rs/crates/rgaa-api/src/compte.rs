@@ -3,7 +3,7 @@ use axum::{
     http::StatusCode,
     Json,
 };
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use csv::ReaderBuilder;
 use serde::{Deserialize, Serialize};
 use sqlx::{postgres::PgRow, Row};
@@ -84,6 +84,7 @@ pub struct Compte {
     pub nom: String,
     pub statut: String,
     pub created_at: chrono::DateTime<chrono::Utc>,
+    pub suivi_termine_at: Option<NaiveDate>,
 }
 
 #[derive(Debug, Serialize)]
@@ -148,6 +149,119 @@ pub struct ListQuery {
     pub offset: Option<u32>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RetentionReason {
+    ProspectSansConversionDepuis12Mois,
+    ClientSuiviTermineDepuis12Mois,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetentionDecision {
+    Conserver,
+    Purger(RetentionReason),
+}
+
+/// Décide si le compte peut être purgé selon la règle de conservation DC-12.
+pub fn retention_decision(compte: &Compte, now: DateTime<Utc>) -> RetentionDecision {
+    match compte.statut.as_str() {
+        "prospect"
+            if compte
+                .created_at
+                .checked_add_months(chrono::Months::new(12))
+                .is_some_and(|expires| expires <= now) =>
+        {
+            RetentionDecision::Purger(RetentionReason::ProspectSansConversionDepuis12Mois)
+        }
+        "client"
+            if compte.suivi_termine_at.is_some_and(|date| {
+                date.checked_add_months(chrono::Months::new(12))
+                    .is_some_and(|expiry| expiry <= now.date_naive())
+            }) =>
+        {
+            RetentionDecision::Purger(RetentionReason::ClientSuiviTermineDepuis12Mois)
+        }
+        _ => RetentionDecision::Conserver,
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct PurgeCandidate {
+    pub id: Uuid,
+    pub statut: String,
+    pub raison: RetentionReason,
+}
+
+#[derive(Deserialize)]
+pub struct PurgeRequest {
+    pub org_id: Uuid,
+    #[serde(default = "default_dry_run")]
+    pub dry_run: bool,
+}
+
+fn default_dry_run() -> bool {
+    true
+}
+
+#[derive(Serialize)]
+pub struct PurgeReport {
+    pub dry_run: bool,
+    pub comptes: Vec<PurgeCandidate>,
+}
+
+pub async fn purge(
+    State(state): State<AppState>,
+    Json(input): Json<PurgeRequest>,
+) -> Result<Json<PurgeReport>, StatusCode> {
+    let mut tx = state
+        .storage
+        .pool()
+        .begin()
+        .await
+        .map_err(|error| internal_error("begin account purge", error))?;
+    let rows = sqlx::query("SELECT id, nom, statut, created_at, suivi_termine_at FROM comptes_clients WHERE org_id = $1 ORDER BY id FOR UPDATE")
+        .bind(input.org_id).fetch_all(&mut *tx).await
+        .map_err(|error| internal_error("list accounts for purge", error))?;
+    let accounts = rows
+        .iter()
+        .map(account_from_row)
+        .collect::<Result<Vec<_>, _>>()?;
+    let now = Utc::now();
+    let candidates = rows
+        .iter()
+        .zip(&accounts)
+        .filter_map(|(row, compte)| match retention_decision(compte, now) {
+            RetentionDecision::Purger(raison) => Some(
+                row.try_get("id")
+                    .map(|id| PurgeCandidate {
+                        id,
+                        statut: compte.statut.clone(),
+                        raison,
+                    })
+                    .map_err(|error| internal_error("decode purge account id", error)),
+            ),
+            RetentionDecision::Conserver => None,
+        })
+        .collect::<Result<Vec<_>, StatusCode>>()?;
+    if !input.dry_run && !candidates.is_empty() {
+        let ids: Vec<Uuid> = candidates.iter().map(|candidate| candidate.id).collect();
+        sqlx::query("DELETE FROM comptes_clients WHERE org_id = $1 AND id = ANY($2)")
+            .bind(input.org_id)
+            .bind(&ids)
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| internal_error("purge accounts", error))?;
+        tracing::info!(org_id = %input.org_id, count = ids.len(), "purged eligible accounts");
+    }
+    tx.commit()
+        .await
+        .map_err(|error| internal_error("commit account purge", error))?;
+    Ok(Json(PurgeReport {
+        dry_run: input.dry_run,
+        comptes: candidates,
+    }))
+}
+
 pub async fn create(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthContext>,
@@ -157,7 +271,7 @@ pub async fn create(
     if !valid_compte_name(nom) || !valid_initial_status(input.statut.as_deref()) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let row = sqlx::query("INSERT INTO comptes_clients (org_id, nom, statut) VALUES ($1, $2, 'prospect') RETURNING id, nom, statut, created_at")
+    let row = sqlx::query("INSERT INTO comptes_clients (org_id, nom, statut) VALUES ($1, $2, 'prospect') RETURNING id, nom, statut, created_at, suivi_termine_at")
         .bind(auth.org_id)
         .bind(nom)
         .fetch_one(state.storage.pool())
@@ -191,6 +305,9 @@ fn account_from_row(row: &PgRow) -> Result<Compte, StatusCode> {
         created_at: row
             .try_get("created_at")
             .map_err(|error| internal_error("decode account date", error))?,
+        suivi_termine_at: row
+            .try_get("suivi_termine_at")
+            .map_err(|error| internal_error("decode account follow-up end date", error))?,
     })
 }
 
@@ -200,7 +317,7 @@ pub async fn get(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Compte>, StatusCode> {
     let row = sqlx::query(
-        "SELECT id, nom, statut, created_at FROM comptes_clients WHERE org_id = $1 AND id = $2",
+        "SELECT id, nom, statut, created_at, suivi_termine_at FROM comptes_clients WHERE org_id = $1 AND id = $2",
     )
     .bind(auth.org_id)
     .bind(id)
@@ -216,7 +333,7 @@ pub async fn list(
     Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Vec<Compte>>, StatusCode> {
-    let rows = sqlx::query("SELECT id, nom, statut, created_at FROM comptes_clients WHERE org_id = $1 ORDER BY created_at DESC, id LIMIT $2 OFFSET $3")
+    let rows = sqlx::query("SELECT id, nom, statut, created_at, suivi_termine_at FROM comptes_clients WHERE org_id = $1 ORDER BY created_at DESC, id LIMIT $2 OFFSET $3")
         .bind(auth.org_id)
         .bind(page_limit(query.limit))
         .bind(i64::from(query.offset.unwrap_or_default()))
@@ -250,19 +367,20 @@ pub async fn add_asset(
     Path(id): Path<Uuid>,
     Json(input): Json<CreateActif>,
 ) -> Result<(StatusCode, Json<Actif>), StatusCode> {
-    owned_account(&state, auth.org_id, id).await?;
     let kind = input.type_actif.as_str();
     let mut value = input.valeur.trim().to_owned();
     let host = if kind == "url" {
-        let parsed = parse_http_url(&value).map_err(|_| StatusCode::BAD_REQUEST)?;
-        value = parsed.to_string();
-        Some(parsed.host_str().ok_or(StatusCode::BAD_REQUEST)?.to_owned())
+        let (normalized, host) =
+            validate_import_url(&value).map_err(|_| StatusCode::BAD_REQUEST)?;
+        value = normalized;
+        Some(host)
     } else {
         None
     };
     if !matches!(kind, "url" | "domaine" | "depot") || !valid_asset_value(&value) {
         return Err(StatusCode::BAD_REQUEST);
     }
+    owned_account(&state, auth.org_id, id).await?;
     let result = sqlx::query("INSERT INTO actifs (org_id, compte_id, type, valeur, hote) VALUES ($1, $2, $3, $4, $5) RETURNING id")
         .bind(auth.org_id)
         .bind(id)
@@ -705,5 +823,70 @@ mod tests {
         );
         assert!(validate_import_url(&too_long_host).is_err());
         assert!(parse_http_url("ftp://example.test").is_err());
+    }
+
+    #[test]
+    fn retention_decision_obeys_calendar_month_boundaries() {
+        let created = chrono::DateTime::parse_from_rfc3339("2025-01-01T00:00:00Z")
+            .unwrap()
+            .to_utc();
+        let now = |date: &str| {
+            chrono::DateTime::parse_from_rfc3339(&format!("{date}T00:00:00Z"))
+                .unwrap()
+                .to_utc()
+        };
+        let prospect = |created_at| Compte {
+            id: Uuid::nil(),
+            nom: String::new(),
+            statut: "prospect".into(),
+            created_at,
+            suivi_termine_at: None,
+        };
+        let cases = [
+            (
+                "11 months 29 days",
+                prospect(created),
+                "2025-12-30",
+                RetentionDecision::Conserver,
+            ),
+            (
+                "12 months exactly",
+                prospect(created),
+                "2026-01-01",
+                RetentionDecision::Purger(RetentionReason::ProspectSansConversionDepuis12Mois),
+            ),
+        ];
+        for (label, compte, date, expected) in cases {
+            assert_eq!(retention_decision(&compte, now(date)), expected, "{label}");
+        }
+
+        let client = Compte {
+            statut: "client".into(),
+            suivi_termine_at: Some(NaiveDate::from_ymd_opt(2025, 1, 1).unwrap()),
+            ..prospect(created)
+        };
+        assert_eq!(
+            retention_decision(&client, now("2025-12-30")),
+            RetentionDecision::Conserver
+        );
+        assert_eq!(
+            retention_decision(&client, now("2026-01-01")),
+            RetentionDecision::Purger(RetentionReason::ClientSuiviTermineDepuis12Mois)
+        );
+        let suivi_ouvert = Compte {
+            suivi_termine_at: None,
+            ..client
+        };
+        assert_eq!(
+            retention_decision(&suivi_ouvert, now("2030-01-01")),
+            RetentionDecision::Conserver
+        );
+    }
+
+    #[test]
+    fn shared_url_validation_rejects_hostnames_over_200_characters() {
+        let host = format!("{}.example", "a".repeat(200));
+        assert!(validate_import_url(&format!("https://{host}/")).is_err());
+        assert!(validate_import_url("https://example.test/").is_ok());
     }
 }

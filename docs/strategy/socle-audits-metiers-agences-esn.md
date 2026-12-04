@@ -124,6 +124,15 @@ API officielles, pas par du scraping de plateformes qui l'interdisent.
   — la capture doit se faire côté CDP dans `rgaa-obscura`. Non vérifié : ressources tierces en HTTPS et détails TLS
   (`securityDetails`).
 
+  Le test navigateur `rgaa-obscura/tests/network_capture.rs` reprend ce cas sur le corpus local : document,
+  CSS, JS, SVG et `fetch()` donnent cinq requêtes distinctes, avec statut, type, octets transférés et les en-têtes
+  de réponse `content-type`, `content-length` et `cache-control` lorsqu'ils existent. Le sous-appel vers
+  `127.0.0.2:9` est refusé par le prédicat injecté et absent du journal ; sans prédicat, la capture rend une liste
+  vide. Les événements observés ne fournissent pas d'octets décodés, donc `decoded_bytes` reste `None`. Les IDs
+  des documents changent d'une navigation à l'autre : le test compare la liste stable par URL, statut, type et poids,
+  puis vérifie séparément l'unicité des `requestId` au sein d'une capture. Le marqueur « tiers » compare les hôtes
+  littéraux au document ; la classification par site enregistrable reste à faire avant un usage métier.
+
 Recommandation : **RGESN en deuxième**. C'est le plus proche structurellement du RGAA (critères numérotés,
 référentiel public français, même cible), donc le test le moins cher de l'abstraction A1–A3. Commencer par ses
 critères qui ne demandent **pas** la capture réseau ; ajouter celle-ci en étape dédiée.

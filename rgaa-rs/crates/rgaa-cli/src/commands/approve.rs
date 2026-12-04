@@ -36,6 +36,29 @@ pub(crate) fn default_key_path() -> Result<PathBuf, CliError> {
 }
 
 pub(crate) fn load_key(path: &std::path::Path) -> Result<ApprovalKey, CliError> {
+    let metadata = std::fs::symlink_metadata(path).map_err(|e| {
+        CliError::execution(format!(
+            "{}: approval impossible without an existing key: {e}",
+            path.display()
+        ))
+    })?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(CliError::execution(format!(
+            "{}: approval key must be a regular file, not a symbolic link",
+            path.display()
+        )));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return Err(CliError::execution(format!(
+                "{}: approval key permissions allow group or other access; correct with `chmod 600 {}`",
+                path.display(),
+                path.display()
+            )));
+        }
+    }
     let bytes = std::fs::read(path).map_err(|e| {
         CliError::execution(format!(
             "{}: approval impossible without an existing key: {e}",
@@ -65,8 +88,7 @@ fn load_or_create_key(path: &std::path::Path) -> Result<ApprovalKey, CliError> {
     }
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
-    // shortcut: the owner-only mode is unix-only; on Windows the file inherits the profile's ACL
-    // (user-private by default). Set an explicit ACL if the key must live outside the profile.
+    // shortcut: Windows creation inherits the parent DACL, which may grant other users access; add current-user-only ACL creation when a supported Windows ACL API is available.
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -106,6 +128,7 @@ mod tests {
         let a = load_or_create_key(&path).unwrap();
         let b = load_or_create_key(&path).unwrap();
         assert_eq!(a, b);
+        assert_eq!(load_key(&path).unwrap(), a);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -114,6 +137,36 @@ mod tests {
                 0o600
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_group_or_other_readable_key_without_exposing_its_contents() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("approval.key");
+        let secret = b"this key must never appear in the error";
+        std::fs::write(&path, [secret.as_slice(), &[0; 8]].concat()).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let error = load_key(&path).unwrap_err().to_string();
+        assert!(error.contains("chmod 600"));
+        assert!(!error.contains(std::str::from_utf8(secret).unwrap()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_symbolic_link_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.key");
+        let link = dir.path().join("approval.key");
+        std::fs::write(&target, [7u8; 32]).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let error = load_key(&link).unwrap_err().to_string();
+        assert!(error.contains("symbolic link"));
+        assert!(!error.contains(&format!("{:?}", [7u8; 32])));
     }
 
     #[test]

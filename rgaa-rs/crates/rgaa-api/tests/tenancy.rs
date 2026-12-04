@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use rgaa_api::batch::{system_clock, BatchRunner, BatchService, InMemoryBatchStore};
 use rgaa_api::routes::{
-    admin_auth, audit_auth, ApiKeyValidator, AuthContext, ADMIN_SCOPE, AUDIT_SCOPE,
+    admin_auth, audit_auth, ApiKeyValidator, AuthContext, ADMIN_SCOPE, AUDIT_SCOPE, COMPTE_SCOPE,
 };
 use rgaa_api::{build_app_with_api_keys, AppState};
 use rgaa_core::{AuditBundle, AuditConfig, AuditResult, CrawlConfig};
@@ -178,6 +178,16 @@ impl ApiKeyValidator for OrgKeys {
                 key_id: Uuid::new_v4(),
                 scopes: vec![AUDIT_SCOPE.to_string()],
             }),
+            ("key-a-compte", COMPTE_SCOPE) => Some(AuthContext {
+                org_id: ORG_A,
+                key_id: Uuid::new_v4(),
+                scopes: vec![COMPTE_SCOPE.to_string()],
+            }),
+            ("key-b-compte", COMPTE_SCOPE) => Some(AuthContext {
+                org_id: ORG_B,
+                key_id: Uuid::new_v4(),
+                scopes: vec![COMPTE_SCOPE.to_string()],
+            }),
             ("admin", ADMIN_SCOPE) => Some(AuthContext {
                 org_id: ORG_A,
                 key_id: Uuid::nil(),
@@ -252,7 +262,19 @@ async fn foreign_account_is_hidden_as_not_found() {
             &app,
             Method::GET,
             &format!("/v1/comptes/{id}"),
-            Some("key-b"),
+            Some("key-a-compte"),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(
+            &app,
+            Method::GET,
+            &format!("/v1/comptes/{id}"),
+            Some("key-b-compte"),
             None
         )
         .await
@@ -272,16 +294,17 @@ async fn imports_thirty_accounts_in_under_two_minutes() {
     );
     sqlx::query("INSERT INTO organizations (id, name, plan) VALUES ($1, 'tenant-a-test', 'free') ON CONFLICT (id) DO NOTHING")
         .bind(ORG_A).execute(storage.pool()).await.expect("test organization");
-    let app = app_with_storage(storage);
+    let prefix = Uuid::new_v4().simple().to_string();
+    let app = app_with_storage(storage.clone());
     let urls: Vec<String> = (0..30)
-        .map(|i| format!("https://client-{i}.example/"))
+        .map(|i| format!("https://client-{prefix}-{i}.example/"))
         .collect();
     let started = std::time::Instant::now();
     let response = send(
         &app,
         Method::POST,
         "/v1/comptes/import",
-        Some("key-a"),
+        Some("key-a-compte"),
         Some(json!({"urls": urls})),
     )
     .await;
@@ -291,7 +314,115 @@ async fn imports_thirty_accounts_in_under_two_minutes() {
         .expect("import result body");
     let result: Value = serde_json::from_slice(&body).expect("import result JSON");
     assert_eq!(result["imported"], 30);
+    let pattern = format!("client-{prefix}-%");
+    let accounts: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM comptes_clients WHERE org_id = $1 AND hote_import LIKE $2",
+    )
+    .bind(ORG_A)
+    .bind(&pattern)
+    .fetch_one(storage.pool())
+    .await
+    .expect("count imported accounts");
+    let assets: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM actifs WHERE org_id = $1 AND hote LIKE $2")
+            .bind(ORG_A)
+            .bind(&pattern)
+            .fetch_one(storage.pool())
+            .await
+            .expect("count imported assets");
+    assert_eq!(accounts, 30);
+    assert_eq!(assets, 30);
     assert!(started.elapsed().as_secs() < 120);
+}
+
+#[tokio::test]
+async fn audit_only_key_cannot_record_account_mandate() {
+    let app = app();
+    assert_eq!(
+        send(
+            &app,
+            Method::POST,
+            &format!("/v1/comptes/{}/mandat", Uuid::new_v4()),
+            Some("key-a"),
+            Some(json!({"portees":["login"],"date":"2026-01-01","signataire":"A","reference_document":"m.pdf"})),
+        )
+        .await
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
+async fn import_handler_reports_duplicate_lines_and_reuses_host_account() {
+    let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");
+    let storage: Arc<dyn Storage> = Arc::new(
+        rgaa_storage::PostgresStorage::new(&url)
+            .await
+            .expect("connect and migrate disposable database"),
+    );
+    sqlx::query("INSERT INTO organizations (id, name, plan) VALUES ($1, 'tenant-a-test', 'free') ON CONFLICT (id) DO NOTHING")
+        .bind(ORG_A).execute(storage.pool()).await.expect("test organization");
+    let app = app_with_storage(storage.clone());
+    let host = format!("repeat-{}.example", Uuid::new_v4().simple());
+    let first = format!("https://{host}/first");
+    let second = format!("https://{host}/second");
+    let response = send(
+        &app,
+        Method::POST,
+        "/v1/comptes/import",
+        Some("key-a-compte"),
+        Some(json!({"urls":[first, second, first]})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .expect("import result body");
+    let result: Value = serde_json::from_slice(&body).expect("import result JSON");
+    assert_eq!(result["imported"], 2);
+    assert_eq!(result["rejected"][0]["line"], 3);
+    let accounts: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM comptes_clients WHERE org_id = $1 AND hote_import = $2",
+    )
+    .bind(ORG_A)
+    .bind(&host)
+    .fetch_one(storage.pool())
+    .await
+    .expect("count imported accounts");
+    let assets: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM actifs WHERE org_id = $1 AND hote = $2")
+            .bind(ORG_A)
+            .bind(&host)
+            .fetch_one(storage.pool())
+            .await
+            .expect("count imported assets");
+    assert_eq!((accounts, assets), (1, 2));
+    let replay = send(
+        &app,
+        Method::POST,
+        "/v1/comptes/import",
+        Some("key-a-compte"),
+        Some(json!({"urls":[first, second]})),
+    )
+    .await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    let accounts_after: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM comptes_clients WHERE org_id = $1 AND hote_import = $2",
+    )
+    .bind(ORG_A)
+    .bind(&host)
+    .fetch_one(storage.pool())
+    .await
+    .expect("count account after replay");
+    let assets_after: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM actifs WHERE org_id = $1 AND hote = $2")
+            .bind(ORG_A)
+            .bind(&host)
+            .fetch_one(storage.pool())
+            .await
+            .expect("count assets after replay");
+    assert_eq!((accounts_after, assets_after), (1, 2));
 }
 
 async fn send(

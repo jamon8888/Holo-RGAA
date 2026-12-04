@@ -1,18 +1,22 @@
 use axum::{
-    extract::{Extension, Path, State},
+    extract::{Extension, Path, Query, State},
     http::StatusCode,
     Json,
 };
 use chrono::NaiveDate;
+use csv::ReaderBuilder;
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
-use std::time::Instant;
+use sqlx::{postgres::PgRow, Row};
+use std::{fmt::Display, time::Instant};
+use url::Url;
 use uuid::Uuid;
 
 use crate::{routes::AuthContext, AppState};
 
 const MAX_IMPORT_BYTES: usize = 1_048_576;
 const MAX_IMPORT_ROWS: usize = 1_000;
+const MAX_NOM_CHARS: usize = 200;
+const MAX_ACTIF_CHARS: usize = 2_048;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveAction {
@@ -48,19 +52,30 @@ pub struct CompteMandate<'a> {
     pub mandat: Option<&'a Mandate<'a>>,
 }
 
-/// Refuse any active operation unless a complete recorded mandate grants its exact scope.
+/// Décide si un compte client peut effectuer l'action active demandée.
 pub fn ensure_mandate(compte: &CompteMandate<'_>, action: ActiveAction) -> Result<(), StatusCode> {
     compte
         .mandat
         .filter(|_| compte.statut == "client")
-        .filter(|m| {
-            m.signed_date.is_some()
-                && m.signatory.is_some_and(|s| !s.trim().is_empty())
-                && m.document_reference.is_some_and(|d| !d.trim().is_empty())
-                && m.scopes.iter().any(|scope| scope == action.scope())
+        .filter(|mandat| {
+            mandate_is_complete(mandat)
+                && mandat
+                    .signed_date
+                    .is_some_and(|date| date <= chrono::Utc::now().date_naive())
+                && mandat.scopes.iter().any(|scope| scope == action.scope())
         })
         .map(|_| ())
         .ok_or(StatusCode::FORBIDDEN)
+}
+
+fn mandate_is_complete(mandat: &Mandate<'_>) -> bool {
+    !mandat.scopes.is_empty()
+        && mandat
+            .signatory
+            .is_some_and(|value| !value.trim().is_empty())
+        && mandat
+            .document_reference
+            .is_some_and(|value| !value.trim().is_empty())
 }
 
 #[derive(Debug, Serialize)]
@@ -82,11 +97,8 @@ pub struct Actif {
 #[derive(Deserialize)]
 pub struct CreateCompte {
     pub nom: String,
-    #[serde(default = "prospect")]
-    pub statut: String,
-}
-fn prospect() -> String {
-    "prospect".into()
+    #[serde(default)]
+    pub statut: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -105,22 +117,35 @@ pub struct CreateMandate {
 
 #[derive(Deserialize)]
 pub struct ImportPortfolio {
-    #[serde(default)]
-    pub urls: Vec<String>,
+    /// One-column CSV with the `url` header, or a list of URLs; provide exactly one source.
+    pub urls: Option<Vec<String>>,
     pub csv: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct ImportLine {
     pub line: usize,
     pub value: String,
     pub reason: String,
 }
+
 #[derive(Serialize)]
 pub struct ImportResult {
     pub imported: usize,
     pub rejected: Vec<ImportLine>,
     pub elapsed_ms: u128,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ParsedImport {
+    lines: Vec<(usize, String)>,
+    rejected: Vec<ImportLine>,
+}
+
+#[derive(Deserialize)]
+pub struct ListQuery {
+    pub limit: Option<u32>,
+    pub offset: Option<u32>,
 }
 
 pub async fn create(
@@ -129,29 +154,44 @@ pub async fn create(
     Json(input): Json<CreateCompte>,
 ) -> Result<(StatusCode, Json<Compte>), StatusCode> {
     let nom = input.nom.trim();
-    if nom.is_empty() || nom.len() > 200 || !matches!(input.statut.as_str(), "prospect" | "client")
-    {
+    if !valid_compte_name(nom) || !valid_initial_status(input.statut.as_deref()) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let row = sqlx::query("INSERT INTO comptes_clients (org_id, nom, statut) VALUES ($1, $2, $3) RETURNING id, nom, statut, created_at")
-        .bind(auth.org_id).bind(nom).bind(input.statut).fetch_one(state.storage.pool()).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok((
-        StatusCode::CREATED,
-        Json(Compte {
-            id: row
-                .try_get("id")
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            nom: row
-                .try_get("nom")
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            statut: row
-                .try_get("statut")
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            created_at: row
-                .try_get("created_at")
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        }),
-    ))
+    let row = sqlx::query("INSERT INTO comptes_clients (org_id, nom, statut) VALUES ($1, $2, 'prospect') RETURNING id, nom, statut, created_at")
+        .bind(auth.org_id)
+        .bind(nom)
+        .fetch_one(state.storage.pool())
+        .await
+        .map_err(|error| internal_error("create account", error))?;
+    Ok((StatusCode::CREATED, Json(account_from_row(&row)?)))
+}
+
+fn valid_compte_name(nom: &str) -> bool {
+    !nom.is_empty() && nom.chars().count() <= MAX_NOM_CHARS
+}
+
+fn valid_initial_status(statut: Option<&str>) -> bool {
+    match statut {
+        None | Some("prospect") => true,
+        Some(_) => false,
+    }
+}
+
+fn account_from_row(row: &PgRow) -> Result<Compte, StatusCode> {
+    Ok(Compte {
+        id: row
+            .try_get("id")
+            .map_err(|error| internal_error("decode account id", error))?,
+        nom: row
+            .try_get("nom")
+            .map_err(|error| internal_error("decode account name", error))?,
+        statut: row
+            .try_get("statut")
+            .map_err(|error| internal_error("decode account status", error))?,
+        created_at: row
+            .try_get("created_at")
+            .map_err(|error| internal_error("decode account date", error))?,
+    })
 }
 
 pub async fn get(
@@ -166,48 +206,31 @@ pub async fn get(
     .bind(id)
     .fetch_optional(state.storage.pool())
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(|error| internal_error("get account", error))?
     .ok_or(StatusCode::NOT_FOUND)?;
-    Ok(Json(Compte {
-        id: row
-            .try_get("id")
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        nom: row
-            .try_get("nom")
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        statut: row
-            .try_get("statut")
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        created_at: row
-            .try_get("created_at")
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-    }))
+    Ok(Json(account_from_row(&row)?))
 }
 
 pub async fn list(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
 ) -> Result<Json<Vec<Compte>>, StatusCode> {
-    let rows = sqlx::query("SELECT id, nom, statut, created_at FROM comptes_clients WHERE org_id = $1 ORDER BY created_at DESC").bind(auth.org_id).fetch_all(state.storage.pool()).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    rows.into_iter()
-        .map(|row| {
-            Ok(Compte {
-                id: row
-                    .try_get("id")
-                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                nom: row
-                    .try_get("nom")
-                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                statut: row
-                    .try_get("statut")
-                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                created_at: row
-                    .try_get("created_at")
-                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-            })
-        })
+    let rows = sqlx::query("SELECT id, nom, statut, created_at FROM comptes_clients WHERE org_id = $1 ORDER BY created_at DESC, id LIMIT $2 OFFSET $3")
+        .bind(auth.org_id)
+        .bind(page_limit(query.limit))
+        .bind(i64::from(query.offset.unwrap_or_default()))
+        .fetch_all(state.storage.pool())
+        .await
+        .map_err(|error| internal_error("list accounts", error))?;
+    rows.iter()
+        .map(account_from_row)
         .collect::<Result<Vec<_>, _>>()
         .map(Json)
+}
+
+fn page_limit(limit: Option<u32>) -> i64 {
+    i64::from(limit.unwrap_or(100).clamp(1, 500))
 }
 
 async fn owned_account(state: &AppState, org_id: Uuid, id: Uuid) -> Result<(), StatusCode> {
@@ -216,7 +239,7 @@ async fn owned_account(state: &AppState, org_id: Uuid, id: Uuid) -> Result<(), S
         .bind(id)
         .fetch_optional(state.storage.pool())
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|error| internal_error("check account ownership", error))?
         .ok_or(StatusCode::NOT_FOUND)
         .map(|_| ())
 }
@@ -229,35 +252,55 @@ pub async fn add_asset(
 ) -> Result<(StatusCode, Json<Actif>), StatusCode> {
     owned_account(&state, auth.org_id, id).await?;
     let kind = input.type_actif.as_str();
-    let value = input.valeur.trim();
-    if !matches!(kind, "url" | "domaine" | "depot")
-        || value.is_empty()
-        || value.len() > 2048
-        || (kind == "url" && !valid_http_url(value))
-    {
+    let mut value = input.valeur.trim().to_owned();
+    let host = if kind == "url" {
+        let parsed = parse_http_url(&value).map_err(|_| StatusCode::BAD_REQUEST)?;
+        value = parsed.to_string();
+        Some(parsed.host_str().ok_or(StatusCode::BAD_REQUEST)?.to_owned())
+    } else {
+        None
+    };
+    if !matches!(kind, "url" | "domaine" | "depot") || !valid_asset_value(&value) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let row = sqlx::query(
-        "INSERT INTO actifs (org_id, compte_id, type, valeur) VALUES ($1, $2, $3, $4) RETURNING id",
-    )
-    .bind(auth.org_id)
-    .bind(id)
-    .bind(kind)
-    .bind(value)
-    .fetch_one(state.storage.pool())
-    .await
-    .map_err(|_| StatusCode::CONFLICT)?;
+    let result = sqlx::query("INSERT INTO actifs (org_id, compte_id, type, valeur, hote) VALUES ($1, $2, $3, $4, $5) RETURNING id")
+        .bind(auth.org_id)
+        .bind(id)
+        .bind(kind)
+        .bind(&value)
+        .bind(host)
+        .fetch_one(state.storage.pool())
+        .await;
+    let row = match result {
+        Ok(row) => row,
+        Err(error) => return Err(sql_error_status("add account asset", error)),
+    };
     Ok((
         StatusCode::CREATED,
         Json(Actif {
             id: row
                 .try_get("id")
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                .map_err(|error| internal_error("decode asset id", error))?,
             compte_id: id,
             type_actif: kind.into(),
-            valeur: value.into(),
+            valeur: value,
         }),
     ))
+}
+
+fn valid_asset_value(value: &str) -> bool {
+    !value.is_empty() && value.chars().count() <= MAX_ACTIF_CHARS
+}
+
+fn parse_http_url(value: &str) -> Result<Url, &'static str> {
+    let parsed = Url::parse(value).map_err(|_| "URL invalide (http(s) requis)")?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return Err("URL invalide (http(s) requis)");
+    }
+    if parsed.as_str().chars().count() > MAX_ACTIF_CHARS {
+        return Err("URL supérieure à 2048 caractères");
+    }
+    Ok(parsed)
 }
 
 pub async fn record_mandate(
@@ -266,11 +309,11 @@ pub async fn record_mandate(
     Path(id): Path<Uuid>,
     Json(input): Json<CreateMandate>,
 ) -> Result<StatusCode, StatusCode> {
-    owned_account(&state, auth.org_id, id).await?;
+    let today = chrono::Utc::now().date_naive();
     if input.portees.is_empty()
-        || input.portees.iter().any(|s| {
+        || input.portees.iter().any(|scope| {
             !matches!(
-                s.as_str(),
+                scope.as_str(),
                 "send_form"
                     | "login"
                     | "connector"
@@ -278,16 +321,42 @@ pub async fn record_mandate(
                     | "read_private_repository"
             )
         })
-        || input.date > chrono::Utc::now().date_naive()
+        || input.date > today
         || input.signataire.trim().is_empty()
-        || input.signataire.trim().len() > 200
+        || input.signataire.trim().chars().count() > MAX_NOM_CHARS
         || input.reference_document.trim().is_empty()
-        || input.reference_document.trim().len() > 500
+        || input.reference_document.trim().chars().count() > 500
     {
         return Err(StatusCode::BAD_REQUEST);
     }
+
+    let mut tx = state
+        .storage
+        .pool()
+        .begin()
+        .await
+        .map_err(|error| internal_error("begin mandate transaction", error))?;
+    sqlx::query("SELECT id FROM comptes_clients WHERE org_id = $1 AND id = $2 FOR UPDATE")
+        .bind(auth.org_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|error| internal_error("lock account for mandate", error))?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    // shortcut: le dernier mandat validé gagne; historique/versionnement à ajouter si l'agence doit conserver plusieurs actes.
     sqlx::query("UPDATE comptes_clients SET statut='client', mandat_portees=$1, mandat_date=$2, mandat_signataire=$3, mandat_document=$4, updated_at=now() WHERE org_id=$5 AND id=$6")
-        .bind(input.portees).bind(input.date).bind(input.signataire.trim()).bind(input.reference_document.trim()).bind(auth.org_id).bind(id).execute(state.storage.pool()).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .bind(input.portees)
+        .bind(input.date)
+        .bind(input.signataire.trim())
+        .bind(input.reference_document.trim())
+        .bind(auth.org_id)
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| internal_error("record mandate", error))?;
+    tx.commit()
+        .await
+        .map_err(|error| internal_error("commit mandate", error))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -297,53 +366,23 @@ pub async fn import(
     Json(input): Json<ImportPortfolio>,
 ) -> Result<Json<ImportResult>, StatusCode> {
     let started = Instant::now();
-    let lines: Vec<(usize, String)> = if let Some(csv) = input.csv {
-        if csv.len() > MAX_IMPORT_BYTES {
-            return Err(StatusCode::PAYLOAD_TOO_LARGE);
-        }
-        csv.lines()
-            .enumerate()
-            .filter_map(|(i, line)| {
-                if i == 0 && line.trim().eq_ignore_ascii_case("url") {
-                    None
-                } else {
-                    let cell = line.trim();
-                    let value = if cell.len() >= 2 && cell.starts_with('"') && cell.ends_with('"') {
-                        cell[1..cell.len() - 1].to_owned()
-                    } else {
-                        cell.to_owned()
-                    };
-                    Some((i + 1, value))
-                }
-            })
-            .collect()
-    } else {
-        input
-            .urls
-            .into_iter()
-            .enumerate()
-            .map(|(i, line)| (i + 1, line))
-            .collect()
-    };
-    if lines.len() > MAX_IMPORT_ROWS {
-        return Err(StatusCode::PAYLOAD_TOO_LARGE);
-    }
-    let mut rejected = Vec::new();
+    let ParsedImport {
+        lines,
+        mut rejected,
+    } = import_lines(input)?;
     let mut seen = std::collections::HashSet::with_capacity(lines.len());
-    let mut imported = 0;
+    let mut accepted = Vec::with_capacity(lines.len());
     for (line, raw) in lines {
-        let url = raw.trim();
-        if !valid_http_url(url) {
-            rejected.push(ImportLine {
-                line,
-                value: raw,
-                reason: "URL invalide (http(s) requis)".into(),
-            });
-            continue;
-        }
-        let normalized = match url::Url::parse(url) {
-            Ok(parsed) => parsed.to_string(),
-            Err(_) => continue,
+        let (normalized, host) = match validate_import_url(&raw) {
+            Ok(valid) => valid,
+            Err(reason) => {
+                rejected.push(ImportLine {
+                    line,
+                    value: raw,
+                    reason,
+                });
+                continue;
+            }
         };
         if !seen.insert(normalized.clone()) {
             rejected.push(ImportLine {
@@ -353,33 +392,53 @@ pub async fn import(
             });
             continue;
         }
-        let host = url::Url::parse(&normalized)
-            .map_err(|_| StatusCode::BAD_REQUEST)?
-            .host_str()
-            .ok_or(StatusCode::BAD_REQUEST)?
-            .to_owned();
+        accepted.push((line, normalized, host));
+    }
+
+    let mut imported = 0;
+    if !accepted.is_empty() {
         let mut tx = state
             .storage
             .pool()
             .begin()
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let account = sqlx::query("INSERT INTO comptes_clients (org_id, nom, statut) VALUES ($1,$2,'prospect') RETURNING id").bind(auth.org_id).bind(&host).fetch_one(&mut *tx).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let id: Uuid = account
-            .try_get("id")
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        sqlx::query("INSERT INTO actifs (org_id, compte_id, type, valeur) VALUES ($1,$2,'url',$3)")
-            .bind(auth.org_id)
-            .bind(id)
-            .bind(normalized)
-            .execute(&mut *tx)
-            .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|error| internal_error("begin portfolio import", error))?;
+        for (_, value, host) in accepted {
+            let existing = sqlx::query("SELECT compte_id FROM actifs WHERE org_id = $1 AND type = 'url' AND hote = $2 ORDER BY created_at, id LIMIT 1")
+                .bind(auth.org_id)
+                .bind(&host)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|error| internal_error("find account by asset host", error))?;
+            let id: Uuid = if let Some(row) = existing {
+                row.try_get("compte_id")
+                    .map_err(|error| internal_error("decode asset account id", error))?
+            } else {
+                let row = sqlx::query("INSERT INTO comptes_clients (org_id, nom, hote_import, statut) VALUES ($1, $2, $3, 'prospect') ON CONFLICT (org_id, hote_import) DO UPDATE SET updated_at = now() RETURNING id")
+                    .bind(auth.org_id)
+                    .bind(&host)
+                    .bind(&host)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(|error| internal_error("upsert imported account", error))?;
+                row.try_get("id")
+                    .map_err(|error| internal_error("decode imported account id", error))?
+            };
+            sqlx::query("INSERT INTO actifs (org_id, compte_id, type, valeur, hote) VALUES ($1, $2, 'url', $3, $4) ON CONFLICT (org_id, compte_id, type, valeur) DO NOTHING")
+                .bind(auth.org_id)
+                .bind(id)
+                .bind(value)
+                .bind(&host)
+                .execute(&mut *tx)
+                .await
+                .map_err(|error| internal_error("insert imported asset", error))?;
+            imported += 1;
+        }
         tx.commit()
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        imported += 1;
+            .map_err(|error| internal_error("commit portfolio import", error))?;
     }
+    rejected.sort_by_key(|line| line.line);
     Ok(Json(ImportResult {
         imported,
         rejected,
@@ -387,22 +446,134 @@ pub async fn import(
     }))
 }
 
-fn valid_http_url(value: &str) -> bool {
-    url::Url::parse(value)
-        .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host_str().is_some())
+fn import_lines(input: ImportPortfolio) -> Result<ParsedImport, StatusCode> {
+    match (input.csv, input.urls) {
+        (Some(_), Some(_)) | (None, None) => Err(StatusCode::BAD_REQUEST),
+        (Some(csv), None) => {
+            if csv.len() > MAX_IMPORT_BYTES {
+                return Err(StatusCode::PAYLOAD_TOO_LARGE);
+            }
+            let mut reader = ReaderBuilder::new().from_reader(csv.as_bytes());
+            let headers = reader.headers().map_err(|_| StatusCode::BAD_REQUEST)?;
+            if headers.len() != 1 || headers.get(0) != Some("url") {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            let mut lines = Vec::new();
+            let mut rejected = Vec::new();
+            for record in reader.records() {
+                if lines.len() + rejected.len() >= MAX_IMPORT_ROWS {
+                    return Err(StatusCode::PAYLOAD_TOO_LARGE);
+                }
+                match record {
+                    Ok(record) => {
+                        let line = record
+                            .position()
+                            .map_or(lines.len() + rejected.len() + 2, |p| p.line() as usize);
+                        if let Some(value) = record.get(0) {
+                            lines.push((line, value.to_owned()));
+                        } else {
+                            rejected.push(ImportLine {
+                                line,
+                                value: String::new(),
+                                reason: "CSV invalide (une colonne url attendue)".into(),
+                            });
+                        }
+                    }
+                    Err(error) => {
+                        let line = error
+                            .position()
+                            .map_or(lines.len() + rejected.len() + 2, |p| p.line() as usize);
+                        rejected.push(ImportLine {
+                            line,
+                            value: String::new(),
+                            reason: "CSV invalide (une colonne url attendue)".into(),
+                        });
+                    }
+                }
+            }
+            if lines.is_empty() && rejected.is_empty() {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            Ok(ParsedImport { lines, rejected })
+        }
+        (None, Some(urls)) => {
+            if urls.is_empty() {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            if urls.iter().map(String::len).sum::<usize>() > MAX_IMPORT_BYTES {
+                return Err(StatusCode::PAYLOAD_TOO_LARGE);
+            }
+            if urls.len() > MAX_IMPORT_ROWS {
+                return Err(StatusCode::PAYLOAD_TOO_LARGE);
+            }
+            Ok(ParsedImport {
+                lines: urls
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, url)| (i + 1, url))
+                    .collect(),
+                rejected: Vec::new(),
+            })
+        }
+    }
+}
+
+fn validate_import_url(raw: &str) -> Result<(String, String), String> {
+    let parsed = parse_http_url(raw.trim()).map_err(str::to_owned)?;
+    let host = parsed.host_str().ok_or("URL sans hôte")?.to_owned();
+    if host.chars().count() > MAX_NOM_CHARS {
+        return Err("nom de compte supérieur à 200 caractères".into());
+    }
+    Ok((parsed.to_string(), host))
+}
+
+fn internal_error(operation: &'static str, error: impl Display) -> StatusCode {
+    tracing::error!(operation, error = %error, "compte API operation failed");
+    StatusCode::INTERNAL_SERVER_ERROR
+}
+
+fn sql_error_status(operation: &'static str, error: sqlx::Error) -> StatusCode {
+    let status = sqlstate_status(
+        error
+            .as_database_error()
+            .and_then(|database_error| database_error.code())
+            .as_deref(),
+    );
+    if status.is_server_error() {
+        internal_error(operation, error)
+    } else {
+        status
+    }
+}
+
+fn sqlstate_status(code: Option<&str>) -> StatusCode {
+    if code == Some("23505") {
+        StatusCode::CONFLICT
+    } else {
+        StatusCode::INTERNAL_SERVER_ERROR
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn r12_active_actions_require_exact_complete_mandate_scope() {
-        let scopes = vec!["send_form".into()];
-        let mandate = Mandate {
-            scopes: &scopes,
-            signed_date: Some(NaiveDate::from_ymd_opt(2026, 1, 1).expect("fixed valid date")),
+
+    fn mandate<'a>(date: NaiveDate, scopes: &'a [String]) -> Mandate<'a> {
+        Mandate {
+            scopes,
+            signed_date: Some(date),
             signatory: Some("Agence"),
             document_reference: Some("mandat.pdf"),
+        }
+    }
+
+    #[test]
+    fn r12_actions_require_exact_complete_current_client_mandate() {
+        let scopes = vec!["send_form".into()];
+        let record = mandate(chrono::Utc::now().date_naive(), &scopes);
+        let compte = CompteMandate {
+            statut: "client",
+            mandat: Some(&record),
         };
         for action in [
             ActiveAction::SendForm,
@@ -411,43 +582,128 @@ mod tests {
             ActiveAction::OpenPullRequest,
             ActiveAction::ReadPrivateRepository,
         ] {
-            let compte = CompteMandate {
-                statut: "client",
-                mandat: Some(&mandate),
-            };
             assert_eq!(
                 ensure_mandate(&compte, action).is_ok(),
                 action == ActiveAction::SendForm
             );
         }
+        let future = mandate(
+            chrono::Utc::now()
+                .date_naive()
+                .succ_opt()
+                .expect("tomorrow"),
+            &scopes,
+        );
+        assert_eq!(
+            ensure_mandate(
+                &CompteMandate {
+                    statut: "client",
+                    mandat: Some(&future)
+                },
+                ActiveAction::SendForm
+            ),
+            Err(StatusCode::FORBIDDEN)
+        );
         assert_eq!(
             ensure_mandate(
                 &CompteMandate {
                     statut: "prospect",
-                    mandat: Some(&mandate)
+                    mandat: Some(&record)
                 },
                 ActiveAction::SendForm
             ),
             Err(StatusCode::FORBIDDEN)
         );
     }
+
     #[test]
-    fn import_urls_are_strict_and_deduplicate_fast() {
-        let started = Instant::now();
-        let mut seen = std::collections::HashSet::new();
-        for i in 0..30 {
-            let url = format!("https://client{i}.example/");
-            assert!(valid_http_url(&url));
-            assert!(seen.insert(url));
-        }
-        assert!(Instant::now().duration_since(started).as_secs() < 120);
-        for url in [
-            "javascript:alert(1)",
-            "ftp://example.com",
-            "https://",
-            "//example.com",
-        ] {
-            assert!(!valid_http_url(url));
-        }
+    fn import_validation_enforces_character_and_source_limits() {
+        let too_long_url = format!("https://example.test/{}", "a".repeat(MAX_ACTIF_CHARS));
+        assert_eq!(
+            parse_http_url(&too_long_url),
+            Err("URL supérieure à 2048 caractères")
+        );
+        assert!(valid_compte_name(&"é".repeat(MAX_NOM_CHARS)));
+        assert!(!valid_compte_name(&"é".repeat(MAX_NOM_CHARS + 1)));
+        assert!(valid_asset_value(&"é".repeat(MAX_ACTIF_CHARS)));
+        assert!(!valid_asset_value(&"é".repeat(MAX_ACTIF_CHARS + 1)));
+        assert_eq!(
+            import_lines(ImportPortfolio {
+                urls: None,
+                csv: None
+            }),
+            Err(StatusCode::BAD_REQUEST)
+        );
+        assert_eq!(
+            import_lines(ImportPortfolio {
+                urls: Some(vec![]),
+                csv: Some("url\n".into())
+            }),
+            Err(StatusCode::BAD_REQUEST)
+        );
+        assert_eq!(page_limit(None), 100);
+        assert_eq!(page_limit(Some(900)), 500);
+        assert_eq!(page_limit(Some(0)), 1);
+        assert_eq!(
+            import_lines(ImportPortfolio {
+                urls: Some(vec!["x".repeat(MAX_IMPORT_BYTES + 1)]),
+                csv: None,
+            }),
+            Err(StatusCode::PAYLOAD_TOO_LARGE)
+        );
+        assert_eq!(
+            import_lines(ImportPortfolio {
+                urls: None,
+                csv: Some("x".repeat(MAX_IMPORT_BYTES + 1)),
+            }),
+            Err(StatusCode::PAYLOAD_TOO_LARGE)
+        );
+    }
+
+    #[test]
+    fn create_only_accepts_prospects_and_sql_errors_only_conflict_on_unique() {
+        assert!(valid_initial_status(None));
+        assert!(valid_initial_status(Some("prospect")));
+        assert!(!valid_initial_status(Some("client")));
+        assert_eq!(
+            internal_error("test", "db down"),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+        assert_eq!(sqlstate_status(Some("23505")), StatusCode::CONFLICT);
+        assert_eq!(
+            sqlstate_status(Some("23503")),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
+
+    #[test]
+    fn csv_accepts_quoted_commas_and_reports_duplicate_rows_after_validation() {
+        let ParsedImport { lines, rejected } = import_lines(ImportPortfolio {
+            urls: None,
+            csv: Some("url\n\"https://example.test/a,b\"\n".into()),
+        })
+        .expect("valid csv");
+        assert!(rejected.is_empty());
+        assert_eq!(lines[0].1, "https://example.test/a,b");
+        assert_eq!(
+            parse_http_url("https://example.test")
+                .expect("url")
+                .as_str(),
+            "https://example.test/"
+        );
+    }
+
+    #[test]
+    fn invalid_url_and_hostname_lengths_are_rejected_before_database_writes() {
+        let too_long_host = format!(
+            "https://{}.{}.{}.{}.{}/",
+            "a".repeat(60),
+            "b".repeat(60),
+            "c".repeat(60),
+            "d".repeat(60),
+            "e".repeat(4)
+        );
+        assert!(validate_import_url(&too_long_host).is_err());
+        assert!(parse_http_url("ftp://example.test").is_err());
     }
 }

@@ -1,4 +1,5 @@
 pub mod batch;
+pub mod compte;
 pub mod routes;
 pub mod webhook;
 
@@ -22,7 +23,7 @@ use rgaa_orchestrator::Orchestrator;
 use rgaa_storage::Storage;
 
 use crate::batch::BatchService;
-use crate::routes::{admin_auth, audit_auth, ApiKeyValidator, StorageApiKeys};
+use crate::routes::{admin_auth, audit_auth, compte_auth, ApiKeyValidator, StorageApiKeys};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -137,11 +138,13 @@ where
 pub fn classify_route(method: &Method, path: &str) -> Classification {
     let bundles = path == "/v1/audit-bundles" || path.starts_with("/v1/audit-bundles/");
     let batches = path == "/v1/batches" || path.starts_with("/v1/batches/");
+    let comptes = path == "/v1/comptes" || path.starts_with("/v1/comptes/");
     match path {
         "/v1/audit-bundles" if method == Method::POST => {
             Classification::Metered(Feature::FullAudit, 1)
         }
         _ if bundles => Classification::Access(Feature::FullAudit),
+        _ if comptes => Classification::Access(Feature::FullAudit),
         "/v1/findings" => Classification::Access(Feature::FullAudit),
         "/v1/policy/evaluate" => Classification::Metered(Feature::Remediation, 1),
         _ if batches => Classification::Access(Feature::Batch),
@@ -240,6 +243,7 @@ pub fn build_app_with_api_keys(
 
     let license_layer = LicenseLayerState::new(license.clone(), classify_route);
     let audit_auth = audit_auth(api_keys.clone());
+    let compte_auth = compte_auth(api_keys.clone());
     let admin_auth = admin_auth(api_keys.clone());
 
     let public_routes = Router::new()
@@ -272,6 +276,21 @@ pub fn build_app_with_api_keys(
         ))
         .route_layer(middleware::from_fn_with_state(
             audit_auth.clone(),
+            routes::auth_middleware,
+        ));
+
+    let compte_routes = Router::new()
+        .route("/v1/comptes", post(compte::create).get(compte::list))
+        .route("/v1/comptes/import", post(compte::import))
+        .route("/v1/comptes/:id", get(compte::get))
+        .route("/v1/comptes/:id/actifs", post(compte::add_asset))
+        .route("/v1/comptes/:id/mandat", post(compte::record_mandate))
+        .route_layer(middleware::from_fn_with_state(
+            license_layer.clone(),
+            enforce,
+        ))
+        .route_layer(middleware::from_fn_with_state(
+            compte_auth,
             routes::auth_middleware,
         ));
 
@@ -337,6 +356,7 @@ pub fn build_app_with_api_keys(
     Ok(Router::new()
         .merge(public_routes)
         .merge(protected_routes)
+        .merge(compte_routes)
         .merge(legacy_routes)
         .merge(admin_routes)
         // `with_state` before merging the batch routes, not after: those

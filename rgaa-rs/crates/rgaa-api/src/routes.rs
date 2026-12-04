@@ -18,6 +18,7 @@ use crate::AppState;
 
 pub const ADMIN_SCOPE: &str = "admin:*";
 pub const AUDIT_SCOPE: &str = "audit:write";
+pub const COMPTE_SCOPE: &str = "compte:write";
 pub const BOOTSTRAP_SECRET_ENV: &str = "RGAA_BOOTSTRAP_SECRET";
 
 /// Identity carried from authentication to every handler.
@@ -54,6 +55,14 @@ pub fn audit_auth(validator: Arc<dyn ApiKeyValidator>) -> AuthState {
     AuthState {
         validator,
         required_scope: AUDIT_SCOPE,
+    }
+}
+
+#[must_use]
+pub fn compte_auth(validator: Arc<dyn ApiKeyValidator>) -> AuthState {
+    AuthState {
+        validator,
+        required_scope: COMPTE_SCOPE,
     }
 }
 

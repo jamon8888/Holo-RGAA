@@ -36,6 +36,7 @@ thiserror = { workspace = true }
 subtle = "2"
 chrono = { version = "0.4", features = ["serde"] }
 url = "2"
+csv = "1.4"
 
 [dev-dependencies]
 reqwest = { version = "0.12", features = ["json"] }

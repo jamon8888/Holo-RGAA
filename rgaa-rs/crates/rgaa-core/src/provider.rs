@@ -782,6 +782,19 @@ impl LlmSettings {
                 )))
             }
         };
+        let capture_var = key("CAPTURE_THINKING");
+        let capture_thinking = match get(&capture_var)
+            .map(|value| value.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            None | Some("false" | "0" | "no" | "off") => false,
+            Some("true" | "1" | "yes" | "on") => true,
+            Some(other) => {
+                return Err(config_error(format!(
+                    "{capture_var} is `{other}` (expected true or false)"
+                )))
+            }
+        };
         let rf_var = key("RESPONSE_FORMAT");
         let response_format = match get(&rf_var) {
             Some(raw) => ResponseFormat::parse(&raw).ok_or_else(|| {
@@ -821,6 +834,7 @@ impl LlmSettings {
                 seed,
                 max_tokens,
                 enable_thinking,
+                capture_thinking,
                 response_format,
                 reasoning_effort,
             },
@@ -942,6 +956,39 @@ mod tests {
             "low"
         );
         assert!(s.provenance("m").summary().contains("reasoning_effort=low"));
+    }
+
+    #[test]
+    fn thinking_capture_is_opt_in_and_validated() {
+        let base = [
+            ("RGAA_LLM_PROVIDER", "vllm"),
+            ("RGAA_LLM_BASE_URL", "http://localhost:8000/v1"),
+            ("RGAA_LLM_MODEL", "test-model"),
+        ];
+        let defaults = LlmSettings::from_env_with(env(&base)).unwrap();
+        assert!(!defaults.params.capture_thinking);
+        let enabled = LlmSettings::from_env_with(env(&[
+            base[0],
+            base[1],
+            base[2],
+            ("RGAA_LLM_CAPTURE_THINKING", "true"),
+        ]))
+        .unwrap();
+        assert!(enabled.params.capture_thinking);
+        assert!(enabled
+            .provenance("test-model")
+            .summary()
+            .contains("capture_thinking=true"));
+        let invalid = LlmSettings::from_env_with(env(&[
+            base[0],
+            base[1],
+            base[2],
+            ("RGAA_LLM_CAPTURE_THINKING", "maybe"),
+        ]));
+        assert!(invalid
+            .unwrap_err()
+            .to_string()
+            .contains("CAPTURE_THINKING"));
     }
 
     #[test]
@@ -1591,7 +1638,7 @@ mod tests {
         assert_eq!(p.provider, "ollama");
         assert_eq!(p.model, "qwen3:8b");
         assert_eq!(p.endpoint, "http://gpu-box:11434/v1/chat/completions");
-        assert_eq!(p.temperature, crate::completion::DEFAULT_TEMPERATURE);
+        assert_eq!(p.temperature, Some(crate::completion::DEFAULT_TEMPERATURE));
         assert_eq!(p.max_tokens, crate::completion::DEFAULT_MAX_TOKENS);
         assert_eq!(p.enable_thinking, Some(false));
         assert_eq!(p.response_format, "none");

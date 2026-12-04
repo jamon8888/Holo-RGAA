@@ -220,6 +220,49 @@ async fn both_paths_switch_thinking_off_against_a_self_hosted_endpoint() {
 }
 
 #[tokio::test]
+async fn both_paths_record_all_configured_completion_parameters() {
+    let extra = [
+        ("RGAA_LLM_TOP_P", "0.85"),
+        ("RGAA_LLM_FREQUENCY_PENALTY", "0.2"),
+        ("RGAA_LLM_PRESENCE_PENALTY", "0.1"),
+        ("RGAA_LLM_SEED", "42"),
+        ("RGAA_LLM_REASONING_EFFORT", "medium"),
+    ];
+    let agent_stub = spawn_stub();
+    let agent_config = AgentConfig::from_llm_settings(settings(&agent_stub.base_url, &extra));
+    let agent = RgaaAgent::new(&agent_config).await.expect("agent builds");
+    let _ = agent
+        .evaluate_criterion(&criterion(), &page_context())
+        .await;
+    let agent_body = agent_stub.first_body();
+    let agent_provenance = serde_json::to_value(agent.provenance(ModelTier::Tactical)).unwrap();
+
+    let transport_stub = spawn_stub();
+    let transport_settings = settings(&transport_stub.base_url, &extra);
+    let transport = ChatBackend::new(&transport_settings).expect("backend builds");
+    transport.evaluate("offline test prompt").await.unwrap();
+    let transport_body = transport_stub.first_body();
+    let transport_provenance = serde_json::to_value(transport.provenance()).unwrap();
+
+    for provenance in [&agent_provenance, &transport_provenance] {
+        assert!(provenance.get("temperature").is_none());
+        assert_eq!(provenance["top_p"], 0.85);
+        assert_eq!(provenance["frequency_penalty"], 0.2);
+        assert_eq!(provenance["presence_penalty"], 0.1);
+        assert_eq!(provenance["seed"], 42);
+        assert_eq!(provenance["reasoning_effort"], "medium");
+    }
+    for body in [&agent_body, &transport_body] {
+        assert!(body.get("temperature").is_none(), "{body}");
+        assert_eq!(body["top_p"], 0.85, "{body}");
+        assert_eq!(body["frequency_penalty"], 0.2, "{body}");
+        assert_eq!(body["presence_penalty"], 0.1, "{body}");
+        assert_eq!(body["random_seed"], 42, "{body}");
+        assert_eq!(body["reasoning_effort"], "medium", "{body}");
+    }
+}
+
+#[tokio::test]
 async fn only_the_transport_path_constrains_the_response_format() {
     // Deliberate asymmetry, documented in `RgaaAgent::new`: the agent serves
     // a batch prompt (an array of verdicts) and a single-criterion prompt
@@ -229,11 +272,24 @@ async fn only_the_transport_path_constrains_the_response_format() {
 
     let agent_stub = spawn_stub();
     let agent = agent_body(&agent_stub, &extra).await;
+    let config = AgentConfig::from_llm_settings(settings(&agent_stub.base_url, &extra));
+    let agent_client = RgaaAgent::new(&config).await.expect("agent builds");
+    assert_eq!(
+        agent_client.provenance(ModelTier::Tactical).response_format,
+        "none"
+    );
     assert!(agent.get("response_format").is_none(), "{agent}");
 
     let transport_stub = spawn_stub();
     let transport = transport_body(&transport_stub, &extra).await;
     assert_eq!(transport["response_format"]["type"], "json_schema");
+    assert_eq!(
+        ChatBackend::new(&settings(&transport_stub.base_url, &extra))
+            .expect("backend builds")
+            .provenance()
+            .response_format,
+        "json_schema"
+    );
 }
 
 #[test]
@@ -280,7 +336,7 @@ async fn the_agent_reports_the_parameters_it_was_built_with() {
     assert_eq!(p.model, "qwen3-8b");
     assert_eq!(p.endpoint, "http://gpu-box:8000/v1/chat/completions");
     assert_eq!(p.max_tokens, 999);
-    assert_eq!(p.temperature, rgaa_core::DEFAULT_TEMPERATURE);
+    assert_eq!(p.temperature, Some(rgaa_core::DEFAULT_TEMPERATURE));
     assert_eq!(p.enable_thinking, Some(false));
     assert!(p.summary().contains("thinking=off"), "{}", p.summary());
     // Both tiers share the route, so both record the same endpoint.

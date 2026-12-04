@@ -173,6 +173,7 @@ mod tests {
             verdict: verdict.to_string(),
             confidence: 0.9,
             justification: "recorded".to_string(),
+            diagnostic_thinking: None,
         }
     }
 

@@ -290,6 +290,7 @@ mod tests {
             verdict: verdict.to_string(),
             confidence,
             justification: "test".to_string(),
+            diagnostic_thinking: None,
         }
     }
 

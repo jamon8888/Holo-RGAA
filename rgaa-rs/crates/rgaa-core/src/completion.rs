@@ -171,6 +171,9 @@ pub struct CompletionParams {
     /// `None` for a hosted provider. `RGAA_LLM_ENABLE_THINKING=true|false`
     /// forces it either way; `auto` restores the per-provider default.
     pub enable_thinking: Option<bool>,
+    /// Keep accessible thinking blocks as a separate diagnostic field.
+    /// Disabled by default; the `rig` path currently cannot expose them.
+    pub capture_thinking: bool,
     /// Output constraint. Default [`ResponseFormat::None`].
     pub response_format: ResponseFormat,
     /// Reasoning effort; `None` sends nothing and the server default applies.
@@ -187,6 +190,7 @@ impl Default for CompletionParams {
             seed: None,
             max_tokens: DEFAULT_MAX_TOKENS,
             enable_thinking: None,
+            capture_thinking: false,
             response_format: ResponseFormat::None,
             reasoning_effort: None,
         }
@@ -280,14 +284,29 @@ pub struct LlmProvenance {
     /// Endpoint the request went to, so two runs of the same model on
     /// different boxes stay distinguishable.
     pub endpoint: String,
-    /// Effective sampling temperature.
-    pub temperature: f64,
+    /// Effective sampling temperature; absent when `top_p` replaces it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f64>,
+    /// Nucleus sampling when configured (suppresses temperature on the wire).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_p: Option<f64>,
+    /// Configured repetition penalties.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frequency_penalty: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presence_penalty: Option<f64>,
+    /// Configured best-effort deterministic seed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u32>,
     /// Effective completion budget.
     pub max_tokens: u32,
     /// Effective thinking flag; `None` when the request said nothing about
     /// it and the server's own default applied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enable_thinking: Option<bool>,
+    /// Whether thinking diagnostics were requested for this route.
+    #[serde(default)]
+    pub capture_thinking: bool,
     /// Effective output constraint (`none`, `json_object`, `json_schema`).
     pub response_format: String,
     /// Effective reasoning effort; `None` when the server default applied.
@@ -308,9 +327,14 @@ impl LlmProvenance {
             provider: provider.into(),
             model: model.into(),
             endpoint: endpoint.into(),
-            temperature: params.temperature,
+            temperature: params.top_p.is_none().then_some(params.temperature),
+            top_p: params.top_p,
+            frequency_penalty: params.frequency_penalty,
+            presence_penalty: params.presence_penalty,
+            seed: params.seed,
             max_tokens: params.max_tokens,
             enable_thinking: params.enable_thinking,
+            capture_thinking: params.capture_thinking,
             response_format: params.response_format.as_str().to_string(),
             reasoning_effort: params.reasoning_effort,
         }
@@ -328,8 +352,17 @@ impl LlmProvenance {
             .reasoning_effort
             .map_or("default", ReasoningEffort::as_str);
         format!(
-            "{}/{} temp={} max_tokens={} {thinking} reasoning_effort={effort} response_format={}",
-            self.provider, self.model, self.temperature, self.max_tokens, self.response_format
+            "{}/{} temp={:?} top_p={:?} frequency_penalty={:?} presence_penalty={:?} seed={:?} max_tokens={} {thinking} capture_thinking={} reasoning_effort={effort} response_format={}",
+            self.provider,
+            self.model,
+            self.temperature,
+            self.top_p,
+            self.frequency_penalty,
+            self.presence_penalty,
+            self.seed,
+            self.max_tokens,
+            self.capture_thinking,
+            self.response_format
         )
     }
 }

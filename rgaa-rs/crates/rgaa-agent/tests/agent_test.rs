@@ -111,6 +111,7 @@ fn high_confidence_pass_maps_to_pass() {
         verdict: "pass".to_string(),
         confidence: 0.9,
         justification: "OK".to_string(),
+        diagnostic_thinking: None,
     };
     assert_eq!(map_verdict(&response), CriterionStatus::Pass);
 }
@@ -121,6 +122,7 @@ fn high_confidence_fail_maps_to_fail() {
         verdict: "fail".to_string(),
         confidence: 0.85,
         justification: "Missing alt".to_string(),
+        diagnostic_thinking: None,
     };
     assert_eq!(map_verdict(&response), CriterionStatus::Fail);
 }
@@ -131,6 +133,7 @@ fn low_confidence_maps_to_needs_review() {
         verdict: "pass".to_string(),
         confidence: 0.3,
         justification: "Uncertain".to_string(),
+        diagnostic_thinking: None,
     };
     assert_eq!(map_verdict(&response), CriterionStatus::NeedsReview);
 }
@@ -146,6 +149,7 @@ fn exactly_at_threshold_maps_to_verdict() {
         verdict: "fail".to_string(),
         confidence: 0.6,
         justification: "Borderline".to_string(),
+        diagnostic_thinking: None,
     };
     assert_eq!(map_verdict(&response), CriterionStatus::Fail);
 }
@@ -156,6 +160,7 @@ fn unknown_verdict_maps_to_needs_review() {
         verdict: "uncertain".to_string(),
         confidence: 0.9,
         justification: "Model unsure".to_string(),
+        diagnostic_thinking: None,
     };
     assert_eq!(map_verdict(&response), CriterionStatus::NeedsReview);
 }

@@ -1,0 +1,1 @@
+{"id":"fake-thinking","choices":[{"index":0,"message":{"role":"assistant","content":[{"type":"thinking","thinking":[{"type":"text","text":"Brouillon : {\"verdict\":\"pass\",\"confidence\":0.2,\"justification\":\"diagnostic seulement\"}"}]},{"type":"text","text":"{\"verdict\":\"fail\",\"confidence\":0.9,\"justification\":\"alt manquant\"}"}]},"finish_reason":"stop"}]}

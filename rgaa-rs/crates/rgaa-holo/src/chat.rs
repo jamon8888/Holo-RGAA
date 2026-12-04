@@ -317,7 +317,7 @@ mod tests {
 
         // …and the same values are what provenance reports.
         let p = backend.provenance();
-        assert_eq!(p.temperature, 0.0);
+        assert_eq!(p.temperature, Some(0.0));
         assert_eq!(p.max_tokens, 777);
         assert_eq!(p.provider, "vllm");
         assert_eq!(p.model, "m");

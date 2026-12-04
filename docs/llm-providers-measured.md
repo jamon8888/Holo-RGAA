@@ -26,6 +26,13 @@ failed every batch with `ProviderResponseError: status 200 OK` (strategy note
 B.3). `rgaa_agent::http::LlmHttpClient` now keeps only the `text` blocks
 before rig decodes the body; reasoning is never read as a verdict.
 
+`RGAA_LLM_CAPTURE_THINKING=true` is an explicit diagnostic opt-in for the
+`rgaa-holo` transport. It returns accessible thinking blocks in the separate
+`diagnostic_thinking` field; ordinary calls omit that field. The `rig` agent
+path normalizes the response to final `text` before decoding and does not
+expose the thinking artifact. The audit verdict and justification use final
+text on both paths.
+
 ## NVIDIA NIM (`integrate.api.nvidia.com`)
 
 | Setting | Value | Why |

@@ -87,6 +87,7 @@ fn map_batch_responses(
                 verdict: response.verdict.clone(),
                 confidence: response.confidence,
                 justification: response.justification.clone(),
+                diagnostic_thinking: None,
             });
             CriterionResult {
                 criterion_id: criterion.id.to_string(),
@@ -414,8 +415,15 @@ impl RgaaAgent {
                 .build()
         };
 
-        let provenance_tactical = config.provenance(config.model_tactical());
-        let provenance_reasoning = config.provenance(config.model_reasoning());
+        let agent_provenance = |model| {
+            let mut provenance = config.provenance(model);
+            // This agent serves both array and object prompts, so no fixed
+            // response schema is sent on this path.
+            provenance.response_format = ResponseFormat::None.as_str().to_string();
+            provenance
+        };
+        let provenance_tactical = agent_provenance(config.model_tactical());
+        let provenance_reasoning = agent_provenance(config.model_reasoning());
 
         tracing::info!(
             provider = %config.provider,
@@ -629,6 +637,7 @@ impl RgaaAgent {
                     verdict: "na".to_string(),
                     confidence: 0.0,
                     justification: response.clone(),
+                    diagnostic_thinking: None,
                 });
                 let status = map_verdict(&parsed);
                 CriterionResult {
@@ -905,6 +914,7 @@ impl RgaaAgent {
                     verdict: "na".to_string(),
                     confidence: 0.0,
                     justification: response.clone(),
+                    diagnostic_thinking: None,
                 });
                 let _ = map_verdict(&parsed);
                 CriterionResult {

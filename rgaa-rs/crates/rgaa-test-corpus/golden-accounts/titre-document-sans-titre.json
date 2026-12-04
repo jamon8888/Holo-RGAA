@@ -1,0 +1,19 @@
+{
+  "account_id": "titre-document-sans-titre",
+  "site": "https://titre-document-sans-titre.example",
+  "cases": [
+    {
+      "case_id": "8.5-fail",
+      "criterion_id": "8.5",
+      "prompt": "golden:titre-document-sans-titre:8.5",
+      "expected_verdict": "fail",
+      "fixture": "8.5-document-title-fail.html",
+      "available_evidence": [
+        "rgaa:8.5.1"
+      ],
+      "cited_evidence": [
+        "rgaa:8.5.1"
+      ]
+    }
+  ]
+}

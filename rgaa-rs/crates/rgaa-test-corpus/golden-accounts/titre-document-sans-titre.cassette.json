@@ -1,0 +1,14 @@
+{
+  "entries": [
+    {
+      "prompt_fingerprint": "rgaa-cassette-v1-0d5073ec69f693f2",
+      "response": {
+        "verdict": "fail",
+        "confidence": 0.9,
+        "justification": "Réponse cassette enregistrée pour le cas validé par la règle axe document-title."
+      },
+      "duration_ms": 0,
+      "tokens": 0
+    }
+  ]
+}

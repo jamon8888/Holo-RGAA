@@ -28,7 +28,11 @@ async fn every_golden_account_replays_offline_and_meets_blocking_invariants() {
         }
     }
     accounts.sort();
-    assert!(!accounts.is_empty(), "no golden accounts found");
+    assert_eq!(
+        accounts.len(),
+        5,
+        "all five positive golden accounts must replay"
+    );
 
     let corpus_path = criteria_dir();
     let corpus = tokio::task::spawn_blocking(move || TestCorpus::load(&corpus_path))
@@ -80,14 +84,13 @@ async fn every_golden_account_replays_offline_and_meets_blocking_invariants() {
 
 #[tokio::test]
 async fn missing_cited_evidence_fails_the_golden_run() {
-    const ACCOUNT: &str = include_str!("../golden-accounts/atelier-accessible.json");
-    const CASSETTE: &str = include_str!("../golden-accounts/atelier-accessible.cassette.json");
-    let mut invalid: serde_json::Value = serde_json::from_str(ACCOUNT).expect("valid fixture");
-    invalid["cases"][0]["cited_evidence"][0] = serde_json::json!("rgaa:9.9.9");
-    let error = run_golden_account(&invalid.to_string(), CASSETTE, &criteria_dir())
+    const ACCOUNT: &str = include_str!("../negative-golden-accounts/preuve-absente.json");
+    const CASSETTE: &str = include_str!("../negative-golden-accounts/preuve-absente.cassette.json");
+    let error = run_golden_account(ACCOUNT, CASSETTE, &criteria_dir())
         .await
         .expect_err("an absent cited proof must fail the blocking threshold");
     assert!(error.contains("preuves citées = 0/1 (0 %)"), "{error}");
+    assert!(error.contains("rgaa:1.1.1"), "{error}");
     assert!(
         error.contains("seuil bloquant : preuves citées = 100 %"),
         "{error}"

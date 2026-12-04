@@ -1,0 +1,14 @@
+{
+  "entries": [
+    {
+      "prompt_fingerprint": "rgaa-cassette-v1-353534838e10a069",
+      "response": {
+        "verdict": "fail",
+        "confidence": 0.92,
+        "justification": "Réponse enregistrée concordante avec la mesure déterministe axe."
+      },
+      "duration_ms": 0,
+      "tokens": 0
+    }
+  ]
+}

@@ -4,6 +4,7 @@ use rgaa_cli::commands::explore::ExploreArgs;
 use rgaa_cli::commands::metrics::ReouvertureArgs;
 use rgaa_cli::commands::{AuditCommand, ExportCommand};
 use rgaa_cli::CliError;
+use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
 #[command(name = "rgaa", version, about = "RGAA accessibility audit CLI")]
@@ -80,6 +81,11 @@ enum Action {
 
 #[tokio::main]
 async fn main() {
+    // A project `.env` is not trusted to select the reviewer's signing key.
+    let delivery_key_file = trusted_delivery_key_file(
+        std::env::var_os("RGAA_APPROVAL_KEY_FILE"),
+        rgaa_license::LicenseCache::default_dir().map(|dir| dir.join("approval.key")),
+    );
     // Loads `.env` from the working directory (or any parent) so a local
     // checkout is configured by that one file. Variables already present in
     // the real environment always win, so a container or systemd unit keeps
@@ -123,7 +129,21 @@ async fn main() {
         },
         TopCommand::Audit(args) => Action::Audit(args.command),
         TopCommand::Export(args) => Action::Export(args.command),
-        TopCommand::Deliver(args) => exit_with(rgaa_cli::commands::deliver::run(args)),
+        TopCommand::Deliver(args) => {
+            let gate = rgaa_cli::license::gate_from_env();
+            let result = rgaa_cli::license::admit(
+                &gate,
+                rgaa_license::Feature::Remediation,
+                chrono::Utc::now(),
+            )
+            .and_then(|warning| {
+                if let Some(warning) = warning {
+                    eprintln!("{warning}");
+                }
+                rgaa_cli::commands::deliver::run(args, delivery_key_file)
+            });
+            exit_with(result);
+        }
         TopCommand::Metrics(args) => {
             let result = match args.command {
                 MetricsCommand::Reouverture(reouverture) => {
@@ -207,6 +227,16 @@ fn exit_with(result: Result<i32, CliError>) -> ! {
 
 fn exit_code(error: &CliError) -> i32 {
     error.exit_code()
+}
+
+fn trusted_delivery_key_file(
+    process_value: Option<std::ffi::OsString>,
+    default_path: Option<PathBuf>,
+) -> Option<PathBuf> {
+    process_value
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or(default_path)
 }
 
 #[cfg(test)]
@@ -311,6 +341,25 @@ mod tests {
             "approval.json",
         ])
         .expect("rgaa deliver --file --approval must parse");
-        assert!(matches!(cli.command, TopCommand::Deliver(_)));
+        match cli.command {
+            TopCommand::Deliver(args) => {
+                assert_eq!(args.file, PathBuf::from("rapport.html"));
+                assert_eq!(args.approval, PathBuf::from("approval.json"));
+            }
+            other => panic!("expected deliver, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn delivery_key_uses_process_value_or_the_trusted_default() {
+        assert_eq!(
+            trusted_delivery_key_file(Some("trusted.key".into()), Some("default.key".into())),
+            Some(PathBuf::from("trusted.key"))
+        );
+        assert_eq!(
+            trusted_delivery_key_file(None, Some("default.key".into())),
+            Some(PathBuf::from("default.key"))
+        );
+        assert_eq!(trusted_delivery_key_file(None, None), None);
     }
 }

@@ -153,13 +153,20 @@ deliverable ID. Keep the JSON in a private file and run:
 rgaa deliver --file ./rapport.html --approval ./rapport.approval.json
 ```
 
-The command checks the existing `RGAA_APPROVAL_KEY_FILE` key (or the same
-default key used by `rgaa approve`), verifies the signature, basename and
-content fingerprint, then writes a timestamped JSON-lines trace under `logs/`
-before copying the approved bytes to stdout. Any missing, invalid, refused,
-wrong-file or stale approval fails without a trace or output. This is a local
-handoff point only: it performs no network or email delivery. A future F-COM-3
-sender can be connected after this gate and trace succeed.
+The command uses `RGAA_APPROVAL_KEY_FILE` from the process environment (project
+`.env` values cannot choose the reviewer's key), or the user's default key. It
+verifies the signature, basename and content fingerprint, reserves the
+approval for one send, then writes a private timestamped JSON-lines trace under
+`logs/deliveries/` before copying the approved bytes to stdout. The trace has a
+non-identifying reference to the signed approval instead of the reviewer's
+personal account and records authorization, not proof that stdout completed.
+The approval becomes single-use after stdout is flushed; a reported write error
+releases the reservation. Any missing, invalid, refused, replayed, wrong-file
+or stale approval fails before output. This is a local handoff point only: it
+performs no network or email delivery. A future F-COM-3 sender can be connected
+after this gate and trace succeed. The exact file is copied to a private
+temporary spool before hashing and delivery, so memory use is bounded while
+temporary disk use grows with the file size.
 
 ### State: `not_required`
 

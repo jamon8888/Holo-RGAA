@@ -1,4 +1,9 @@
+//! Local handoff of deliverables after signed reviewer approval.
+
+use std::io::Read;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rgaa_remediation::{deliverable_hash, ApprovalKey, DeliverableApproval};
 
@@ -15,22 +20,44 @@ pub struct DeliverArgs {
     pub approval: PathBuf,
 }
 
-/// Verifies, records the handoff, then writes the exact approved bytes to stdout.
-pub fn run(args: DeliverArgs) -> Result<i32, CliError> {
+/// Verifies a one-send approval, records it privately, and writes the exact bytes to stdout.
+///
+/// # Errors
+///
+/// Returns an error when approval validation, trace creation, or stdout handoff fails.
+pub fn run(args: DeliverArgs, trusted_key_file: Option<PathBuf>) -> Result<i32, CliError> {
     if !args.approval.is_file() {
         return Err(CliError::execution(format!(
-            "approbation absente ou illisible {}: aucun envoi effectué",
+            "approval file missing or unreadable {}: no delivery performed",
             args.approval.display()
         )));
     }
-    let key = super::approve::load_key(&super::approve::key_path()?)?;
-    let bytes = validate_and_record(&args.file, &args.approval, &key, Path::new("logs"))?;
-    use std::io::Write;
-    std::io::stdout()
-        .lock()
-        .write_all(&bytes)
-        .map_err(|e| CliError::execution(format!("échec de la remise sur stdout: {e}")))?;
+    let key_path = trusted_key_file.ok_or_else(|| {
+        CliError::execution(
+            "no trusted approval key path: set RGAA_APPROVAL_KEY_FILE in the process environment",
+        )
+    })?;
+    let key = super::approve::load_key(&key_path)?;
+    let (spool, reservation) = validate_and_record(
+        &args.file,
+        &args.approval,
+        &key,
+        Path::new("logs/deliveries"),
+    )?;
+    let mut content = spool
+        .reopen()
+        .map_err(|e| CliError::execution(format!("failed to read approved spool: {e}")))?;
+    let mut stdout = std::io::stdout().lock();
+    write_handoff(&mut stdout, &mut content)
+        .map_err(|e| CliError::execution(format!("failed to write delivery to stdout: {e}")))?;
+    reservation.commit();
     Ok(0)
+}
+
+fn write_handoff(output: &mut impl Write, content: &mut impl Read) -> std::io::Result<()> {
+    // shortcut: stdout locks are process-local; callers must serialize deliver processes sharing a pipe.
+    std::io::copy(content, output)?;
+    output.flush()
 }
 
 fn validate_and_record(
@@ -38,67 +65,178 @@ fn validate_and_record(
     approval_file: &Path,
     key: &ApprovalKey,
     trace_dir: &Path,
-) -> Result<Vec<u8>, CliError> {
-    let bytes = std::fs::read(file)
-        .map_err(|e| CliError::execution(format!("livrable illisible {}: {e}", file.display())))?;
+) -> Result<(tempfile::NamedTempFile, ApprovalReservation), CliError> {
+    let mut source = std::fs::File::open(file).map_err(|e| {
+        CliError::execution(format!("deliverable unreadable {}: {e}", file.display()))
+    })?;
     let approval_bytes = std::fs::read(approval_file).map_err(|e| {
         CliError::execution(format!(
-            "approbation absente ou illisible {}: aucun envoi effectué ({e})",
+            "approval file missing or unreadable {}: no delivery performed ({e})",
             approval_file.display()
         ))
     })?;
     let approval: DeliverableApproval = serde_json::from_slice(&approval_bytes).map_err(|e| {
-        CliError::execution(format!("approbation invalide: aucun envoi effectué ({e})"))
+        CliError::invalid_input(format!("invalid approval: no delivery performed ({e})"))
     })?;
     let id = file
         .file_name()
         .and_then(|name| name.to_str())
-        .ok_or_else(|| CliError::invalid_input("le nom du livrable doit être en UTF-8"))?;
+        .ok_or_else(|| CliError::invalid_input("deliverable name must be valid UTF-8"))?;
     if approval.deliverable_id != id {
         return Err(CliError::execution(format!(
-            "approbation d'un autre livrable (attendu {id:?}): aucun envoi effectué"
+            "approval for a different deliverable (expected {id:?}): no delivery performed"
         )));
     }
-    approval.ensure_sendable(id, &bytes, key).map_err(|e| {
-        CliError::execution(format!("livrable non approuvé: {e}; aucun envoi effectué"))
+    let mut spool = tempfile::NamedTempFile::new().map_err(|e| {
+        CliError::execution(format!("failed to create private delivery spool: {e}"))
     })?;
+    std::io::copy(&mut source, spool.as_file_mut())
+        .map_err(|e| CliError::execution(format!("failed to spool deliverable: {e}")))?;
+    let mut spool_reader = spool
+        .reopen()
+        .map_err(|e| CliError::execution(format!("failed to read delivery spool: {e}")))?;
+    approval
+        .ensure_sendable_reader(id, &mut spool_reader, key)
+        .map_err(|e| {
+            CliError::execution(format!(
+                "deliverable not approved: {e}; no delivery performed"
+            ))
+        })?;
+
+    let approval_ref = deliverable_hash(approval.signature.as_bytes());
+    ensure_private_directory(trace_dir).map_err(|e| {
+        CliError::execution(format!(
+            "failed to create private delivery trace directory: {e}"
+        ))
+    })?;
+    let consumed_dir = trace_dir.join(".used-approvals");
+    ensure_private_directory(&consumed_dir).map_err(|e| {
+        CliError::execution(format!("failed to create private approval registry: {e}"))
+    })?;
+    let mut marker_options = std::fs::OpenOptions::new();
+    marker_options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        marker_options.mode(0o600);
+    }
+    let marker_path = consumed_dir.join(&approval_ref);
+    marker_options.open(&marker_path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            CliError::execution("approval already used: no delivery performed")
+        } else {
+            CliError::execution(format!("failed to reserve one-time approval: {e}"))
+        }
+    })?;
+    let reservation = ApprovalReservation {
+        marker_path,
+        consumed: false,
+    };
 
     let timestamp = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
     let trace = serde_json::json!({
+        "event": "handoff_authorized",
         "timestamp": timestamp,
-        "deliverable_id": id,
-        "deliverable_hash": deliverable_hash(&bytes),
-        "approver": approval.reviewer,
+        "deliverable_hash": approval.deliverable_hash,
+        "approver_ref": approval_ref,
     });
-    std::fs::create_dir_all(trace_dir)
-        .map_err(|e| CliError::execution(format!("impossible de créer la trace d'envoi: {e}")))?;
-    let trace_path = trace_dir.join(format!(
-        "rgaa-delivery-{}.jsonl",
-        chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+    let trace_path = trace_dir.join(trace_file_name(
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default(),
+        &approval_ref,
     ));
     let line = serde_json::to_vec(&trace)
-        .map_err(|e| CliError::execution(format!("impossible de sérialiser la trace: {e}")))?;
-    use std::io::Write;
-    let mut trace_file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&trace_path)
-        .map_err(|e| {
-            CliError::execution(format!(
-                "impossible d'écrire la trace {}: {e}",
-                trace_path.display()
-            ))
-        })?;
-    trace_file
+        .map_err(|e| CliError::execution(format!("failed to serialize delivery trace: {e}")))?;
+    let mut trace_options = std::fs::OpenOptions::new();
+    trace_options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        trace_options.mode(0o600);
+    }
+    let mut trace_file = trace_options.open(&trace_path).map_err(|e| {
+        CliError::execution(format!(
+            "failed to create delivery trace {}: {e}",
+            trace_path.display()
+        ))
+    })?;
+    let write_result = trace_file
         .write_all(&line)
-        .and_then(|()| trace_file.write_all(b"\n"))
-        .map_err(|e| {
-            CliError::execution(format!(
-                "impossible d'écrire la trace {}: {e}",
-                trace_path.display()
+        .and_then(|()| trace_file.write_all(b"\n"));
+    if let Err(error) = write_result {
+        drop(trace_file);
+        let cleanup = std::fs::remove_file(&trace_path).err();
+        return Err(CliError::execution(format!(
+            "failed to write delivery trace {}: {error}{}",
+            trace_path.display(),
+            cleanup.map_or_else(String::new, |e| format!(
+                "; failed to remove partial trace: {e}"
             ))
-        })?;
-    Ok(bytes)
+        )));
+    }
+    Ok((spool, reservation))
+}
+
+#[derive(Debug)]
+struct ApprovalReservation {
+    marker_path: PathBuf,
+    consumed: bool,
+}
+
+impl ApprovalReservation {
+    fn commit(mut self) {
+        self.consumed = true;
+    }
+}
+
+impl Drop for ApprovalReservation {
+    fn drop(&mut self) {
+        if !self.consumed {
+            let _ = std::fs::remove_file(&self.marker_path);
+        }
+    }
+}
+
+fn ensure_private_directory(path: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    match builder.create(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let metadata = std::fs::metadata(path)?;
+            if !metadata.is_dir() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::NotADirectory,
+                    "path is not a directory",
+                ));
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if metadata.permissions().mode() & 0o077 != 0 {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "directory is accessible by other users",
+                    ));
+                }
+            }
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn trace_file_name(timestamp_nanos: i64, approval_ref: &str) -> String {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    format!(
+        "rgaa-delivery-{timestamp_nanos}-{}-{sequence}-{approval_ref}.jsonl",
+        std::process::id()
+    )
 }
 
 #[cfg(test)]
@@ -121,7 +259,12 @@ mod tests {
     }
 
     fn trace_count(dir: &Path) -> usize {
-        std::fs::read_dir(dir).map_or(0, |entries| entries.count())
+        std::fs::read_dir(dir).map_or(0, |entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "jsonl"))
+                .count()
+        })
     }
 
     #[test]
@@ -136,7 +279,7 @@ mod tests {
             &dir.path().join("traces"),
         )
         .unwrap_err();
-        assert!(error.to_string().contains("aucun envoi effectué"));
+        assert!(error.to_string().contains("no delivery performed"));
         assert_eq!(trace_count(&dir.path().join("traces")), 0);
     }
 
@@ -160,7 +303,7 @@ mod tests {
     }
 
     #[test]
-    fn approved_handoff_records_the_reviewer_and_fingerprint() {
+    fn approved_handoff_records_a_private_trace_and_consumes_the_approval() {
         let dir = tempfile::tempdir().unwrap();
         let key = ApprovalKey::new(vec![7; 32]);
         let file = dir.path().join("rapport.html");
@@ -170,22 +313,53 @@ mod tests {
         std::fs::write(&file, bytes).unwrap();
         std::fs::write(&approval, signed("rapport.html", bytes, &key)).unwrap();
 
-        assert_eq!(
-            validate_and_record(&file, &approval, &key, &traces).unwrap(),
-            bytes
-        );
+        let (spool, reservation) = validate_and_record(&file, &approval, &key, &traces).unwrap();
+        assert_eq!(std::fs::read(spool.path()).unwrap(), bytes);
+        let mut content = spool.reopen().unwrap();
+        let mut output = Vec::new();
+        write_handoff(&mut output, &mut content).unwrap();
+        assert_eq!(output, bytes);
+        reservation.commit();
         assert_eq!(trace_count(&traces), 1);
-        let trace_path = std::fs::read_dir(traces)
+        let trace_path = std::fs::read_dir(&traces)
             .unwrap()
-            .next()
-            .unwrap()
+            .flatten()
+            .find(|entry| entry.path().extension().is_some_and(|ext| ext == "jsonl"))
             .unwrap()
             .path();
         let trace: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(trace_path).unwrap()).unwrap();
-        assert_eq!(trace["approver"], "relectrice@example.test");
+            serde_json::from_slice(&std::fs::read(&trace_path).unwrap()).unwrap();
+        assert_eq!(trace["event"], "handoff_authorized");
+        assert!(trace["approver_ref"].as_str().is_some());
+        assert!(!trace.to_string().contains("relectrice@example.test"));
         assert_eq!(trace["deliverable_hash"], deliverable_hash(bytes));
-        assert!(trace["timestamp"].as_str().is_some());
+        chrono::DateTime::parse_from_rfc3339(trace["timestamp"].as_str().unwrap()).unwrap();
+        assert!(validate_and_record(&file, &approval, &key, &traces)
+            .unwrap_err()
+            .to_string()
+            .contains("already used"));
+        assert_eq!(trace_count(&traces), 1);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&traces).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            assert_eq!(
+                std::fs::metadata(traces.join(".used-approvals"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+            assert_eq!(
+                std::fs::metadata(&trace_path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
     }
 
     #[test]
@@ -198,7 +372,75 @@ mod tests {
         std::fs::write(&approval, signed("autre.html", b"rapport", &key)).unwrap();
 
         let result = validate_and_record(&file, &approval, &key, &dir.path().join("traces"));
-        assert!(result.unwrap_err().to_string().contains("autre livrable"));
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("different deliverable"));
+    }
+
+    #[test]
+    fn stdout_flush_failures_are_returned_to_the_caller() {
+        struct FlushFails(Vec<u8>);
+
+        impl std::io::Write for FlushFails {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    "injected flush failure",
+                ))
+            }
+        }
+
+        let mut output = FlushFails(Vec::new());
+        let mut content = std::io::Cursor::new(b"approved bytes");
+        assert!(write_handoff(&mut output, &mut content).is_err());
+        assert_eq!(output.0, b"approved bytes");
+    }
+
+    #[test]
+    fn failed_handoff_releases_the_approval_reservation() {
+        struct FlushFails;
+
+        impl std::io::Write for FlushFails {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::Error::other("injected flush failure"))
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let key = ApprovalKey::new(vec![7; 32]);
+        let file = dir.path().join("rapport.html");
+        let approval = dir.path().join("approval.json");
+        let traces = dir.path().join("traces");
+        let bytes = b"rapport";
+        std::fs::write(&file, bytes).unwrap();
+        std::fs::write(&approval, signed("rapport.html", bytes, &key)).unwrap();
+        let (_spool, reservation) = validate_and_record(&file, &approval, &key, &traces).unwrap();
+        let mut content = std::io::Cursor::new(bytes);
+        assert!(write_handoff(&mut FlushFails, &mut content).is_err());
+        drop(reservation);
+
+        let (retry_spool, retry_reservation) =
+            validate_and_record(&file, &approval, &key, &traces).unwrap();
+        assert_eq!(std::fs::read(retry_spool.path()).unwrap(), bytes);
+        drop(retry_reservation);
+    }
+
+    #[test]
+    fn trace_names_remain_distinct_when_timestamps_match() {
+        assert_ne!(
+            trace_file_name(0, "approval-a"),
+            trace_file_name(0, "approval-b")
+        );
     }
 
     #[test]

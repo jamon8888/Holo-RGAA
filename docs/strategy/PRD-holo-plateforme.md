@@ -29,7 +29,7 @@ Convention de preuve, reprise du PRD Europe : **[code]** constaté dans le dép�
 | **U-2** | **La première famille de domaines est la « Visibilité du site »** : accessibilité (existant), éco-conception RGESN, performance structurelle, SEO technique et lisibilité par les moteurs IA. | Une seule capture les nourrit toutes ; c'est la vague V1 des [domaines cibles](domaines-cibles-et-ameliorations.md) §6 ; le RGESN est le référentiel le plus proche du RGAA ([socle](socle-audits-metiers-agences-esn.md) §5). Le développement a **déjà commencé dans ce sens** : #608 à #612 ouvertes le 2026-12-04, PR #616 (capture réseau), #615 fusionnée (identifiants qualifiés) |
 | **U-3** | **Un seul contrat de stockage, deux modes** : *Mode Local* (SQLite au schéma aligné sur Postgres, palier gratuit) et *Mode Instance* (API + Postgres de l'instance, Confort). Le même contrat sert le MCP stdio, le MCP HTTP, le CLI et le TUI. | Constat [débogage] : aujourd'hui, le MCP n'enregistre rien, le TUI a son SQLite et l'API son Postgres, sans lien |
 | **U-4** | **Un plugin socle déclare le moteur une seule fois** ; les plugins de domaine et le plugin Compte n'ont pas de `.mcp.json`. | Constat [débogage] : deux plugins installés lancent deux moteurs, chacun avec son budget de navigateurs |
-| **U-5** | **Un jalon J-1 « Assainissement » précède tout le reste** : constats B1 à B11 (§7), dont trois déjà suivis en issues (#613, #560, #244), sécurité de `/audit` (prd-04), stockage des secrets. | Sans lui, un audit multi-pages échoue après la première analyse, et rien n'est conservé |
+| **U-5** | **Un jalon J-1 « Assainissement » précède tout le reste** : constats B1 à B11 (§7), dont trois déjà suivis en issues (#613, #560, #244), écoute par défaut de l'API (prd-04, reste de F-ASN-8), stockage des secrets. | Sans lui, un audit multi-pages échoue après la première analyse, et rien n'est conservé |
 | **U-6** | **Le parcours agence vit dans le plugin Compte**, organisé par persona (§4) et par étape du cycle (§5). | ADR 0005 et hc-09 : comptes clients, catalogue et brief relèvent du Compte |
 
 **Ce qui change dans les jalons du PRD Holo Compte** : J0a y commençait par la délivrabilité et la sécurité passive (PRD Compte §12). Avec U-2, **la famille Visibilité passe devant** ; délivrabilité et sécurité passive glissent d'un jalon. hc-08 (capacité) reste la contrainte : le socle commun d'abord, M1 inchangé. [ouvert] À confirmer par prd-05.
@@ -143,7 +143,7 @@ Inchangées sur le fond, réordonnées après Visibilité : **Confiance** (trace
 1. Les agents orchestrent et rédigent ; le moteur mesure, rend les verdicts *Automatiques*, chiffre et contrôle.
 2. Les outils exposés aux agents **n'écrivent ni statut, ni prix, ni validation** (R7, R9, R10).
 3. **Un pool de navigateurs par moteur**, partagé par tous les outils ; il se relance s'il meurt (B1, B2).
-4. Le Mode Instance n'utilise que les routes `/v1/…` authentifiées, jamais `/audit` (prd-04).
+4. Le Mode Instance n'utilise que les routes `/v1/…` authentifiées, jamais `/audit` (route historique, désormais derrière la même clé Bearer).
 5. Un secret (clé LLM, clé d'instance) ne vit **que** dans le trousseau système ou un fichier `600` dédié, lu au démarrage (B7).
 
 ---
@@ -172,7 +172,7 @@ Mesuré sur `master` @ `333514b`, binaire `rgaa-mcp 0.1.0`, `obscura 0.2.4`, 12 
 | **B9** | Bloquant (R9) | `compte_brief` affiche un prix, une offre et une validation fournis par le modèle | L'outil accepte des opportunités construites par l'appelant | [#613](https://github.com/jamon8888/Holo-RGAA/issues/613) (P0) | **F-ASN-9** |
 | **B10** | Majeur | Avec `mistral-large-4`, 64 critères sur 106 perdent leur estimation (blocs `thinking`, budget de tokens, délai) | Format de réponse et paramètres de complétion. Le format est déjà lu dans `rgaa-agent/src/http.rs` sur `origin/master` ; paramètres et séparation restent ouverts | [#560](https://github.com/jamon8888/Holo-RGAA/issues/560), [#557](https://github.com/jamon8888/Holo-RGAA/issues/557), [#558](https://github.com/jamon8888/Holo-RGAA/issues/558) | **F-ASN-10** |
 | **B11** | Majeur | `audit_url` n'a aucun délai maximal | — | [#244](https://github.com/jamon8888/Holo-RGAA/issues/244) A3 | **F-ASN-1** (même chantier que le pool) |
-| **prd-04** | Bloquant avant pilote | `/audit` sans authentification ni filtre SSRF, écoute `0.0.0.0` | Route historique | Lot A2 (carte PRD unique) | **F-ASN-8** |
+| **prd-04** | Majeur avant pilote | L'API écoute sur `0.0.0.0:3000` par défaut (`rgaa-api/src/main.rs`). **Corrigé depuis la carte prd-04 [code, `origin/master`]** : `/audit` et `/v1/batches` sont derrière `auth_middleware` (`rgaa-api/src/lib.rs`) et l'URL est validée par `validate_audit_url` (`routes.rs`) | Adresse d'écoute par défaut | Lot A2 (carte PRD unique), [#629](https://github.com/jamon8888/Holo-RGAA/issues/629) | **F-ASN-8** |
 
 Note de configuration constatée : la configuration locale (`RGAA_LLM_TIMEOUT_SECS=240`, `RGAA_LLM_MAX_TOKENS=8192`, `RGAA_LLM_REASONING_EFFORT=medium`) contourne déjà deux des trois causes de B10 ; ces valeurs ne sont écrites nulle part dans la documentation d'installation.
 
@@ -195,7 +195,7 @@ Les exigences des deux PRD restent valables sous leurs identifiants. Celles-ci s
 | F-ASN-7 | Plugin socle unique déclarant le moteur ; les autres plugins en dépendent | P0 | Deux plugins installés → un seul processus moteur |
 | F-ASN-9 | `compte_brief` ne prend que des références (`regle_id`, actif, empreintes) et résout offre, prix et validation depuis le catalogue de l'instance ([#613](https://github.com/jamon8888/Holo-RGAA/issues/613)) | P0 | Tout champ prix, offre ou validation fourni par l'appelant est refusé |
 | F-ASN-10 | Mistral Large 4 rend une estimation pour chaque critère assisté : paramètres alignés, thinking séparé du verdict ([#557](https://github.com/jamon8888/Holo-RGAA/issues/557), [#558](https://github.com/jamon8888/Holo-RGAA/issues/558), [#560](https://github.com/jamon8888/Holo-RGAA/issues/560)) ; valeurs recommandées documentées dans l'installation | P0 | Reproduction de #560 : 106 critères estimés |
-| F-ASN-8 | Lot A2 : `/audit` authentifié ou retiré, filtre SSRF sur `/audit` et `/v1/batches`, écoute `127.0.0.1` par défaut | P0 | Tests de route |
+| F-ASN-8 | Lot A2, **reste** : écoute `127.0.0.1` par défaut (`LISTEN_ADDR` explicite pour exposer). L'authentification de `/audit` et `/v1/batches` et la validation d'URL sont déjà en place : les couvrir par des tests de route s'ils manquent | P1 | Test de l'adresse par défaut ; tests de route 401 et URL privée |
 
 ### 8.2 Cycle unifié (`F-CYC`)
 
@@ -261,7 +261,7 @@ Ceux des deux PRD, plus :
 
 | Jalon | Contenu | Porte de sortie |
 |---|---|---|
-| **J-1 Assainissement** (nouveau, U-5) | F-ASN-1 à 10 | Reproductions B1 à B4 du rapport en échec → en succès ; un seul moteur ; `/audit` fermé |
+| **J-1 Assainissement** (nouveau, U-5) | F-ASN-1 à 10 | Reproductions B1 à B4 du rapport en échec → en succès ; un seul moteur ; API non exposée par défaut |
 | **Socle commun** (avant M1, PRD Compte) | Inchangé ([#572](https://github.com/jamon8888/Holo-RGAA/issues/572) ReviewEvent multi-cibles, [#573](https://github.com/jamon8888/Holo-RGAA/issues/573) approbation de livrable, [#574](https://github.com/jamon8888/Holo-RGAA/issues/574) instance OVHcloud, [#575](https://github.com/jamon8888/Holo-RGAA/issues/575) évaluation agentique) + F-ASN-3 (stockage) + F-PAR-0/1/2 sur l'accessibilité seule | Instance Confort opérationnelle ; parcours onboarding jusqu'au rapport sur un compte doré |
 | **M1** (PRD Europe) | Inchangé (cabinets d'audit, D5, D9) | Inchangée |
 | **J0 Visibilité** (remplace l'ouverture de J0a, U-2) | F-CYC-1/2, F-VISD-1/2 (#608 / PR #616, #611), F-PAR-3/4, socle Compte de J0a (portefeuille, catalogue, opportunités, contrôleur) | Un brief Visibilité (a11y + perf) prouvé et chiffré sur chaque compte doré |

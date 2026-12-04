@@ -127,7 +127,7 @@ async fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::listen_addr;
+    use super::*;
 
     #[test]
     fn listen_address_defaults_to_loopback_and_honors_explicit_override() {

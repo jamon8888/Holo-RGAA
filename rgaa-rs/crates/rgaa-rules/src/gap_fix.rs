@@ -884,6 +884,11 @@ mod tests {
             .as_deref()
             .unwrap_or_default()
             .contains("not executable under Obscura; see #29"));
+        assert!(not_executable["12.9"]
+            .justification
+            .as_deref()
+            .unwrap_or_default()
+            .contains("not executable under Obscura; see #29"));
     }
 
     /// A snapshot inventory must not restore the old reflow verdict based on

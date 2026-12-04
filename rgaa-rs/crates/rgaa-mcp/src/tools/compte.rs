@@ -723,9 +723,10 @@ origine = "verdict_automatique"
             preuves: vec!["sha256:fixture".into()],
         };
         let date = chrono::NaiveDate::from_ymd_opt(2026, 12, 4).expect("fixture date");
-        let opportunities = evaluate_brief_opportunities(&[reference.clone()], date, &paths)
-            .await
-            .expect("fixture opportunities");
+        let opportunities =
+            evaluate_brief_opportunities(std::slice::from_ref(&reference), date, &paths)
+                .await
+                .expect("fixture opportunities");
         assert_eq!(opportunities.len(), 1);
         assert_eq!(opportunities[0].prix.as_ref().map(|p| p.minimum), Some(0));
         let input = serde_json::from_value::<CompteBriefInput>(serde_json::json!({
@@ -794,7 +795,7 @@ origine = "verdict_automatique"
         )
         .expect("all-trigger rules fixture");
         assert_eq!(
-            evaluate_brief_opportunities(&[reference.clone()], date, &paths)
+            evaluate_brief_opportunities(std::slice::from_ref(&reference), date, &paths)
                 .await
                 .expect("all triggers evaluated")
                 .len(),
@@ -807,7 +808,7 @@ origine = "verdict_automatique"
         )
         .expect("invalid catalogue fixture");
         assert!(
-            evaluate_brief_opportunities(&[reference.clone()], date, &paths)
+            evaluate_brief_opportunities(std::slice::from_ref(&reference), date, &paths)
                 .await
                 .is_err()
         );
@@ -818,7 +819,7 @@ origine = "verdict_automatique"
         )
         .expect("missing lever fixture");
         assert!(
-            evaluate_brief_opportunities(&[reference.clone()], date, &paths)
+            evaluate_brief_opportunities(std::slice::from_ref(&reference), date, &paths)
                 .await
                 .is_err()
         );
@@ -851,7 +852,7 @@ origine = "verdict_automatique"
         fs::write(&leviers_path, unreviewed_lever).expect("unreviewed lever fixture");
         fs::write(&regles_path, extra_rule).expect("unreviewed lever rule fixture");
         assert_eq!(
-            evaluate_brief_opportunities(&[reference.clone()], date, &paths)
+            evaluate_brief_opportunities(std::slice::from_ref(&reference), date, &paths)
                 .await
                 .expect("unreviewed lever excludes only its rule")
                 .len(),

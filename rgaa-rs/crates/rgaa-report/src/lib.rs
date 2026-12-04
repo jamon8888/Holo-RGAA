@@ -56,6 +56,13 @@ pub enum ReportError {
     /// Rendering failed (serialization, IO shape).
     #[error("{0}")]
     Execution(String),
+    /// Logo filesystem error, with the original IO error preserved.
+    #[error("lecture du logo {path:?} : {source}")]
+    LogoIo {
+        path: std::path::PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
 }
 
 impl ReportError {

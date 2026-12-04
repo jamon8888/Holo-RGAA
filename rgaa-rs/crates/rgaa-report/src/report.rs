@@ -13,6 +13,12 @@ pub fn render(bundle: &AuditBundle, format: ReportFormat) -> Result<String, Repo
 }
 
 /// Renders a report, applying cabinet branding to HTML (and HTML-to-PDF output).
+/// Renders a report, applying cabinet branding to HTML (including Chromium PDF input).
+///
+/// # Errors
+///
+/// Returns [`ReportError::Execution`] if JSON serialization fails.
+#[must_use]
 pub fn render_with_brand(
     bundle: &AuditBundle,
     format: ReportFormat,

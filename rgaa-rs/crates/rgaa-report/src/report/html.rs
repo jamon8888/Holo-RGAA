@@ -12,6 +12,7 @@ pub fn generate_html_report(bundle: &AuditBundle) -> String {
     generate_html_report_with_brand(bundle, None)
 }
 
+/// Generates the HTML report with optional validated cabinet branding.
 pub fn generate_html_report_with_brand(
     bundle: &AuditBundle,
     brand: Option<&CabinetBrand>,
@@ -101,7 +102,7 @@ fn write_html_header(
         </header>"#,
         audit_id,
         brand.map(|b| format!("\n<style>header {{ background: linear-gradient(135deg, {}, {}); }} header .meta {{ opacity: 1; }} .brand-logo {{ max-height: 3rem; max-width: 12rem; }} </style>", b.primary_color, b.secondary_color)).unwrap_or_default(),
-        brand.map(|b| format!("\n{}{}", b.logo_data_uri.as_ref().map(|uri| format!("<img class=\"brand-logo\" alt=\"\" src=\"{uri}\"> ")).unwrap_or_default(), b.escaped_name())).unwrap_or_default(),
+        brand.map(|b| format!("\n{}{}", b.logo_data_uri.as_ref().map(|uri| format!("<img class=\"brand-logo\" alt=\"\" src=\"{uri}\"> ")).unwrap_or_default(), escape_html(&b.name))).unwrap_or_default(),
         audit_id,
         url,
         audit_type.label(),

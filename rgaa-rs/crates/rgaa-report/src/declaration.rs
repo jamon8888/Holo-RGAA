@@ -344,6 +344,11 @@ pub fn render_declaration_fr(input: &DeclarationFrInput) -> Result<String, Repor
 }
 
 /// Renders the French declaration with an optional validated cabinet identity.
+///
+/// # Errors
+///
+/// Returns [`ReportError::InvalidInput`] if the declaration cannot be generated from `input`.
+#[must_use]
 pub fn render_declaration_fr_with_brand(
     input: &DeclarationFrInput,
     brand: Option<&crate::CabinetBrand>,
@@ -373,7 +378,7 @@ pub fn render_declaration_fr_with_brand(
             .as_ref()
             .map(|uri| format!("<img class=\"brand-logo\" alt=\"\" src=\"{uri}\"> "))
             .unwrap_or_default();
-        let _ = writeln!(out, "<header>{logo}{}</header>", brand.escaped_name());
+        let _ = writeln!(out, "<header>{logo}{}</header>", echappe(&brand.name));
     }
     let _ = writeln!(out, "<h1>Déclaration d'accessibilité</h1>");
     let _ = writeln!(

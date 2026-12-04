@@ -27,6 +27,9 @@ jobs:
           llm_auth_token: ${{ secrets.NVIDIA_API_KEY }}
           llm_model: nvidia/nemotron-3-ultra-550b-a55b
           llm_protocol: openai
+          # Une seule requête à la fois : la clé NVIDIA est limitée en débit (HTTP 429),
+          # et un 429 fait sortir la revue en échec « partial ».
+          review_concurrency: '1'
           pr_number: ${{ inputs.pr_number }}
           base_ref: ${{ inputs.base_ref }}
           head_sha: ${{ inputs.head_sha }}

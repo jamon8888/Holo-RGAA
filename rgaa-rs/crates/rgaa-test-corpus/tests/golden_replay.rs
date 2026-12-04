@@ -28,7 +28,11 @@ async fn every_golden_account_replays_offline_and_meets_blocking_invariants() {
         }
     }
     accounts.sort();
-    assert!(!accounts.is_empty(), "no golden accounts found");
+    assert_eq!(
+        accounts.len(),
+        5,
+        "all five positive golden accounts must replay"
+    );
 
     let corpus_path = criteria_dir();
     let corpus = tokio::task::spawn_blocking(move || TestCorpus::load(&corpus_path))

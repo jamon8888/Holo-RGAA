@@ -1,0 +1,19 @@
+{
+  "account_id": "titre-document-conforme",
+  "site": "https://titre-document-conforme.example",
+  "cases": [
+    {
+      "case_id": "8.5-pass",
+      "criterion_id": "8.5",
+      "prompt": "golden:titre-document-conforme:8.5",
+      "expected_verdict": "pass",
+      "fixture": "8.5-document-title-pass.html",
+      "available_evidence": [
+        "rgaa:8.5.1"
+      ],
+      "cited_evidence": [
+        "rgaa:8.5.1"
+      ]
+    }
+  ]
+}

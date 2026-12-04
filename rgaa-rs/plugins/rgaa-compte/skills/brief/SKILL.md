@@ -5,7 +5,7 @@ description: Préparer un brief de compte avant un rendez-vous à partir des inf
 
 # Brief de compte
 
-Avant un rendez-vous, appeler `compte_brief` avec le `compte_id`, les actifs concernés, les observations prouvées du passage courant, le passage précédent disponible et les opportunités déjà évaluées par le moteur. L'outil lit lui-même le nom, le statut et `mandat_present` dans l'API de l'instance ; ne fournissez pas de champ `mandat`. Le brief ne calcule ni prix ni opportunité.
+Avant un rendez-vous, appeler `compte_brief` avec le `compte_id`, les actifs concernés, les observations prouvées du passage courant et le passage précédent disponible. Pour demander l'évaluation des opportunités, fournir uniquement des références (`regle_id`, `actif`, empreintes de preuve) : l'outil charge les règles, leviers et offres configurés pour l'instance, puis appelle le moteur déterministe. Ne fournissez ni offre, ni prix, ni validation, ni champ `mandat`. Sans catalogue d'instance configuré, le brief s'affiche sans opportunités et le signale.
 
 Pour intégrer un portefeuille, utiliser `compte_import` avec un CSV à en-tête `url` ou une liste d'URL. Les nouveaux comptes sont des prospects.
 

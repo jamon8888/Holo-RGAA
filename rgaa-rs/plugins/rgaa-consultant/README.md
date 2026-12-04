@@ -142,7 +142,7 @@ tools first; the `rgaa` CLI is a fallback for when no MCP session is available, 
 | `compte_create` | `CompteCreateInput -> Json<Value>` (`nom: String`) | Create an account as a prospect. Converting it to a client remains a human action. Requires a configured Compte instance. |
 | `compte_add_asset` | `CompteAddAssetInput -> Json<Value>` (`compte_id: String`, `type_actif: String`, `valeur: String`) | Add a URL, domain (`domaine`) or repository (`depot`) asset to an account. Requires a configured Compte instance. |
 | `compte_import` | `CompteImportInput -> Json<Value>` (`urls: Option<Vec<String>>`, `csv: Option<String>`) | Import up to 1,000 accounts from exactly one of a URL list or a one-column CSV with a `url` header. Requires a configured Compte instance. |
-| `compte_brief` | `CompteBriefInput -> String` | Assemble deterministic Markdown from the instance account record and supplied observations and already evaluated opportunities; it does not calculate prices or opportunities. Requires a configured Compte instance. |
+| `compte_brief` | `CompteBriefInput -> String` | Resolve opportunities from instance catalogue, levers and rules using caller references (`regle_id`, `actif`, `preuves`); rejects caller-supplied offer, price and validation data. Requires a configured Compte instance. |
 
 The Compte tools require `RGAA_COMPTE_BASE_URL` and `RGAA_COMPTE_API_KEY` to
 connect to an instance. There is deliberately no tool to create a mandate or

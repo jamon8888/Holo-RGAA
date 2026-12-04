@@ -5,5 +5,22 @@
   "author": { "name": "Holo RGAA", "url": "https://github.com/jamon8888/Holo-RGAA" },
   "license": "MIT",
   "keywords": ["compte", "agence", "brief", "mcp"],
-  "repository": "https://github.com/jamon8888/Holo-RGAA"
+  "repository": "https://github.com/jamon8888/Holo-RGAA",
+  "userConfig": {
+    "catalogue": {
+      "type": "file",
+      "title": "Catalogue des offres",
+      "description": "Chemin du catalogue TOML validé de l’instance Compte."
+    },
+    "leviers": {
+      "type": "file",
+      "title": "Registre des leviers",
+      "description": "Chemin du registre TOML des leviers de l’instance Compte."
+    },
+    "regles": {
+      "type": "file",
+      "title": "Règles d’opportunités",
+      "description": "Chemin des règles TOML reliant constats et offres de l’instance."
+    }
+  }
 }

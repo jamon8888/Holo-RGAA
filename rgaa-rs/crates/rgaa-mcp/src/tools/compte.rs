@@ -1,6 +1,8 @@
 use crate::server::McpFailure;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::{collections::HashSet, path::Path};
+use tokio::io::AsyncReadExt;
 
 const MAX_IMPORT_BYTES: usize = 1_048_576;
 const MAX_IMPORT_ROWS: usize = 1_000;
@@ -41,7 +43,7 @@ pub struct CompteBriefInput {
     pub actifs: Vec<String>,
     pub passage_courant: BriefPassageInput,
     pub passage_precedent: Option<BriefPassageInput>,
-    pub opportunites: Vec<BriefOpportunityInput>,
+    pub opportunites: Vec<BriefOpportunityReference>,
     pub date: String,
 }
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -60,67 +62,40 @@ pub struct BriefConstatInput {
 }
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct BriefOpportunityInput {
+pub struct BriefOpportunityReference {
     pub regle_id: String,
-    pub offre: BriefOfferInput,
     pub actif: String,
-    pub levier_id: String,
-    pub pourquoi_maintenant: Option<String>,
     pub preuves: Vec<String>,
-    pub impact_relecteur: Option<i32>,
-    pub proposition_impact_machine: Option<i32>,
-    pub prix: Option<BriefPriceInput>,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct BriefOfferInput {
-    pub id: String,
-    pub intitule: String,
-    pub description: String,
-    pub unite: String,
-    pub validation: Option<BriefValidationInput>,
-    pub prix: Option<BriefPriceInput>,
+struct CataloguePaths {
+    catalogue: String,
+    leviers: String,
+    regles: String,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct BriefPriceInput {
-    pub minimum: i64,
-    pub maximum: i64,
-    pub devise: String,
-    pub validation: Option<BriefValidationInput>,
-}
-
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct BriefValidationInput {
-    pub relecteur: String,
-    pub date: String,
-}
-
-fn brief_validation(
-    input: Option<BriefValidationInput>,
-) -> Result<Option<rgaa_catalogue::Validation>, McpFailure> {
-    input
-        .map(|input| {
-            chrono::DateTime::parse_from_rfc3339(&input.date)
-                .map(|date| rgaa_catalogue::Validation {
-                    relecteur: input.relecteur,
-                    date: date.with_timezone(&chrono::Utc),
-                })
-                .map_err(|_| McpFailure::invalid("opportunity validation date must be RFC3339"))
-        })
-        .transpose()
-}
-
-fn brief_price(input: BriefPriceInput) -> Result<rgaa_catalogue::FourchettePrix, McpFailure> {
-    Ok(rgaa_catalogue::FourchettePrix {
-        minimum: input.minimum,
-        maximum: input.maximum,
-        devise: input.devise,
-        validation: brief_validation(input.validation)?,
-    })
+impl CataloguePaths {
+    fn from_env() -> Result<Option<Self>, McpFailure> {
+        let path = |name| {
+            std::env::var(name)
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+        };
+        let catalogue = path("RGAA_COMPTE_CATALOGUE");
+        let leviers = path("RGAA_COMPTE_LEVIERS");
+        let regles = path("RGAA_COMPTE_REGLES");
+        match (catalogue, leviers, regles) {
+            (None, None, None) => Ok(None),
+            (Some(catalogue), Some(leviers), Some(regles)) => Ok(Some(Self {
+                catalogue,
+                leviers,
+                regles,
+            })),
+            _ => Err(McpFailure::invalid(
+                "configure the catalogue, levers and opportunity rules together",
+            )),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -154,17 +129,21 @@ async fn compte_brief_to(
     .await?;
     let account: CompteBriefAccount = serde_json::from_value(account)
         .map_err(|_| McpFailure::execution("Compte API returned an invalid account"))?;
-    build_compte_brief(input, account)
+    let date = parse_brief_date(&input.date)?;
+    let catalogue_paths = CataloguePaths::from_env()?;
+    let opportunites = match catalogue_paths.as_ref() {
+        Some(paths) => Some(evaluate_brief_opportunities(&input.opportunites, date, paths).await?),
+        None => None,
+    };
+    build_compte_brief(input, account, date, opportunites)
 }
 
 fn build_compte_brief(
     input: CompteBriefInput,
     account: CompteBriefAccount,
+    date: chrono::NaiveDate,
+    opportunites: Option<Vec<rgaa_opportunites::Opportunite>>,
 ) -> Result<String, McpFailure> {
-    let parse_date = |value: &str| {
-        chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
-            .map_err(|_| McpFailure::invalid("brief dates must use YYYY-MM-DD"))
-    };
     let compte = rgaa_brief::Compte {
         nom: account.nom,
         prospect: account.statut == "prospect",
@@ -173,7 +152,7 @@ fn build_compte_brief(
     };
     let passage = |p: BriefPassageInput| -> Result<rgaa_brief::Passage, McpFailure> {
         Ok(rgaa_brief::Passage {
-            date: parse_date(&p.date)?,
+            date: parse_brief_date(&p.date)?,
             constats: p
                 .constats
                 .into_iter()
@@ -188,38 +167,113 @@ fn build_compte_brief(
     };
     let courant = passage(input.passage_courant)?;
     let precedent = input.passage_precedent.map(passage).transpose()?;
-    let opportunites = input
-        .opportunites
-        .into_iter()
-        .map(|o| -> Result<rgaa_opportunites::Opportunite, McpFailure> {
-            Ok(rgaa_opportunites::Opportunite {
-                regle_id: o.regle_id,
-                offre: rgaa_catalogue::Offre {
-                    id: o.offre.id,
-                    intitule: o.offre.intitule,
-                    description: o.offre.description,
-                    unite: o.offre.unite,
-                    validation: brief_validation(o.offre.validation)?,
-                    prix: o.offre.prix.map(brief_price).transpose()?,
-                },
-                actif: o.actif,
-                levier_id: o.levier_id,
-                pourquoi_maintenant: o.pourquoi_maintenant,
-                preuves: o.preuves,
-                impact_relecteur: o.impact_relecteur,
-                proposition_impact_machine: o.proposition_impact_machine,
-                prix: o.prix.map(brief_price).transpose()?,
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(rgaa_brief::assemble(
+    let mut markdown = rgaa_brief::assemble(
         &compte,
         &courant,
         precedent.as_ref(),
-        &opportunites,
-        parse_date(&input.date)?,
+        opportunites.as_deref().unwrap_or_default(),
+        date,
     )
-    .to_markdown())
+    .to_markdown();
+    if opportunites.is_none() {
+        markdown.push_str("\n\nOpportunités non évaluées : aucun catalogue d’instance configuré.");
+    }
+    Ok(markdown)
+}
+
+fn parse_brief_date(value: &str) -> Result<chrono::NaiveDate, McpFailure> {
+    chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
+        .map_err(|_| McpFailure::invalid("brief dates must use YYYY-MM-DD"))
+}
+
+async fn read_catalogue_file(path: &str, max_bytes: usize) -> Result<String, McpFailure> {
+    let path_ref = Path::new(path);
+    let metadata = tokio::fs::symlink_metadata(path_ref)
+        .await
+        .map_err(|_| McpFailure::execution("cannot read configured opportunity catalogue files"))?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > max_bytes as u64
+    {
+        return Err(McpFailure::invalid(
+            "configured opportunity files must be regular files under the size limit",
+        ));
+    }
+    let file = tokio::fs::File::open(path_ref)
+        .await
+        .map_err(|_| McpFailure::execution("cannot read configured opportunity catalogue files"))?;
+    let metadata = file
+        .metadata()
+        .await
+        .map_err(|_| McpFailure::execution("cannot inspect configured opportunity files"))?;
+    if !metadata.is_file() || metadata.len() > max_bytes as u64 {
+        return Err(McpFailure::invalid(
+            "configured opportunity files must be regular files under the size limit",
+        ));
+    }
+    let mut contents = String::new();
+    file.take(max_bytes as u64 + 1)
+        .read_to_string(&mut contents)
+        .await
+        .map_err(|_| McpFailure::execution("cannot read configured opportunity catalogue files"))?;
+    if contents.len() > max_bytes {
+        return Err(McpFailure::invalid(
+            "configured opportunity files must be regular files under the size limit",
+        ));
+    }
+    Ok(contents)
+}
+
+async fn evaluate_brief_opportunities(
+    references: &[BriefOpportunityReference],
+    date: chrono::NaiveDate,
+    paths: &CataloguePaths,
+) -> Result<Vec<rgaa_opportunites::Opportunite>, McpFailure> {
+    let catalogue_source =
+        read_catalogue_file(&paths.catalogue, rgaa_catalogue::MAX_CATALOGUE_BYTES).await?;
+    let leviers_source = read_catalogue_file(&paths.leviers, 1024 * 1024).await?;
+    let regles_source =
+        read_catalogue_file(&paths.regles, rgaa_opportunites::MAX_OPPORTUNITES_BYTES).await?;
+    let catalogue = rgaa_catalogue::depuis_toml(&catalogue_source)
+        .map_err(|_| McpFailure::execution("configured opportunity catalogue is invalid"))?;
+    let leviers = rgaa_leviers::charger(&leviers_source)
+        .map_err(|_| McpFailure::execution("configured opportunity levers are invalid"))?;
+    let regles = rgaa_opportunites::depuis_toml(&regles_source)
+        .map_err(|_| McpFailure::execution("configured opportunity rules are invalid"))?;
+    rgaa_opportunites::validate(&regles, &catalogue)
+        .map_err(|_| McpFailure::execution("configured opportunity rules are invalid"))?;
+
+    let mut constats = Vec::new();
+    for reference in references {
+        let Some(regle) = regles
+            .regles
+            .iter()
+            .find(|regle| regle.id == reference.regle_id)
+        else {
+            continue;
+        };
+        for preuve in &reference.preuves {
+            constats.push(rgaa_opportunites::Constat {
+                controle_rgaa: regle.controles_rgaa.first().cloned(),
+                mecanisme: regle.mecanismes.first().cloned(),
+                actif: reference.actif.clone(),
+                origine: regle.origine,
+                empreinte_preuve: preuve.clone(),
+                impact_relecteur: None,
+                proposition_impact_machine: None,
+            });
+        }
+    }
+    let demandes: HashSet<_> = references
+        .iter()
+        .map(|reference| (reference.regle_id.as_str(), reference.actif.as_str()))
+        .collect();
+    Ok(
+        rgaa_opportunites::evaluate(&regles, &catalogue, &leviers, &constats, date)
+            .into_iter()
+            .filter(|opportunite| {
+                demandes.contains(&(opportunite.regle_id.as_str(), opportunite.actif.as_str()))
+            })
+            .collect(),
+    )
 }
 
 pub(crate) async fn compte_request(
@@ -409,9 +463,13 @@ mod tests {
             statut: "prospect".into(),
             mandat_present: false,
         };
+        let date = parse_brief_date("2026-12-04").expect("fixture date");
+        let markdown =
+            build_compte_brief(input.clone(), account.clone(), date, None).expect("brief");
+        assert!(markdown.contains("aucun catalogue d’instance configuré"));
         assert_eq!(
-            build_compte_brief(input.clone(), account.clone()).expect("brief"),
-            build_compte_brief(input, account).expect("brief")
+            markdown,
+            build_compte_brief(input, account, date, None).expect("brief")
         );
     }
 
@@ -419,6 +477,173 @@ mod tests {
     fn brief_input_rejects_caller_supplied_mandate() {
         let input = r#"{"compte_id":"00000000-0000-0000-0000-000000000001","mandat":true,"actifs":[],"passage_courant":{"date":"2026-12-01","constats":[]},"passage_precedent":null,"opportunites":[],"date":"2026-12-04"}"#;
         assert!(serde_json::from_str::<CompteBriefInput>(input).is_err());
+    }
+
+    #[test]
+    fn brief_rejects_caller_supplied_offer_price_and_validation() {
+        let mut input = serde_json::json!({
+            "compte_id":"00000000-0000-0000-0000-000000000001",
+            "actifs":[],
+            "passage_courant":{"date":"2026-12-01","constats":[]},
+            "passage_precedent":null,
+            "opportunites":[{"regle_id":"regle-fixture","actif":"actif-fixture","preuves":[]}],
+            "date":"2026-12-04"
+        });
+        for (field, value) in [
+            (
+                "prix",
+                serde_json::json!({"minimum":0,"maximum":0,"devise":"fixture"}),
+            ),
+            ("offre", serde_json::json!({"id":"offre-fixture"})),
+            ("validation", serde_json::json!({"relecteur":"fixture"})),
+        ] {
+            input["opportunites"][0][field] = value;
+            assert!(serde_json::from_value::<CompteBriefInput>(input.clone()).is_err());
+            input["opportunites"][0]
+                .as_object_mut()
+                .expect("reference object")
+                .remove(field);
+        }
+    }
+
+    #[tokio::test]
+    async fn brief_opportunities_come_from_validated_instance_data_and_reviewed_levers() {
+        use std::fs;
+
+        let directory =
+            std::env::temp_dir().join(format!("rgaa-compte-brief-fixture-{}", std::process::id()));
+        fs::create_dir_all(&directory).expect("fixture directory");
+        let catalogue_path = directory.join("catalogue.toml");
+        let leviers_path = directory.join("leviers.toml");
+        let regles_path = directory.join("regles.toml");
+        let catalogue = r#"[[offres]]
+id = "offre-fixture"
+intitule = "Offre factice"
+description = "Fixture factice, sans contenu commercial"
+unite = "unite-fixture"
+
+[offres.validation]
+relecteur = "relecteur-fixture"
+date = "2026-12-01T00:00:00Z"
+
+[offres.prix]
+minimum = 0
+maximum = 0
+devise = "fixture"
+
+[offres.prix.validation]
+relecteur = "relecteur-fixture"
+date = "2026-12-01T00:00:00Z"
+"#;
+        let levier = |review: &str| {
+            format!(
+                "schema_version = 1\n[[leviers]]\nid = \"levier-fixture\"\ntexte = \"Levier factice\"\netat = \"fixture\"\ndate = \"2026-12-01\"\nsource = \"fixture://levier\"\ndate_revue_humaine = {review}\n"
+            )
+        };
+        let regles = r#"schema_version = 1
+[[regles]]
+id = "regle-fixture"
+controles_rgaa = ["1.1"]
+offre_id = "offre-fixture"
+levier_id = "levier-fixture"
+origine = "verdict_automatique"
+"#;
+        fs::write(&catalogue_path, catalogue).expect("catalogue fixture");
+        fs::write(&leviers_path, levier("\"2026-12-01\"")).expect("reviewed lever fixture");
+        fs::write(&regles_path, regles).expect("rules fixture");
+        let paths = CataloguePaths {
+            catalogue: catalogue_path.display().to_string(),
+            leviers: leviers_path.display().to_string(),
+            regles: regles_path.display().to_string(),
+        };
+        let reference = BriefOpportunityReference {
+            regle_id: "regle-fixture".into(),
+            actif: "actif-fixture".into(),
+            preuves: vec!["sha256:fixture".into()],
+        };
+        let date = chrono::NaiveDate::from_ymd_opt(2026, 12, 4).expect("fixture date");
+        let opportunities = evaluate_brief_opportunities(&[reference.clone()], date, &paths)
+            .await
+            .expect("fixture opportunities");
+        assert_eq!(opportunities.len(), 1);
+        assert_eq!(opportunities[0].prix.as_ref().map(|p| p.minimum), Some(0));
+        let input = serde_json::from_value::<CompteBriefInput>(serde_json::json!({
+            "compte_id":"00000000-0000-0000-0000-000000000001",
+            "actifs":[],
+            "passage_courant":{"date":"2026-12-01","constats":[]},
+            "passage_precedent":null,
+            "opportunites":[{"regle_id":"regle-fixture","actif":"actif-fixture","preuves":["sha256:fixture"]}],
+            "date":"2026-12-04"
+        }))
+        .expect("brief input fixture");
+        let markdown = build_compte_brief(
+            input,
+            CompteBriefAccount {
+                nom: "Compte fixture".into(),
+                statut: "prospect".into(),
+                mandat_present: false,
+            },
+            date,
+            Some(opportunities),
+        )
+        .expect("brief with catalogue opportunity");
+        assert!(markdown.contains("Offre factice"));
+        assert!(markdown.contains("prix catalogue : 0–0 fixture"));
+        let no_offer_validation = catalogue.replace(
+            "[offres.validation]\nrelecteur = \"relecteur-fixture\"\ndate = \"2026-12-01T00:00:00Z\"\n\n",
+            "",
+        );
+        fs::write(&catalogue_path, &no_offer_validation).expect("unvalidated offer fixture");
+        assert!(evaluate_brief_opportunities(
+            &[BriefOpportunityReference {
+                regle_id: "regle-fixture".into(),
+                actif: "actif-fixture".into(),
+                preuves: vec!["sha256:fixture".into()],
+            }],
+            date,
+            &paths,
+        )
+        .await
+        .expect("unvalidated offer is ignored")
+        .is_empty());
+        fs::write(&leviers_path, levier("\"\"")).expect("unreviewed lever fixture");
+        assert!(evaluate_brief_opportunities(&[reference], date, &paths)
+            .await
+            .expect("unreviewed lever is ignored")
+            .is_empty());
+        fs::remove_dir_all(directory).expect("remove fixture directory");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn configured_catalogue_files_are_bounded_regular_non_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let directory = std::env::temp_dir().join(format!(
+            "rgaa-compte-brief-file-fixture-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).expect("fixture directory");
+        let regular = directory.join("regular.toml");
+        let link = directory.join("link.toml");
+        std::fs::write(&regular, "fixture").expect("regular fixture file");
+        symlink(&regular, &link).expect("symlink fixture");
+        assert_eq!(
+            read_catalogue_file(regular.to_str().expect("path"), 7)
+                .await
+                .unwrap(),
+            "fixture"
+        );
+        assert!(read_catalogue_file(link.to_str().expect("path"), 7)
+            .await
+            .is_err());
+        assert!(read_catalogue_file(regular.to_str().expect("path"), 6)
+            .await
+            .is_err());
+        assert!(read_catalogue_file(directory.to_str().expect("path"), 7)
+            .await
+            .is_err());
+        std::fs::remove_dir_all(directory).expect("remove fixture directory");
     }
 
     #[tokio::test]

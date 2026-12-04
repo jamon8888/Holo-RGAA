@@ -8458,6 +8458,7 @@ dependencies = [
  "rgaa-catalogue",
  "rgaa-core",
  "rgaa-explore",
+ "rgaa-leviers",
  "rgaa-license",
  "rgaa-linter",
  "rgaa-obscura",

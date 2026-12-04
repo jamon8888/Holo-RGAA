@@ -8,7 +8,17 @@ use std::sync::Arc;
 mod secrets;
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("rgaa-mcp: RGAA MCP server over stdio");
+        println!("Usage: rgaa-mcp [--help] [--version]");
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("rgaa-mcp {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     // Project settings first; then split user files, with the legacy `.env`
     // last. Existing process environment variables keep priority throughout.
     // Deliberately in the binary only: a library must never read caller files.
@@ -19,18 +29,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             dir.join("compte.env"),
             dir.join(".env"),
         ])?;
-    }
-
-    // Help and version must not start the stdio server.
-    let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("rgaa-mcp: RGAA MCP server over stdio");
-        println!("Usage: rgaa-mcp [--help] [--version]");
-        return Ok(());
-    }
-    if args.iter().any(|a| a == "--version" || a == "-V") {
-        println!("rgaa-mcp {}", env!("CARGO_PKG_VERSION"));
-        return Ok(());
     }
 
     tracing_subscriber::fmt()

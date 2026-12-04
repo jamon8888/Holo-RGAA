@@ -270,6 +270,7 @@ cd Holo-RGAA
 
 ```bash
 cp .env.example .env
+chmod 600 .env
 $EDITOR .env
 ```
 
@@ -297,6 +298,8 @@ l'environnement du processus prime sur le `.env` du projet, qui prime sur
 `llm.env`, puis `compte.env`, puis l'ancien `.env` utilisateur. Un fichier
 utilisateur absent est ignoré; un fichier lisible par le groupe ou les autres
 utilisateurs sous Unix fait échouer le démarrage (`chmod 600`).
+Une valeur vide est ignorée et ne masque pas une valeur non vide d'un fichier
+moins prioritaire.
 
 Créez les fichiers privés avec :
 
@@ -316,7 +319,7 @@ les autres binaires reçoivent leurs variables selon le tableau ci-dessous.
 
 | Binaire | Source de la clé / configuration vérifiée dans le code |
 |---|---|
-| `rgaa` (TUI) et `rgaa-cli` | Variables du processus, puis `.env` du projet (répertoire courant ou parent), puis `~/.config/rgaa/.env`; l’environnement déjà défini garde la priorité. |
+| `rgaa` (TUI) et `rgaa-cli` | Variables du processus, puis `.env` du projet (répertoire courant ou parent), puis `~/.config/rgaa/.env`; l’environnement déjà défini garde la priorité; exécutez `chmod 600 .env` après copie pour respecter le contrôle de permissions Unix. |
 | `rgaa-mcp` (stdio) | Variables du processus, `.env` du projet, puis `llm.env`, `compte.env`, `.env` sous `$XDG_CONFIG_HOME/rgaa` (détails et priorité ci-dessus). |
 | `rgaa-api` | Variables du processus et `.env` du répertoire courant ou d’un parent; licence via `RGAA_LICENSE_KEY` ou `~/.config/rgaa/license.toml`. |
 | `rgaa-mcp-http` | Variables du processus uniquement; le binaire ne charge pas de fichier dotenv. Configurez-les dans l’unité systemd ou son `EnvironmentFile`. |

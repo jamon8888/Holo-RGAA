@@ -285,6 +285,140 @@ async fn foreign_account_is_hidden_as_not_found() {
 
 #[tokio::test]
 #[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
+async fn ending_client_follow_up_enables_dc12_purge() {
+    let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");
+    let storage: Arc<dyn Storage> = Arc::new(
+        rgaa_storage::PostgresStorage::new(&url)
+            .await
+            .expect("connect and migrate disposable database"),
+    );
+    sqlx::query("INSERT INTO organizations (id, name, plan) VALUES ($1, 'tenant-a-test', 'free'), ($2, 'tenant-b-test', 'free') ON CONFLICT (id) DO NOTHING")
+        .bind(ORG_A).bind(ORG_B).execute(storage.pool()).await.expect("test organizations");
+    let app = app_with_storage(storage.clone());
+    let today = chrono::Utc::now().date_naive();
+    let eligible_date = today
+        .checked_sub_months(chrono::Months::new(12))
+        .and_then(|date| date.pred_opt())
+        .expect("eligible follow-up date");
+    let recent_date = today
+        .checked_sub_months(chrono::Months::new(11))
+        .expect("recent follow-up date");
+    let created_at = chrono::Utc::now() - chrono::Duration::days(800);
+    let eligible_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO comptes_clients (org_id, nom, statut, created_at) VALUES ($1, $2, 'client', $3) RETURNING id",
+    )
+    .bind(ORG_A)
+    .bind(format!("eligible-{}", Uuid::new_v4()))
+    .bind(created_at)
+    .fetch_one(storage.pool())
+    .await
+    .expect("eligible account");
+    let recent_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO comptes_clients (org_id, nom, statut, created_at) VALUES ($1, $2, 'client', $3) RETURNING id",
+    )
+    .bind(ORG_A)
+    .bind(format!("recent-{}", Uuid::new_v4()))
+    .bind(created_at)
+    .fetch_one(storage.pool())
+    .await
+    .expect("recent account");
+    let prospect_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO comptes_clients (org_id, nom, statut) VALUES ($1, $2, 'prospect') RETURNING id",
+    )
+    .bind(ORG_A)
+    .bind(format!("prospect-{}", Uuid::new_v4()))
+    .fetch_one(storage.pool())
+    .await
+    .expect("prospect account");
+
+    for (id, date) in [(eligible_id, eligible_date), (recent_id, recent_date)] {
+        let response = send(
+            &app,
+            Method::POST,
+            &format!("/v1/comptes/{id}/fin-suivi"),
+            Some("key-a-compte"),
+            Some(json!({"date": date})),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    }
+    let replay = send(
+        &app,
+        Method::POST,
+        &format!("/v1/comptes/{eligible_id}/fin-suivi"),
+        Some("key-a-compte"),
+        Some(json!({"date": eligible_date})),
+    )
+    .await;
+    assert_eq!(replay.status(), StatusCode::NO_CONTENT);
+    let get = send(
+        &app,
+        Method::GET,
+        &format!("/v1/comptes/{eligible_id}"),
+        Some("key-a-compte"),
+        None,
+    )
+    .await;
+    let body = axum::body::to_bytes(get.into_body(), 1024 * 1024)
+        .await
+        .expect("account response body");
+    let account: Value = serde_json::from_slice(&body).expect("account JSON");
+    assert_eq!(account["suivi_termine_at"], eligible_date.to_string());
+    assert_eq!(
+        send(
+            &app,
+            Method::POST,
+            &format!("/v1/comptes/{eligible_id}/fin-suivi"),
+            Some("key-b-compte"),
+            Some(json!({"date": eligible_date})),
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        send(
+            &app,
+            Method::POST,
+            &format!("/v1/comptes/{prospect_id}/fin-suivi"),
+            Some("key-a-compte"),
+            Some(json!({"date": today})),
+        )
+        .await
+        .status(),
+        StatusCode::BAD_REQUEST
+    );
+
+    let purge = send(
+        &app,
+        Method::POST,
+        "/v1/admin/comptes/purge",
+        Some("admin"),
+        Some(json!({"org_id": ORG_A, "dry_run": true})),
+    )
+    .await;
+    assert_eq!(purge.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(purge.into_body(), 1024 * 1024)
+        .await
+        .expect("purge response body");
+    let report: Value = serde_json::from_slice(&body).expect("purge report JSON");
+    let candidates = report["comptes"].as_array().expect("purge candidates");
+    assert!(candidates
+        .iter()
+        .any(|candidate| candidate["id"] == eligible_id.to_string()));
+    assert!(!candidates
+        .iter()
+        .any(|candidate| candidate["id"] == recent_id.to_string()));
+
+    sqlx::query("DELETE FROM comptes_clients WHERE id = ANY($1)")
+        .bind([eligible_id, recent_id, prospect_id].as_slice())
+        .execute(storage.pool())
+        .await
+        .expect("clean test accounts");
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
 async fn imports_thirty_accounts_in_under_two_minutes() {
     let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");
     let storage: Arc<dyn Storage> = Arc::new(

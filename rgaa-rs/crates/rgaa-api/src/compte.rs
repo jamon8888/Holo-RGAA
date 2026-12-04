@@ -117,6 +117,11 @@ pub struct CreateMandate {
 }
 
 #[derive(Deserialize)]
+pub struct EndFollowUp {
+    pub date: NaiveDate,
+}
+
+#[derive(Deserialize)]
 pub struct ImportPortfolio {
     /// One-column CSV with the `url` header, or a list of URLs; provide exactly one source.
     pub urls: Option<Vec<String>>,
@@ -478,6 +483,60 @@ pub async fn record_mandate(
     Ok(StatusCode::NO_CONTENT)
 }
 
+fn validate_follow_up_end(
+    statut: &str,
+    date: NaiveDate,
+    created_at: DateTime<Utc>,
+    today: NaiveDate,
+) -> Result<(), StatusCode> {
+    if statut != "client" || date > today || date < created_at.date_naive() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    Ok(())
+}
+
+pub async fn end_follow_up(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Path(id): Path<Uuid>,
+    Json(input): Json<EndFollowUp>,
+) -> Result<StatusCode, StatusCode> {
+    let mut tx = state
+        .storage
+        .pool()
+        .begin()
+        .await
+        .map_err(|error| internal_error("begin follow-up transaction", error))?;
+    let row = sqlx::query(
+        "SELECT statut, created_at FROM comptes_clients WHERE org_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(auth.org_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|error| internal_error("lock account for follow-up end", error))?
+    .ok_or(StatusCode::NOT_FOUND)?;
+    let statut: String = row
+        .try_get("statut")
+        .map_err(|error| internal_error("decode account status", error))?;
+    let created_at: DateTime<Utc> = row
+        .try_get("created_at")
+        .map_err(|error| internal_error("decode account creation date", error))?;
+    validate_follow_up_end(&statut, input.date, created_at, Utc::now().date_naive())?;
+    sqlx::query("UPDATE comptes_clients SET suivi_termine_at = $1, updated_at = now() WHERE org_id = $2 AND id = $3")
+        .bind(input.date)
+        .bind(auth.org_id)
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| internal_error("record follow-up end", error))?;
+    tx.commit()
+        .await
+        .map_err(|error| internal_error("commit follow-up transaction", error))?;
+    tracing::info!(org_id = %auth.org_id, compte_id = %id, "account follow-up ended");
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub async fn import(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthContext>,
@@ -683,6 +742,28 @@ mod tests {
             signatory: Some("Agence"),
             document_reference: Some("mandat.pdf"),
         }
+    }
+
+    #[test]
+    fn follow_up_end_rejects_prospects_future_and_pre_creation_dates() {
+        let created_at = Utc::now();
+        let today = created_at.date_naive();
+        assert_eq!(
+            validate_follow_up_end("prospect", today, created_at, today),
+            Err(StatusCode::BAD_REQUEST)
+        );
+        assert_eq!(
+            validate_follow_up_end("client", today.succ_opt().unwrap(), created_at, today),
+            Err(StatusCode::BAD_REQUEST)
+        );
+        assert_eq!(
+            validate_follow_up_end("client", today.pred_opt().unwrap(), created_at, today),
+            Err(StatusCode::BAD_REQUEST)
+        );
+        assert_eq!(
+            validate_follow_up_end("client", today, created_at, today),
+            Ok(())
+        );
     }
 
     #[test]

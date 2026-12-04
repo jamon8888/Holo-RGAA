@@ -406,10 +406,14 @@ mod tests {
             .await
             .expect_err("missing API key is a configuration error");
 
-            assert_eq!(error.code(), "UNSUPPORTED_CONFIGURATION");
-            assert!(format!("{error:?}").contains("RGAA_COMPTE_BASE_URL"));
-            assert!(format!("{error:?}").contains("RGAA_COMPTE_API_KEY"));
-            assert!(format!("{error:?}").contains("compte instance"));
+            let error = error.into_error_data();
+            assert_eq!(
+                error.data.as_ref().unwrap()["code"],
+                "UNSUPPORTED_CONFIGURATION"
+            );
+            assert!(error.message.contains("RGAA_COMPTE_BASE_URL"));
+            assert!(error.message.contains("RGAA_COMPTE_API_KEY"));
+            assert!(error.message.contains("compte instance"));
         }
     }
 
@@ -417,10 +421,14 @@ mod tests {
     fn invalid_account_base_urls_are_configuration_errors() {
         for base in ["", "not a url", "file:///tmp/api"] {
             let error = parse_compte_base_url(base).expect_err("invalid configuration");
-            assert_eq!(error.code(), "UNSUPPORTED_CONFIGURATION");
-            assert!(format!("{error:?}").contains("RGAA_COMPTE_BASE_URL"));
-            assert!(format!("{error:?}").contains("RGAA_COMPTE_API_KEY"));
-            assert!(format!("{error:?}").contains("compte instance"));
+            let error = error.into_error_data();
+            assert_eq!(
+                error.data.as_ref().unwrap()["code"],
+                "UNSUPPORTED_CONFIGURATION"
+            );
+            assert!(error.message.contains("RGAA_COMPTE_BASE_URL"));
+            assert!(error.message.contains("RGAA_COMPTE_API_KEY"));
+            assert!(error.message.contains("compte instance"));
         }
     }
 

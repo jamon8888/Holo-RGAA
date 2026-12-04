@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use crate::tools::igt::IgtResultsDto;
 use rgaa_core::{AuditType, CrawlConfig};
 
+pub const DEFAULT_AUDIT_URL_TIMEOUT_MS: u64 = 600_000;
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct AuditUrlInput {
     pub url: String,
@@ -12,6 +14,9 @@ pub struct AuditUrlInput {
     pub audit_type: AuditType,
     #[serde(default)]
     pub config: Option<CrawlConfigInput>,
+    /// Maximum duration for the complete crawl and audit, in milliseconds (default: 600_000).
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -68,6 +73,21 @@ mod tests {
         let rapide: CrawlConfigInput =
             serde_json::from_str(r#"{"audit_type":"rapide"}"#).expect("configuration");
         assert_eq!(CrawlConfig::from(rapide).audit_type, AuditType::Rapide);
+    }
+
+    #[test]
+    fn audit_url_timeout_is_configurable_and_optional() {
+        let default: AuditUrlInput =
+            serde_json::from_str(r#"{"url":"https://example.com"}"#).expect("audit input");
+        assert_eq!(
+            default.timeout_ms.unwrap_or(DEFAULT_AUDIT_URL_TIMEOUT_MS),
+            600_000
+        );
+
+        let configured: AuditUrlInput =
+            serde_json::from_str(r#"{"url":"https://example.com","timeout_ms":1234}"#)
+                .expect("audit input");
+        assert_eq!(configured.timeout_ms, Some(1234));
     }
 }
 

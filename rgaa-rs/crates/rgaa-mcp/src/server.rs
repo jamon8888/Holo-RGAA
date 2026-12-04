@@ -1302,7 +1302,7 @@ macro_rules! tool_router_impl {
 
                 #[tool(
                     name = "audit_url",
-                    description = "Run an RGAA audit on a URL using the orchestrator pipeline. `audit_type` selects the scope: rapide (25 criteria), complementaire (50) or complet (106, the default). Only in-scope criteria are evaluated — a rapide audit makes no LLM call for the other 81. Returns a summary (audit_type, taux_global, etat_conformite) and sampled_page_urls. A rapide audit never yields a conformity declaration. IMPORTANT: This returns a summary only — for per-criterion details with evidence, use the `analyze` tool on URLs from sampled_page_urls."
+                    description = "Run an RGAA audit on a URL using the orchestrator pipeline. `audit_type` selects the scope: rapide (25 criteria), complementaire (50) or complet (106, the default). `timeout_ms` sets the maximum duration for crawling and auditing (default: 600000 ms / 10 minutes). Only in-scope criteria are evaluated — a rapide audit makes no LLM call for the other 81. Returns a summary (audit_type, taux_global, etat_conformite) and sampled_page_urls. A rapide audit never yields a conformity declaration. IMPORTANT: This returns a summary only — for per-criterion details with evidence, use the `analyze` tool on URLs from sampled_page_urls."
                 )]
                 pub async fn audit_url(
                     &self,
@@ -1310,10 +1310,15 @@ macro_rules! tool_router_impl {
                 ) -> Result<rmcp::handler::server::wrapper::Json<AuditUrlResult>, ErrorData> {
                     self.admit("audit_url")?;
                     let input = request.0;
+                    let timeout_ms = input
+                        .timeout_ms
+                        .unwrap_or(crate::tools::DEFAULT_AUDIT_URL_TIMEOUT_MS);
                     let config = input.config.unwrap_or_default().into();
-                    let result = self
-                        .audit_service
-                        .run_audit(&input.url, &config, input.audit_type)
+                    let result = run_audit_with_timeout(
+                        timeout_ms,
+                        self.audit_service
+                            .run_audit(&input.url, &config, input.audit_type),
+                    )
                         .await
                         .map_err(|e| McpFailure::execution(e).into_error_data())?;
                     Ok(rmcp::handler::server::wrapper::Json(AuditUrlResult::from(
@@ -1587,9 +1592,28 @@ tool_router_impl! {
 #[tool_handler]
 impl ServerHandler for ToolServer {}
 
+async fn run_audit_with_timeout<T>(
+    timeout_ms: u64,
+    audit: impl std::future::Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), audit)
+        .await
+        .map_err(|_| format!("audit_url timed out after {timeout_ms} ms"))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn audit_url_timeout_stops_a_slow_audit() {
+        let result = run_audit_with_timeout(1, async {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            Ok::<_, String>(())
+        })
+        .await;
+        assert_eq!(result.unwrap_err(), "audit_url timed out after 1 ms");
+    }
 
     struct CaptureProbe;
 

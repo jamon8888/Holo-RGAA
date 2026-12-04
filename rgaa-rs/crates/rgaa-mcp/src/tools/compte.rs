@@ -62,9 +62,14 @@ pub struct BriefConstatInput {
 }
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+/// Référence caller à une règle, un actif de compte et des empreintes de preuve.
+/// Les empreintes sont fournies par l’appelant et ne sont pas vérifiées par le moteur.
 pub struct BriefOpportunityReference {
+    /// Identifiant exact d’une règle du catalogue de l’instance.
     pub regle_id: String,
+    /// Valeur d’un actif déjà rattaché au compte Compte.
     pub actif: String,
+    /// Empreintes SHA-256 fournies par l’appelant, sans vérification de provenance.
     pub preuves: Vec<String>,
 }
 
@@ -91,9 +96,35 @@ impl CataloguePaths {
                 leviers,
                 regles,
             })),
-            _ => Err(McpFailure::invalid(
-                "configure the catalogue, levers and opportunity rules together",
-            )),
+            _ => Err(McpFailure::invalid(format!(
+                "partial opportunity configuration: present {}, missing {}",
+                [
+                    (
+                        "RGAA_COMPTE_CATALOGUE",
+                        path("RGAA_COMPTE_CATALOGUE").is_some()
+                    ),
+                    ("RGAA_COMPTE_LEVIERS", path("RGAA_COMPTE_LEVIERS").is_some()),
+                    ("RGAA_COMPTE_REGLES", path("RGAA_COMPTE_REGLES").is_some()),
+                ]
+                .iter()
+                .filter(|(_, present)| *present)
+                .map(|(name, _)| *name)
+                .collect::<Vec<_>>()
+                .join(", "),
+                [
+                    (
+                        "RGAA_COMPTE_CATALOGUE",
+                        path("RGAA_COMPTE_CATALOGUE").is_none()
+                    ),
+                    ("RGAA_COMPTE_LEVIERS", path("RGAA_COMPTE_LEVIERS").is_none()),
+                    ("RGAA_COMPTE_REGLES", path("RGAA_COMPTE_REGLES").is_none()),
+                ]
+                .iter()
+                .filter(|(_, missing)| *missing)
+                .map(|(name, _)| *name)
+                .collect::<Vec<_>>()
+                .join(", "),
+            ))),
         }
     }
 }
@@ -103,6 +134,11 @@ struct CompteBriefAccount {
     nom: String,
     statut: String,
     mandat_present: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct CompteBriefAsset {
+    valeur: String,
 }
 
 pub(crate) async fn compte_brief(input: CompteBriefInput) -> Result<String, McpFailure> {
@@ -129,6 +165,18 @@ async fn compte_brief_to(
     .await?;
     let account: CompteBriefAccount = serde_json::from_value(account)
         .map_err(|_| McpFailure::execution("Compte API returned an invalid account"))?;
+    let assets = compte_request_to(
+        base,
+        key,
+        reqwest::Method::GET,
+        &format!("/v1/comptes/{}/actifs", input.compte_id),
+        None,
+    )
+    .await?;
+    let assets: Vec<CompteBriefAsset> = serde_json::from_value(assets)
+        .map_err(|_| McpFailure::execution("Compte API returned invalid account assets"))?;
+    let assets: HashSet<String> = assets.into_iter().map(|asset| asset.valeur).collect();
+    validate_brief_assets(&input, &assets)?;
     let date = parse_brief_date(&input.date)?;
     let catalogue_paths = CataloguePaths::from_env()?;
     let opportunites = match catalogue_paths.as_ref() {
@@ -136,6 +184,23 @@ async fn compte_brief_to(
         None => None,
     };
     build_compte_brief(input, account, date, opportunites)
+}
+
+fn validate_brief_assets(
+    input: &CompteBriefInput,
+    assets: &HashSet<String>,
+) -> Result<(), McpFailure> {
+    if input
+        .actifs
+        .iter()
+        .chain(input.opportunites.iter().map(|reference| &reference.actif))
+        .any(|actif| !assets.contains(actif))
+    {
+        return Err(McpFailure::invalid(
+            "brief references an asset not attached to this account",
+        ));
+    }
+    Ok(())
 }
 
 fn build_compte_brief(
@@ -197,7 +262,14 @@ async fn read_catalogue_file(path: &str, max_bytes: usize) -> Result<String, Mcp
             "configured opportunity files must be regular files under the size limit",
         ));
     }
-    let file = tokio::fs::File::open(path_ref)
+    let mut options = tokio::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        options.custom_flags(no_follow_flag());
+    }
+    let file = options
+        .open(path_ref)
         .await
         .map_err(|_| McpFailure::execution("cannot read configured opportunity catalogue files"))?;
     let metadata = file
@@ -222,9 +294,41 @@ async fn read_catalogue_file(path: &str, max_bytes: usize) -> Result<String, Mcp
     Ok(contents)
 }
 
+#[cfg(unix)]
+fn no_follow_flag() -> i32 {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        0x20000
+    }
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "openbsd",
+        target_os = "netbsd"
+    ))]
+    {
+        0x100
+    }
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "openbsd",
+        target_os = "netbsd"
+    )))]
+    {
+        compile_error!("atomic no-follow catalogue opens are unsupported on this Unix target")
+    }
+}
+
 async fn evaluate_brief_opportunities(
     references: &[BriefOpportunityReference],
-    date: chrono::NaiveDate,
+    _date: chrono::NaiveDate,
     paths: &CataloguePaths,
 ) -> Result<Vec<rgaa_opportunites::Opportunite>, McpFailure> {
     let catalogue_source =
@@ -234,6 +338,8 @@ async fn evaluate_brief_opportunities(
         read_catalogue_file(&paths.regles, rgaa_opportunites::MAX_OPPORTUNITES_BYTES).await?;
     let catalogue = rgaa_catalogue::depuis_toml(&catalogue_source)
         .map_err(|_| McpFailure::execution("configured opportunity catalogue is invalid"))?;
+    rgaa_catalogue::validate(&catalogue)
+        .map_err(|_| McpFailure::execution("configured opportunity catalogue is invalid"))?;
     let leviers = rgaa_leviers::charger(&leviers_source)
         .map_err(|_| McpFailure::execution("configured opportunity levers are invalid"))?;
     let regles = rgaa_opportunites::depuis_toml(&regles_source)
@@ -241,39 +347,71 @@ async fn evaluate_brief_opportunities(
     rgaa_opportunites::validate(&regles, &catalogue)
         .map_err(|_| McpFailure::execution("configured opportunity rules are invalid"))?;
 
-    let mut constats = Vec::new();
+    rgaa_leviers::validate(&leviers)
+        .map_err(|_| McpFailure::execution("configured opportunity levers are invalid"))?;
+    let now = chrono::Utc::now().date_naive();
+    let usable: HashSet<_> = rgaa_leviers::usable_levers(&leviers, now)
+        .map(|lever| lever.id.as_str())
+        .collect();
+    if regles
+        .regles
+        .iter()
+        .any(|rule| !usable.contains(rule.levier_id.as_str()))
+    {
+        return Err(McpFailure::execution(
+            "configured opportunity rules reference a missing or unusable lever",
+        ));
+    }
+
+    let mut result = Vec::new();
     for reference in references {
-        let Some(regle) = regles
+        if !regles
             .regles
             .iter()
-            .find(|regle| regle.id == reference.regle_id)
-        else {
-            continue;
-        };
-        for preuve in &reference.preuves {
-            constats.push(rgaa_opportunites::Constat {
-                controle_rgaa: regle.controles_rgaa.first().cloned(),
-                mecanisme: regle.mecanismes.first().cloned(),
-                actif: reference.actif.clone(),
-                origine: regle.origine,
-                empreinte_preuve: preuve.clone(),
-                impact_relecteur: None,
-                proposition_impact_machine: None,
-            });
+            .any(|regle| regle.id == reference.regle_id)
+        {
+            return Err(McpFailure::invalid("unknown opportunity rule reference"));
         }
     }
-    let demandes: HashSet<_> = references
-        .iter()
-        .map(|reference| (reference.regle_id.as_str(), reference.actif.as_str()))
-        .collect();
-    Ok(
-        rgaa_opportunites::evaluate(&regles, &catalogue, &leviers, &constats, date)
-            .into_iter()
-            .filter(|opportunite| {
-                demandes.contains(&(opportunite.regle_id.as_str(), opportunite.actif.as_str()))
-            })
-            .collect(),
-    )
+    for regle in &regles.regles {
+        for reference in references
+            .iter()
+            .filter(|reference| reference.regle_id == regle.id)
+        {
+            let mut constats = Vec::new();
+            for preuve in &reference.preuves {
+                for controle in &regle.controles_rgaa {
+                    constats.push(rgaa_opportunites::Constat {
+                        controle_rgaa: Some(controle.clone()),
+                        mecanisme: None,
+                        actif: reference.actif.clone(),
+                        origine: regle.origine,
+                        empreinte_preuve: preuve.clone(),
+                        impact_relecteur: None,
+                        proposition_impact_machine: None,
+                    });
+                }
+                for mecanisme in &regle.mecanismes {
+                    constats.push(rgaa_opportunites::Constat {
+                        controle_rgaa: None,
+                        mecanisme: Some(mecanisme.clone()),
+                        actif: reference.actif.clone(),
+                        origine: regle.origine,
+                        empreinte_preuve: preuve.clone(),
+                        impact_relecteur: None,
+                        proposition_impact_machine: None,
+                    });
+                }
+            }
+            let mut evaluation =
+                rgaa_opportunites::evaluate(&regles, &catalogue, &leviers, &constats, now);
+            evaluation.retain(|opportunite| {
+                opportunite.regle_id == reference.regle_id && opportunite.actif == reference.actif
+            });
+            result.extend(evaluation);
+        }
+    }
+    Ok(result)
 }
 
 pub(crate) async fn compte_request(
@@ -506,6 +644,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn brief_rejects_assets_not_owned_by_account() {
+        let input: CompteBriefInput = serde_json::from_value(serde_json::json!({
+            "compte_id":"00000000-0000-0000-0000-000000000001",
+            "actifs":["actif-autre"], "passage_courant":{"date":"2026-12-01","constats":[]},
+            "passage_precedent":null, "opportunites":[], "date":"2026-12-04"
+        }))
+        .expect("brief input fixture");
+        assert!(
+            validate_brief_assets(&input, &HashSet::from(["actif-compte".to_owned()])).is_err()
+        );
+        let input: CompteBriefInput = serde_json::from_value(serde_json::json!({
+            "compte_id":"00000000-0000-0000-0000-000000000001", "actifs":[],
+            "passage_courant":{"date":"2026-12-01","constats":[]}, "passage_precedent":null,
+            "opportunites":[{"regle_id":"regle-fixture","actif":"actif-autre","preuves":[]}], "date":"2026-12-04"
+        })).expect("brief reference fixture");
+        assert!(
+            validate_brief_assets(&input, &HashSet::from(["actif-compte".to_owned()])).is_err()
+        );
+    }
+
     #[tokio::test]
     async fn brief_opportunities_come_from_validated_instance_data_and_reviewed_levers() {
         use std::fs;
@@ -589,6 +748,79 @@ origine = "verdict_automatique"
         .expect("brief with catalogue opportunity");
         assert!(markdown.contains("Offre factice"));
         assert!(markdown.contains("prix catalogue : 0–0 fixture"));
+        assert!(markdown.contains("preuves fournies par l’appelant, non vérifiées par le moteur"));
+        let unknown = BriefOpportunityReference {
+            regle_id: "regle-inconnue-fixture".into(),
+            actif: "actif-fixture".into(),
+            preuves: vec!["sha256:fixture".into()],
+        };
+        assert!(evaluate_brief_opportunities(&[unknown], date, &paths)
+            .await
+            .is_err());
+        let shared_trigger_rules = format!("{regles}\n[[regles]]\nid = \"regle-partage-fixture\"\ncontroles_rgaa = [\"1.1\"]\noffre_id = \"offre-fixture\"\nlevier_id = \"levier-fixture\"\norigine = \"verdict_automatique\"\n");
+        fs::write(&regles_path, shared_trigger_rules).expect("shared trigger rules fixture");
+        let scoped = evaluate_brief_opportunities(
+            &[
+                BriefOpportunityReference {
+                    regle_id: "regle-partage-fixture".into(),
+                    actif: "actif-fixture".into(),
+                    preuves: vec!["sha256:second-fixture".into()],
+                },
+                BriefOpportunityReference {
+                    regle_id: "regle-fixture".into(),
+                    actif: "actif-fixture".into(),
+                    preuves: vec!["sha256:first-fixture".into()],
+                },
+            ],
+            date,
+            &paths,
+        )
+        .await
+        .expect("scoped evaluations");
+        assert_eq!(scoped.len(), 2);
+        assert_eq!(scoped[0].regle_id, "regle-fixture");
+        assert_eq!(scoped[0].preuves, ["sha256:first-fixture"]);
+        assert_eq!(scoped[1].regle_id, "regle-partage-fixture");
+        assert_eq!(scoped[1].preuves, ["sha256:second-fixture"]);
+        fs::write(&regles_path, regles).expect("restore rules fixture");
+        fs::write(
+            &regles_path,
+            regles.replace(
+                "controles_rgaa = [\"1.1\"]",
+                "controles_rgaa = [\"1.1\", \"2.1\"]",
+            ),
+        )
+        .expect("all-trigger rules fixture");
+        assert_eq!(
+            evaluate_brief_opportunities(&[reference.clone()], date, &paths)
+                .await
+                .expect("all triggers evaluated")
+                .len(),
+            1
+        );
+        fs::write(&regles_path, regles).expect("restore rules fixture");
+        fs::write(
+            &catalogue_path,
+            catalogue.replace("minimum = 0\nmaximum = 0", "minimum = 1\nmaximum = 0"),
+        )
+        .expect("invalid catalogue fixture");
+        assert!(
+            evaluate_brief_opportunities(&[reference.clone()], date, &paths)
+                .await
+                .is_err()
+        );
+        fs::write(&catalogue_path, catalogue).expect("restore catalogue fixture");
+        fs::write(
+            &regles_path,
+            regles.replace("levier-fixture", "levier-absent-fixture"),
+        )
+        .expect("missing lever fixture");
+        assert!(
+            evaluate_brief_opportunities(&[reference.clone()], date, &paths)
+                .await
+                .is_err()
+        );
+        fs::write(&regles_path, regles).expect("restore rules fixture");
         let no_offer_validation = catalogue.replace(
             "[offres.validation]\nrelecteur = \"relecteur-fixture\"\ndate = \"2026-12-01T00:00:00Z\"\n\n",
             "",
@@ -604,13 +836,17 @@ origine = "verdict_automatique"
             &paths,
         )
         .await
-        .expect("unvalidated offer is ignored")
-        .is_empty());
+        .is_err());
         fs::write(&leviers_path, levier("\"\"")).expect("unreviewed lever fixture");
+        assert!(
+            evaluate_brief_opportunities(&[reference.clone()], date, &paths)
+                .await
+                .is_err()
+        );
+        fs::write(&leviers_path, levier("\"2099-12-01\"")).expect("future review fixture");
         assert!(evaluate_brief_opportunities(&[reference], date, &paths)
             .await
-            .expect("unreviewed lever is ignored")
-            .is_empty());
+            .is_err());
         fs::remove_dir_all(directory).expect("remove fixture directory");
     }
 
@@ -658,10 +894,12 @@ origine = "verdict_automatique"
                     "200 OK",
                     r#"{"nom":"Prospect API","statut":"prospect","mandat_present":true}"#,
                 ),
+                ("200 OK", "[]"),
                 (
                     "200 OK",
                     r#"{"nom":"Prospect API","statut":"prospect","mandat_present":false}"#,
                 ),
+                ("200 OK", "[]"),
                 ("404 Not Found", r#"{"message":"secret-key"}"#),
             ] {
                 let (mut stream, _) = listener.accept().expect("local client connection");

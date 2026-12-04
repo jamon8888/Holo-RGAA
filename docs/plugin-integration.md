@@ -229,6 +229,11 @@ configuration is an error. Each file is size-bounded and must be a regular
 non-symlink file. There is deliberately no tool to create a mandate
 or end follow-up: these are human actions under R12/F-CPT-2.
 
+`compte_brief` verifies that every referenced asset belongs to the account
+through `GET /v1/comptes/{id}/actifs`. The evidence fingerprints on opportunity
+references are still supplied by the caller and are not verified against an
+audit source; this limitation remains until F-ASN-3 (#622).
+
 Two things clients get wrong:
 
 1. **`audit_url` does not return per-criterion detail.** It returns a

@@ -111,13 +111,16 @@ Garanties :
 
 - `--check` ne modifie aucun fichier ;
 - `--apply` ne touche que la clé `basemind`, sauvegarde les configurations
-  existantes sans champ sensible (`<config>.agent-harness.bak.<AAAAMMJJHHMMSS>`)
+  reconnues comme non sensibles (`<config>.agent-harness.bak.<AAAAMMJJHHMMSS>`)
   avant écriture, puis revérifie le résultat. Les fichiers `.env` et les
-  configurations mentionnant un champ de secret connu ne sont jamais copiés ;
+  configurations mentionnant un champ de secret connu ne sont pas copiés ;
+  l'exclusion repose sur des noms de fichiers et de champs connus, donc un
+  secret sous une forme non reconnue peut encore être sauvegardé. Ne stockez
+  pas de secrets dans les configurations gérées ;
 - relancer `--apply` ne change rien (idempotent) ;
 - les configs JSONC sont resérialisées lorsqu'une modification est nécessaire
-  (les commentaires sont normalisés), mais l'original est toujours dans la
-  sauvegarde et une config déjà correcte n'est jamais réécrite.
+  (les commentaires sont normalisés), et une config déjà correcte n'est jamais
+  réécrite.
 
 | Fichier modifié (user-global) | Clé |
 |---|---|

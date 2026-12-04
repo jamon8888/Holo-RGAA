@@ -191,7 +191,7 @@ do not control.
 
 ## 3. MCP tools
 
-Twelve tools are registered. These names are what the server answers to —
+Eighteen tools are registered. These names are what the server answers to —
 verify against `#[tool(name = ...)]` in
 `rgaa-rs/crates/rgaa-mcp/src/server.rs`, or just call `tools/list`.
 
@@ -209,6 +209,16 @@ verify against `#[tool(name = ...)]` in
 | `source_map` | `SourceMapRequest` | `source_location` (file, line, column, snippet) per finding, mapping a browser finding back to the template that produced it; ambiguous ones return in `unmappable` |
 | `verify_fix` | `VerifyFixRequest` | Re-verification against a reference audit: `fixed` / `remaining` / `new`, plus `unverified` for pages that could not be re-analysed |
 | `igt` | `GuidedTestRequest` | Guided keyboard test — **deprecated**, use `analyze` with `config.igt_tools: ["keyboard"]` |
+| `compte_list` | `CompteListInput` (`limit: Option<u32>`, `offset: Option<u32>`) | `Json<Value>`; list agency accounts (`limit`: 1–500, default 100; `offset`: at most 1,000,000, default 0) |
+| `compte_get` | `CompteGetInput` (`id: String`) | `Json<Value>`; read one account, including status and recorded mandate presence |
+| `compte_create` | `CompteCreateInput` (`nom: String`) | `Json<Value>`; create an account as a prospect; conversion to client remains a human action |
+| `compte_add_asset` | `CompteAddAssetInput` (`compte_id: String`, `type_actif: String`, `valeur: String`) | `Json<Value>`; add a URL, domain (`domaine`) or repository (`depot`) asset |
+| `compte_import` | `CompteImportInput` (`urls: Option<Vec<String>>`, `csv: Option<String>`) | `Json<Value>`; import up to 1,000 accounts using exactly one URL list or one-column CSV with a `url` header |
+| `compte_brief` | `CompteBriefInput` | `String`; assemble deterministic Markdown from the instance account record, structured observations and already evaluated opportunities; no price or opportunity calculation |
+
+The Compte tools require an instance configured with `RGAA_COMPTE_BASE_URL`
+and `RGAA_COMPTE_API_KEY`. There is deliberately no tool to create a mandate
+or end follow-up: these are human actions under R12/F-CPT-2.
 
 Two things clients get wrong:
 

@@ -119,10 +119,9 @@ skill warns about photosensitive content before any replay. See `SPEC.md` and
 
 ## MCP Server
 
-The plugin bundles `rgaa-mcp` (stdio transport) exposing **twelve RGAA tools**.
-The shared engine also exposes the six `compte_*` tools when the Compte plugin
-is used. Every accessibility skill reaches for the RGAA tools first; the `rgaa`
-CLI is a fallback for when no MCP session is available, not the primary path.
+The plugin bundles `rgaa-mcp` (stdio transport) exposing **18 tools**: twelve
+RGAA tools and six Compte tools. Every accessibility skill reaches for the RGAA
+tools first; the `rgaa` CLI is a fallback for when no MCP session is available, not the primary path.
 
 | Tool | Signature | Use it for |
 |------|-----------|------------|
@@ -138,6 +137,16 @@ CLI is a fallback for when no MCP session is available, not the primary path.
 | `source_map` | `SourceMapRequest -> SourceMapResponse` | Relocate browser findings to the template that produced them: `source_location` (file, line, column, snippet) per finding. Best-effort literal match over React JSX, Vue SFC, Angular and vanilla HTML — the browser reports rendered DOM, the repository holds templates, so there is no exact inverse. Ambiguous findings come back in `unmappable` with a reason rather than a guessed location; check `confidence` and `matched_on` before editing. |
 | `verify_fix` | `VerifyFixRequest -> VerifyFixResponse` | Re-verify corrected files against a reference audit: `fixed` / `remaining` / `new`, plus `unverified` for pages that could not be re-analysed. |
 | `igt` | `GuidedTestRequest -> GuidedTestResponse` | **Deprecated** — prefer `analyze` with `config.igt_tools: ["keyboard"]`. |
+| `compte_list` | `CompteListInput -> Json<Value>` (`limit: Option<u32>`, `offset: Option<u32>`) | List agency accounts; `limit` is 1–500 (default 100) and `offset` is at most 1,000,000 (default 0). Requires a configured Compte instance. |
+| `compte_get` | `CompteGetInput -> Json<Value>` (`id: String`) | Read one account, including its status and whether a mandate is recorded. Requires a configured Compte instance. |
+| `compte_create` | `CompteCreateInput -> Json<Value>` (`nom: String`) | Create an account as a prospect. Converting it to a client remains a human action. Requires a configured Compte instance. |
+| `compte_add_asset` | `CompteAddAssetInput -> Json<Value>` (`compte_id: String`, `type_actif: String`, `valeur: String`) | Add a URL, domain (`domaine`) or repository (`depot`) asset to an account. Requires a configured Compte instance. |
+| `compte_import` | `CompteImportInput -> Json<Value>` (`urls: Option<Vec<String>>`, `csv: Option<String>`) | Import up to 1,000 accounts from exactly one of a URL list or a one-column CSV with a `url` header. Requires a configured Compte instance. |
+| `compte_brief` | `CompteBriefInput -> String` | Assemble deterministic Markdown from the instance account record and supplied observations and already evaluated opportunities; it does not calculate prices or opportunities. Requires a configured Compte instance. |
+
+The Compte tools require `RGAA_COMPTE_BASE_URL` and `RGAA_COMPTE_API_KEY` to
+connect to an instance. There is deliberately no tool to create a mandate or
+end follow-up: those are human actions under R12/F-CPT-2.
 
 ### MCP-first flow
 

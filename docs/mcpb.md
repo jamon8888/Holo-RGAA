@@ -29,9 +29,9 @@ Ouvrir le `.mcpb` correspondant à la plateforme dans Claude Desktop, choisir ex
 
 ## Limites connues
 
-`path_guard` canonicalise les chemins avant de vérifier leur confinement : un `..` qui sort du répertoire autorisé est rejeté, comme les chemins qui sortent par un lien symbolique. Les liens symboliques qui sortent de la racine autorisée sont rejetés pour les entrées ; les symlinks et hard links déjà présents sont rejetés pour les destinations contrôlées. Les fichiers source doivent être réguliers, faire au plus 2 Mio et avoir un type pris en charge.
+`path_guard` rejette les chemins source sortant des racines autorisées ; les fichiers source doivent être réguliers, faire au plus 2 Mio et avoir un type pris en charge. Pour les captures, l’extension ouvre la racine de sortie et écrit relativement à ce descripteur : un remplacement ultérieur d’un sous-dossier par un lien symbolique ne redirige pas l’écriture hors de cette racine. Les destinations symboliques et les fichiers à liens multiples sont refusés.
 
-Cela ne garantit pas l’accès après validation : un processus local du même utilisateur système que Claude Desktop peut remplacer un composant du chemin entre le contrôle et la lecture ou l’écriture de l’extension. La validation et l’accès sont deux opérations par chemin ; les rendre atomiques demanderait d’effectuer l’accès relativement à un descripteur de répertoire, avec une solution multi-plateforme. L’exposition est limitée au poste local, au compte système qui exécute Claude Desktop et à l’extension Desktop. La piste de correction est `openat`/`O_NOFOLLOW` sur Unix ou `cap-std` pour une abstraction multi-plateforme. Suivi : [issue #603](https://github.com/jamon8888/Holo-RGAA/issues/603), signalée avec la [PR #597](https://github.com/jamon8888/Holo-RGAA/pull/597).
+La lecture des fichiers source reste une validation suivie d’un accès par nom : un processus local du même utilisateur système peut encore remplacer un composant entre ces opérations. Les protections limitent les chemins au moment du contrôle, mais ne rendent pas la lecture atomique. Suivi : [issue #603](https://github.com/jamon8888/Holo-RGAA/issues/603), signalée avec la [PR #597](https://github.com/jamon8888/Holo-RGAA/pull/597).
 
 ## À vérifier manuellement
 

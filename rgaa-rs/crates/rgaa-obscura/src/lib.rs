@@ -12,6 +12,8 @@ use tokio::time::{timeout, Instant};
 use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, WebSocketStream};
 use tracing::{info, warn};
 
+pub type ScreenshotWriter = dyn Fn(&str, &[u8]) -> Result<(), String> + Send + Sync;
+
 pub mod cdp_pool;
 pub mod config;
 mod contrast;
@@ -578,7 +580,15 @@ impl ObscuraBridge {
         &self,
         request: &AnalyzeRequest,
     ) -> Result<AnalyzePageResult, ObscuraError> {
-        let mut result = self.analyze_inner(request).await?;
+        self.analyze_with_screenshot_writer(request, None).await
+    }
+
+    pub async fn analyze_with_screenshot_writer(
+        &self,
+        request: &AnalyzeRequest,
+        screenshot_writer: Option<&ScreenshotWriter>,
+    ) -> Result<AnalyzePageResult, ObscuraError> {
+        let mut result = self.analyze_inner(request, screenshot_writer).await?;
         // Best-effort: a missing version must not fail the audit itself.
         result.obscura_version = self.binary_version().await.ok();
         Ok(result)
@@ -587,6 +597,7 @@ impl ObscuraBridge {
     async fn analyze_inner(
         &self,
         request: &AnalyzeRequest,
+        screenshot_writer: Option<&ScreenshotWriter>,
     ) -> Result<AnalyzePageResult, ObscuraError> {
         request.validate_supported()?;
         let started = Instant::now();
@@ -616,7 +627,7 @@ impl ObscuraBridge {
         let (raw, evidence, igt) = loop {
             let result = timeout(
                 Duration::from_millis(request.config.timeout_ms),
-                self.run_configured_axe(request, &axe_source),
+                self.run_configured_axe(request, &axe_source, screenshot_writer),
             )
             .await;
             match result {
@@ -745,6 +756,7 @@ impl ObscuraBridge {
         &self,
         request: &AnalyzeRequest,
         axe_source: &str,
+        screenshot_writer: Option<&ScreenshotWriter>,
     ) -> Result<(String, Vec<rgaa_core::EvidenceRef>, Option<IgtResults>), ObscuraError> {
         let ws_url = self
             .get_browser_ws_url()
@@ -777,7 +789,7 @@ impl ObscuraBridge {
         .to_owned();
 
         let outcome = self
-            .run_axe_core_configured(&mut ws, &session_id, request, axe_source)
+            .run_axe_core_configured(&mut ws, &session_id, request, axe_source, screenshot_writer)
             .await;
         let cleanup = Self::cleanup_target(&mut ws, &session_id, &target_id).await;
         match (outcome.map_err(Self::classify_error), cleanup) {
@@ -793,6 +805,7 @@ impl ObscuraBridge {
         session_id: &str,
         request: &AnalyzeRequest,
         axe_source: &str,
+        screenshot_writer: Option<&ScreenshotWriter>,
     ) -> Result<(String, Vec<rgaa_core::EvidenceRef>, Option<IgtResults>), String> {
         Self::cdp_send_session(
             ws,
@@ -852,7 +865,7 @@ impl ObscuraBridge {
         let violations = serde_json::from_str::<serde_json::Value>(&raw)
             .map_err(|error| format!("invalid axe JSON: {error}"))?;
         let evidence = self
-            .capture_evidence(ws, session_id, request, &violations)
+            .capture_evidence(ws, session_id, request, &violations, screenshot_writer)
             .await?;
         let igt = self.run_igt_keyboard(ws, session_id, request).await;
         Ok((raw, evidence, igt))
@@ -1008,6 +1021,7 @@ impl ObscuraBridge {
         session_id: &str,
         request: &AnalyzeRequest,
         violations: &serde_json::Value,
+        screenshot_writer: Option<&ScreenshotWriter>,
     ) -> Result<Vec<rgaa_core::EvidenceRef>, String> {
         let dom = Self::cdp_send_session(
             ws,
@@ -1053,9 +1067,15 @@ impl ObscuraBridge {
                 .map_err(|error| format!("invalid screenshot evidence: {error}"))?;
 
             if let Some(save_path) = &request.config.screenshot.save_to {
-                tokio::fs::write(save_path, &bytes)
-                    .await
-                    .map_err(|e| format!("failed to save screenshot to {}: {}", save_path, e))?;
+                if let Some(writer) = screenshot_writer {
+                    writer(save_path, &bytes).map_err(|error| {
+                        format!("failed to save screenshot to {}: {}", save_path, error)
+                    })?;
+                } else {
+                    tokio::fs::write(save_path, &bytes).await.map_err(|e| {
+                        format!("failed to save screenshot to {}: {}", save_path, e)
+                    })?;
+                }
             }
 
             if request.config.screenshot.inline.unwrap_or(true) {

@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const MAX_DOCUMENT_BYTES: u64 = 2 * 1024 * 1024;
@@ -113,7 +114,32 @@ pub(crate) fn directory_path(path: &str) -> Result<PathBuf, crate::server::McpFa
     Ok(candidate)
 }
 
-pub(crate) fn output_file_path(path: &str) -> Result<PathBuf, crate::server::McpFailure> {
+pub(crate) struct ConfinedOutput {
+    root: cap_std::fs::Dir,
+    relative: PathBuf,
+}
+
+impl ConfinedOutput {
+    pub(crate) fn write(&self, bytes: &[u8]) -> Result<(), String> {
+        use cap_std::fs::OpenOptions;
+        let mut options = OpenOptions::new();
+        options.write(true).create(true);
+        let mut file = self
+            .root
+            .open_with(&self.relative, &options)
+            .map_err(|e| e.to_string())?;
+        let metadata = file.metadata().map_err(|e| e.to_string())?;
+        if !metadata.is_file() || has_multiple_links_open(&file, &metadata) {
+            return Err("output target must be a regular file with one link".into());
+        }
+        file.set_len(0).map_err(|e| e.to_string())?;
+        file.write_all(bytes).map_err(|e| e.to_string())
+    }
+}
+
+pub(crate) fn output_file_path(
+    path: &str,
+) -> Result<(PathBuf, ConfinedOutput), crate::server::McpFailure> {
     let roots = std::env::var_os("RGAA_OUTPUT_DIR")
         .map(|raw| {
             std::env::split_paths(&raw)
@@ -130,10 +156,29 @@ pub(crate) fn output_file_path(path: &str) -> Result<PathBuf, crate::server::Mcp
     let root = roots
         .first()
         .ok_or_else(|| crate::server::McpFailure::invalid("no output directory is allowed"))?;
-    output_file_path_within(path, root)
+    output_file_within(path, root)
 }
 
-// shortcut: TOCTOU entre validation et écriture, à traiter avec une écriture relative à un descripteur de répertoire (cap-std)
+fn output_file_within(
+    path: &str,
+    root: &Path,
+) -> Result<(PathBuf, ConfinedOutput), crate::server::McpFailure> {
+    let root_dir = cap_std::fs::Dir::open_ambient_dir(root, cap_std::ambient_authority())
+        .map_err(|e| crate::server::McpFailure::invalid(format!("output directory: {e}")))?;
+    let resolved = output_file_path_within(path, root)?;
+    let relative = resolved
+        .strip_prefix(root)
+        .map_err(|_| crate::server::McpFailure::invalid("output file is outside output directory"))?
+        .to_path_buf();
+    Ok((
+        resolved,
+        ConfinedOutput {
+            root: root_dir,
+            relative,
+        },
+    ))
+}
+
 fn output_file_path_within(path: &str, root: &Path) -> Result<PathBuf, crate::server::McpFailure> {
     let supplied = Path::new(path);
     let candidate = if supplied.is_absolute() {
@@ -154,6 +199,7 @@ fn output_file_path_within(path: &str, root: &Path) -> Result<PathBuf, crate::se
     let existing_target_is_outside = match std::fs::symlink_metadata(&resolved) {
         Ok(metadata) => {
             metadata.file_type().is_symlink()
+                || !metadata.is_file()
                 || has_multiple_links(&resolved, &metadata)
                 || !resolved
                     .canonicalize()
@@ -196,6 +242,32 @@ fn has_multiple_links(path: &Path, _: &std::fs::Metadata) -> bool {
 
 #[cfg(not(any(unix, windows)))]
 fn has_multiple_links(_: &Path, _: &std::fs::Metadata) -> bool {
+    true
+}
+
+#[cfg(unix)]
+fn has_multiple_links_open(_: &cap_std::fs::File, metadata: &cap_std::fs::Metadata) -> bool {
+    use cap_std::fs::MetadataExt;
+    metadata.nlink() > 1
+}
+
+#[cfg(windows)]
+fn has_multiple_links_open(file: &cap_std::fs::File, _: &cap_std::fs::Metadata) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+
+    let mut information = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: file owns a valid open handle and information is a writable output struct.
+    unsafe {
+        GetFileInformationByHandle(file.as_raw_handle() as _, &mut information) == 0
+            || information.nNumberOfLinks > 1
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn has_multiple_links_open(_: &cap_std::fs::File, _: &cap_std::fs::Metadata) -> bool {
     true
 }
 
@@ -281,6 +353,20 @@ mod tests {
             outside.file_name().unwrap().to_string_lossy()
         );
         assert!(output_file_path_within(&traversal, &allowed[0]).is_err());
+        let (normal_path, normal_output) = output_file_within("normal.png", &allowed[0]).unwrap();
+        normal_output.write(b"png").unwrap();
+        assert_eq!(std::fs::read(normal_path).unwrap(), b"png");
+        assert!(output_file_within(&traversal, &allowed[0]).is_err());
+        assert!(
+            output_file_within(outside.join("absolute.png").to_str().unwrap(), &allowed[0])
+                .is_err()
+        );
+        std::fs::create_dir_all(root.join("race/sub")).unwrap();
+        std::fs::create_dir_all(outside.join("sub")).unwrap();
+        let race = output_file_within("race/sub/escape.png", &allowed[0])
+            .unwrap()
+            .1;
+        std::fs::rename(root.join("race"), root.join("moved-race")).unwrap();
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(outside.join("outside.html"), root.join("linked.html"))
@@ -297,6 +383,9 @@ mod tests {
             assert!(output_file_path_within("hard-linked-output.png", &allowed[0]).is_err());
             std::os::unix::fs::symlink(&outside, root.join("output-link")).unwrap();
             assert!(output_file_path_within("output-link/result.png", &allowed[0]).is_err());
+            std::os::unix::fs::symlink(&outside, root.join("race")).unwrap();
+            assert!(race.write(b"escape").is_err());
+            assert!(!outside.join("sub/escape.png").exists());
             std::os::unix::fs::symlink(
                 outside.join("not-created.png"),
                 root.join("broken-output-link.png"),
@@ -304,10 +393,12 @@ mod tests {
             .unwrap();
             assert!(output_file_path_within("broken-output-link.png", &allowed[0]).is_err());
         }
+        #[cfg(not(unix))]
+        assert!(race.write(b"escape").is_err());
         let prior_output = std::env::var_os("RGAA_OUTPUT_DIR");
         std::env::remove_var("RGAA_OUTPUT_DIR");
         let cwd = std::env::current_dir().unwrap().canonicalize().unwrap();
-        assert!(output_file_path("Cargo.toml").unwrap().starts_with(&cwd));
+        assert!(output_file_path("Cargo.toml").unwrap().0.starts_with(&cwd));
         assert!(output_file_path("../Cargo.toml").is_err());
         #[cfg(feature = "dev-explore")]
         {

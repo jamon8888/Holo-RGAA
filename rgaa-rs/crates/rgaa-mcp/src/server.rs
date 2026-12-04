@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+pub type ScreenshotWriter = Arc<dyn Fn(&[u8]) -> Result<(), String> + Send + Sync>;
+
 use rgaa_core::{AuditType, CrawlConfig};
 use rgaa_license::LicenseGate;
 use rgaa_orchestrator::Orchestrator;
@@ -39,13 +41,16 @@ impl AnalyzeRequest {
     ///
     /// Validates viewport consistency, maps pre_scan_actions, cookies, screenshot config,
     /// advanced_rules, needs_review_policy, and igt_tools to domain types.
-    fn to_domain(&self) -> Result<rgaa_obscura::AnalyzeRequest, McpFailure> {
+    fn to_domain(
+        &self,
+    ) -> Result<(rgaa_obscura::AnalyzeRequest, Option<ScreenshotWriter>), McpFailure> {
         if self.viewport_height.is_some() && self.viewport_width.is_none() {
             return Err(McpFailure::invalid(
                 "viewportHeight requires viewportWidth to be set",
             ));
         }
         let config = &self.config;
+        let mut screenshot_writer: Option<ScreenshotWriter> = None;
         let actions = config
             .pre_scan_actions
             .iter()
@@ -97,11 +102,10 @@ impl AnalyzeRequest {
                     Some(screenshot) => {
                         let mut screenshot = screenshot.clone();
                         if let Some(path) = screenshot.save_to.as_deref() {
-                            screenshot.save_to = Some(
-                                crate::tools::path_guard::output_file_path(path)?
-                                    .to_string_lossy()
-                                    .into_owned(),
-                            );
+                            let (resolved, output) =
+                                crate::tools::path_guard::output_file_path(path)?;
+                            screenshot.save_to = Some(resolved.to_string_lossy().into_owned());
+                            screenshot_writer = Some(Arc::new(move |bytes| output.write(bytes)));
                         }
                         screenshot.into()
                     }
@@ -130,7 +134,7 @@ impl AnalyzeRequest {
         domain
             .validate()
             .map_err(|error| McpFailure::invalid(error.to_string()))?;
-        Ok(domain)
+        Ok((domain, screenshot_writer))
     }
 }
 
@@ -451,6 +455,20 @@ pub trait AnalyzeService: Send + Sync {
                 + '_,
         >,
     >;
+
+    fn analyze_with_screenshot_writer(
+        &self,
+        request: rgaa_obscura::AnalyzeRequest,
+        _screenshot_writer: Option<ScreenshotWriter>,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<rgaa_obscura::AnalyzePageResult, McpFailure>>
+                + Send
+                + '_,
+        >,
+    > {
+        self.analyze(request)
+    }
 }
 
 pub trait RemediationService: Send + Sync {
@@ -793,12 +811,31 @@ impl AnalyzeService for ObscuraAnalyzeService {
                 + '_,
         >,
     > {
+        self.analyze_with_screenshot_writer(request, None)
+    }
+
+    fn analyze_with_screenshot_writer(
+        &self,
+        request: rgaa_obscura::AnalyzeRequest,
+        screenshot_writer: Option<ScreenshotWriter>,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<rgaa_obscura::AnalyzePageResult, McpFailure>>
+                + Send
+                + '_,
+        >,
+    > {
         let bridge = Arc::clone(&self.bridge);
         Box::pin(async move {
             bridge.ensure_started().await?;
             let guard = bridge.bridge.lock().await;
+            let writer = move |_: &str, bytes: &[u8]| {
+                screenshot_writer
+                    .as_ref()
+                    .map_or(Ok(()), |writer| writer(bytes))
+            };
             guard
-                .analyze(&request)
+                .analyze_with_screenshot_writer(&request, Some(&writer))
                 .await
                 .map_err(classify_obscura_error)
         })
@@ -1113,11 +1150,17 @@ impl ToolServer {
             viewport_width: None,
             viewport_height: None,
         };
-        let domain = match request.to_domain() {
+        let (domain, screenshot_writer) = match request.to_domain() {
             Ok(domain) => domain,
             Err(failure) => return Err(FileFailure::Failed(failure.message)),
         };
-        match tokio::time::timeout(budget, self.analyze_service.analyze(domain)).await {
+        match tokio::time::timeout(
+            budget,
+            self.analyze_service
+                .analyze_with_screenshot_writer(domain, screenshot_writer),
+        )
+        .await
+        {
             Err(_) => Err(FileFailure::TimedOut),
             Ok(Err(failure)) => Err(FileFailure::Failed(failure.message)),
             Ok(Ok(result)) => Ok(result.findings),
@@ -1139,10 +1182,13 @@ macro_rules! tool_router_impl {
                     request: rmcp::handler::server::wrapper::Parameters<AnalyzeRequest>,
                 ) -> Result<rmcp::handler::server::wrapper::Json<AnalyzeResponse>, ErrorData> {
                     self.admit("analyze")?;
-                    let domain = request.0.to_domain().map_err(McpFailure::into_error_data)?;
+                    let (domain, screenshot_writer) = request
+                        .0
+                        .to_domain()
+                        .map_err(McpFailure::into_error_data)?;
                     let result = self
                         .analyze_service
-                        .analyze(domain)
+                        .analyze_with_screenshot_writer(domain, screenshot_writer)
                         .await
                         .map_err(McpFailure::into_error_data)?;
                     if !result.completed && result.errors.is_empty() {

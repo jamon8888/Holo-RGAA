@@ -12,7 +12,7 @@ use rgaa_core::{AuditType, CrawlConfig};
 use rgaa_license::LicenseGate;
 use rgaa_orchestrator::Orchestrator;
 
-use crate::license::{denial_error_data, tool_license, LicenseOutcome, ToolLicense};
+use crate::license::{tool_denial_error_data, tool_license, LicenseOutcome, ToolLicense};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct AnalyzeRequest {
@@ -1128,7 +1128,7 @@ impl ToolServer {
                     tier = %denial.tier,
                     "licence refused tool call"
                 );
-                Some(denial_error_data(denial))
+                Some(tool_denial_error_data(tool, denial))
             }
             LicenseOutcome::Exempt | LicenseOutcome::Admitted(_) => None,
         };

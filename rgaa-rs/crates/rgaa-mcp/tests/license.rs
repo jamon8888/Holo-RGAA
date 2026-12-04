@@ -143,7 +143,10 @@ async fn free_tier_refusal_is_the_denials_jsonrpc_error() {
     let expected = expected_denial(Feature::FullAudit).jsonrpc_error();
     assert_eq!(error.code.0, -32002);
     assert_eq!(json!(error.code.0), expected["code"]);
-    assert_eq!(error.message, expected["message"].as_str().unwrap());
+    assert!(error.message.starts_with("tool `analyze`:"));
+    assert!(error
+        .message
+        .ends_with(expected["message"].as_str().unwrap()));
     assert_eq!(error.data.as_ref(), Some(&expected["data"]));
     let data = error.data.unwrap();
     assert_eq!(data["code"], "feature_not_in_tier");
@@ -153,6 +156,21 @@ async fn free_tier_refusal_is_the_denials_jsonrpc_error() {
     // Free still lints, and the catalogue is never gated.
     assert!(server.lint_static(Parameters(lint_request())).is_ok());
     assert!(server.list_criteria().is_ok());
+}
+
+#[tokio::test]
+async fn source_map_license_refusal_names_the_tool_and_feature() {
+    let server = server(free_gate(false));
+    let error = server
+        .source_map(Parameters(rgaa_mcp::SourceMapRequest {
+            source_root: ".".into(),
+            findings: vec![],
+        }))
+        .await
+        .expect_err("source_map must be refused on Free");
+
+    assert!(error.message.contains("source_map"), "{}", error.message);
+    assert_eq!(error.data.as_ref().unwrap()["feature"], "remediation");
 }
 
 #[tokio::test]

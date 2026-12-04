@@ -85,12 +85,19 @@ pub enum LicenseOutcome {
     Denied(Box<Denial>),
 }
 
-/// The JSON-RPC error for a refusal: the same `code`, `message` and `data`
-/// as [`Denial::jsonrpc_error`].
+/// The JSON-RPC error for a refusal.
 pub fn denial_error_data(denial: &Denial) -> ErrorData {
     ErrorData::new(
         ErrorCode(denial.jsonrpc_code()),
         denial.error.to_string(),
+        Some(denial.body()),
+    )
+}
+
+pub(crate) fn tool_denial_error_data(tool: &str, denial: &Denial) -> ErrorData {
+    ErrorData::new(
+        ErrorCode(denial.jsonrpc_code()),
+        format!("tool `{tool}`: {}", denial.error),
         Some(denial.body()),
     )
 }

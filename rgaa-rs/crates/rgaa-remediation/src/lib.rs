@@ -50,7 +50,13 @@ pub fn from_finding(finding: &rgaa_core::Finding) -> RemediationIssue {
     let criteria = finding
         .criterion_id
         .as_ref()
-        .map(|id| vec![format!("RGAA-{id}")])
+        .map(|id| {
+            vec![format!(
+                "{}-{}",
+                id.referential().to_ascii_uppercase(),
+                id.id()
+            )]
+        })
         .unwrap_or_default();
 
     RemediationIssue {
@@ -105,6 +111,14 @@ mod contract_tests {
             issue.remediation, "Fix image-alt-related accessibility issue",
             "le texte de repli doit rester une phrase nommant la règle"
         );
+    }
+
+    #[test]
+    fn from_finding_preserves_its_referential_in_criteria() {
+        let mut finding = rgaa_core::Finding::new("f-rgesn");
+        finding.criterion_id = Some("rgesn:test-1".parse().unwrap());
+
+        assert_eq!(from_finding(&finding).criteria, ["RGESN-test-1"]);
     }
 
     #[test]

@@ -69,7 +69,11 @@ pub(crate) fn directory_path(path: &str) -> Result<PathBuf, crate::server::McpFa
         Some(raw) => std::env::split_paths(&raw)
             .filter_map(|root| root.canonicalize().ok())
             .collect::<Vec<_>>(),
-        None => Vec::new(),
+        None => std::env::current_dir()
+            .ok()
+            .and_then(|root| root.canonicalize().ok())
+            .into_iter()
+            .collect(),
     };
     let supplied = Path::new(path);
     let unresolved = if supplied.is_absolute() {
@@ -116,7 +120,13 @@ pub(crate) fn output_file_path(path: &str) -> Result<PathBuf, crate::server::Mcp
                 .filter_map(|root| root.canonicalize().ok())
                 .collect::<Vec<_>>()
         })
-        .unwrap_or_default();
+        .unwrap_or_else(|| {
+            std::env::current_dir()
+                .ok()
+                .and_then(|root| root.canonicalize().ok())
+                .into_iter()
+                .collect()
+        });
     let root = roots
         .first()
         .ok_or_else(|| crate::server::McpFailure::invalid("no output directory is allowed"))?;
@@ -144,7 +154,7 @@ fn output_file_path_within(path: &str, root: &Path) -> Result<PathBuf, crate::se
     let existing_target_is_outside = match std::fs::symlink_metadata(&resolved) {
         Ok(metadata) => {
             metadata.file_type().is_symlink()
-                || has_multiple_links(&metadata)
+                || has_multiple_links(&resolved, &metadata)
                 || !resolved
                     .canonicalize()
                     .is_ok_and(|file| file.starts_with(root))
@@ -161,20 +171,32 @@ fn output_file_path_within(path: &str, root: &Path) -> Result<PathBuf, crate::se
 }
 
 #[cfg(unix)]
-fn has_multiple_links(metadata: &std::fs::Metadata) -> bool {
+fn has_multiple_links(_: &Path, metadata: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     metadata.nlink() > 1
 }
 
 #[cfg(windows)]
-fn has_multiple_links(metadata: &std::fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    metadata.number_of_links() > 1
+fn has_multiple_links(path: &Path, _: &std::fs::Metadata) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+
+    let Ok(file) = std::fs::File::open(path) else {
+        return true;
+    };
+    let mut information = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: file owns a valid open handle and information is a writable output struct.
+    unsafe {
+        GetFileInformationByHandle(file.as_raw_handle() as _, &mut information) == 0
+            || information.nNumberOfLinks > 1
+    }
 }
 
 #[cfg(not(any(unix, windows)))]
-fn has_multiple_links(_: &std::fs::Metadata) -> bool {
-    false
+fn has_multiple_links(_: &Path, _: &std::fs::Metadata) -> bool {
+    true
 }
 
 fn file_path_under(path: &str, variable: &str) -> Result<PathBuf, crate::server::McpFailure> {
@@ -213,7 +235,10 @@ fn file_path_within(path: &str, allowed: &[PathBuf]) -> Result<PathBuf, crate::s
     }
     let metadata = std::fs::metadata(&resolved)
         .map_err(|error| crate::server::McpFailure::invalid(error.to_string()))?;
-    if !metadata.is_file() || has_multiple_links(&metadata) || metadata.len() > MAX_DOCUMENT_BYTES {
+    if !metadata.is_file()
+        || has_multiple_links(&resolved, &metadata)
+        || metadata.len() > MAX_DOCUMENT_BYTES
+    {
         return Err(crate::server::McpFailure::invalid(format!(
             "file {path:?} is not a regular file under {MAX_DOCUMENT_BYTES} bytes"
         )));
@@ -279,14 +304,23 @@ mod tests {
             .unwrap();
             assert!(output_file_path_within("broken-output-link.png", &allowed[0]).is_err());
         }
+        let prior_output = std::env::var_os("RGAA_OUTPUT_DIR");
+        std::env::remove_var("RGAA_OUTPUT_DIR");
+        let cwd = std::env::current_dir().unwrap().canonicalize().unwrap();
+        assert!(output_file_path("Cargo.toml").unwrap().starts_with(&cwd));
+        assert!(output_file_path("../Cargo.toml").is_err());
         #[cfg(feature = "dev-explore")]
         {
+            assert_eq!(directory_path(".").unwrap(), cwd);
+            assert!(directory_path("..").is_err());
             std::env::set_var("RGAA_OUTPUT_DIR", &root);
             assert_eq!(
                 directory_path(&root.join("new/nested").to_string_lossy()).unwrap(),
                 root.join("new/nested")
             );
-            std::env::remove_var("RGAA_OUTPUT_DIR");
+        }
+        if let Some(value) = prior_output {
+            std::env::set_var("RGAA_OUTPUT_DIR", value);
         }
         let _ = std::fs::remove_dir_all(root);
         let _ = std::fs::remove_dir_all(outside);

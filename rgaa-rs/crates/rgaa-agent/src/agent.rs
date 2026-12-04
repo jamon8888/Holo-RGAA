@@ -414,8 +414,15 @@ impl RgaaAgent {
                 .build()
         };
 
-        let provenance_tactical = config.provenance(config.model_tactical());
-        let provenance_reasoning = config.provenance(config.model_reasoning());
+        let agent_provenance = |model| {
+            let mut provenance = config.provenance(model);
+            // This agent serves both array and object prompts, so no fixed
+            // response schema is sent on this path.
+            provenance.response_format = ResponseFormat::None.as_str().to_string();
+            provenance
+        };
+        let provenance_tactical = agent_provenance(config.model_tactical());
+        let provenance_reasoning = agent_provenance(config.model_reasoning());
 
         tracing::info!(
             provider = %config.provider,

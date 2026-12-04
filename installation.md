@@ -10,6 +10,26 @@ ce que la CI exécute (`.github/workflows/ci.yml`). Quand la documentation exist
 (`CLAUDE.md`) décrit quelque chose qui n'est **pas** présent sur ce serveur, la
 section [Écarts constatés](#12-écarts-constatés-sur-le-serveur-de-référence) le dit.
 
+## Réglages recommandés pour Mistral Large 4
+
+Pour les audits RGAA avec `mistral-large-4`, ajouter ces valeurs au fichier
+`~/.config/rgaa/.env` utilisé par le CLI et les services :
+
+```dotenv
+RGAA_LLM_PROVIDER=mistral
+RGAA_LLM_MODEL=mistral-large-4
+RGAA_LLM_REASONING_EFFORT=medium
+RGAA_LLM_MAX_TOKENS=8192
+RGAA_LLM_TIMEOUT_SECS=240
+```
+
+`medium` est accepté par Mistral Large 4 (`low`, `medium` ou `high`); `none`
+n'est pas valide. Le raisonnement compte dans le budget de sortie et augmente
+la durée des lots. Ces réglages préservent une marge pour le verdict et sa
+justification; ils ne garantissent pas le résultat d'un audit sur un autre
+site ou avec un autre débit fournisseur. La variable de clé API n'est pas
+incluse ici : la fournir localement, sans la commiter.
+
 ---
 
 ## 0. Serveur de référence

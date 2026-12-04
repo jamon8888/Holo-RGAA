@@ -13,6 +13,7 @@ PATTERNS = (
     re.compile(rb"(?i)\bxai-" + rb"[A-Za-z0-9_-]{24,}"),
     re.compile(rb"\bAIza" + rb"[A-Za-z0-9_-]{30,}"),
     re.compile(rb"(?i)\b(?:MYIA|MISTRAL)_API_KEY\s*[:=]\s*[\"']?([a-z0-9_-]{24,})\b"),
+    re.compile(rb"(?i)\bRGAA_COMPTE_API_KEY\s*[:=]\s*[\"']?([a-z0-9_-]{24,})\b"),
 )
 
 
@@ -27,17 +28,36 @@ def main() -> int:
     assert find_api_key(synthetic), "secret detector missed its synthetic self-check"
     assert find_api_key(b"MISTRAL_API_KEY=" + b"F" * 32), "Mistral key self-check failed"
 
-    tracked = subprocess.run(
-        ["git", "ls-files", "-z"], check=True, capture_output=True
+    index_entries = subprocess.run(
+        ["git", "ls-files", "--stage", "-z"], check=True, capture_output=True
     ).stdout.split(b"\0")
     failures = []
-    for raw_path in tracked:
-        if not raw_path:
+    entries = []
+    for entry in index_entries:
+        if not entry:
             continue
-        path = Path(raw_path.decode())
-        try:
-            content = path.read_bytes()
-        except OSError:
+        metadata, raw_path = entry.split(b"\t", 1)
+        mode, oid, stage = metadata.split()
+        if stage != b"0":
+            continue
+        entries.append((Path(raw_path.decode()), oid.decode()))
+
+    # Read the index blobs so staged content is checked and symlinks are not followed.
+    result = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        input="".join(f"{oid}\n" for _, oid in entries).encode(),
+        check=True,
+        capture_output=True,
+    ).stdout
+    offset = 0
+    for path, oid in entries:
+        header_end = result.index(b"\n", offset)
+        _, object_type, size = result[offset:header_end].split()
+        offset = header_end + 1
+        length = int(size)
+        content = result[offset : offset + length]
+        offset += length + 1
+        if object_type != b"blob":
             continue
         match = find_api_key(content)
         if match:

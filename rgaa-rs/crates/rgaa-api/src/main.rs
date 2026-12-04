@@ -19,7 +19,7 @@ OPTIONS:
 
 ENVIRONMENT:
     DATABASE_URL     Postgres connection string (default: postgres://localhost/rgaa)
-    LISTEN_ADDR      Address to bind the HTTP server on (default: 0.0.0.0:3000)
+    LISTEN_ADDR      Address to bind the HTTP server on (default: 127.0.0.1:3000)
     RGAA_LICENSE_KEY Licence token (else ~/.config/rgaa/license.toml; none = Free tier)
     RGAA_UPGRADE_URL URL returned in 402 responses as `upgrade_url`
     RGAA_BOOTSTRAP_SECRET One-shot admin secret, accepted only until the first
@@ -27,6 +27,8 @@ ENVIRONMENT:
     RGAA_API_REQUEST_TIMEOUT_SECS Outbound audit deadline, capped at 600s
 
 Runs until stopped (Ctrl-C or SIGTERM); does not exit on its own once serving.";
+
+const DEFAULT_LISTEN_ADDR: &str = "127.0.0.1:3000";
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -111,10 +113,20 @@ async fn main() -> anyhow::Result<()> {
 
     let app = build_app(state, license)?;
 
-    let addr = std::env::var("LISTEN_ADDR").unwrap_or_else(|_| "0.0.0.0:3000".into());
+    let addr = std::env::var("LISTEN_ADDR").unwrap_or_else(|_| DEFAULT_LISTEN_ADDR.into());
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     tracing::info!("Listening on {}", addr);
     axum::serve(listener, app).await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DEFAULT_LISTEN_ADDR;
+
+    #[test]
+    fn default_listen_address_is_loopback_only() {
+        assert_eq!(DEFAULT_LISTEN_ADDR, "127.0.0.1:3000");
+    }
 }

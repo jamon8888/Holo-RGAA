@@ -19,6 +19,14 @@ const DEFAULT_CRAWL_TIMEOUT: Duration = Duration::from_secs(60);
 /// covers a single connect that ignores the internal timeout.
 const OUTER_TIMEOUT_SLACK: Duration = Duration::from_secs(5);
 
+struct AbortCrawlOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortCrawlOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// Truncates at the last UTF-8 character boundary at or before `max`, never
 /// in the middle of a multi-byte character. The second field reports whether
 /// anything was cut off.
@@ -142,7 +150,9 @@ impl PortableTool for SpiderTool {
             drop(website);
             (blocked_by_robots, timed_out)
         });
-        let crawl_abort = crawl_handle.abort_handle();
+        // The outer audit timeout may drop this call before the crawl's own
+        // deadline. Never detach the spawned crawl when that happens.
+        let _abort_crawl_on_drop = AbortCrawlOnDrop(crawl_handle.abort_handle());
 
         let mut pages = Vec::with_capacity(max_pages as usize);
         let mut total_discovered: usize = 0;
@@ -200,10 +210,8 @@ impl PortableTool for SpiderTool {
                 Ok((_, Err(_join_err))) => (false, 0),
                 Err(_elapsed) => {
                     // Outer guard fired: the internal crawl_timeout didn't stop
-                    // the crawl on its own. Abort the spawned task explicitly
-                    // so it doesn't keep running (and holding a worker) after
-                    // this call has already returned to its caller.
-                    crawl_abort.abort();
+                    // the crawl on its own. Returning drops the abort guard so
+                    // the crawl cannot outlive this call or hold a worker.
                     (true, 0)
                 }
             };
@@ -287,5 +295,27 @@ mod tests {
             ..args
         };
         assert_eq!(crawl_budget(&args), Duration::from_millis(1_234));
+    }
+
+    #[tokio::test]
+    async fn dropping_the_call_future_aborts_the_crawl_task() {
+        let started = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let crawl_started = std::sync::Arc::clone(&started);
+        let crawl_handle = tokio::spawn(async move {
+            crawl_started.store(true, std::sync::atomic::Ordering::Release);
+            std::future::pending::<()>().await;
+        });
+        while !started.load(std::sync::atomic::Ordering::Acquire) {
+            tokio::task::yield_now().await;
+        }
+
+        let abort_on_drop = AbortCrawlOnDrop(crawl_handle.abort_handle());
+        assert!(tokio::time::timeout(Duration::from_millis(1), async move {
+            let _abort_on_drop = abort_on_drop;
+            std::future::pending::<()>().await;
+        })
+        .await
+        .is_err());
+        assert!(crawl_handle.await.unwrap_err().is_cancelled());
     }
 }

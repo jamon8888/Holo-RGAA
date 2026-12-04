@@ -269,6 +269,7 @@ const READINESS_PROBE_TIMEOUT_MS: u64 = 500;
 /// How long a freshly answered probe waits before confirming the child we spawned
 /// is still alive. A child that lost the port bind exits well inside this.
 const OWNERSHIP_SETTLE_MS: u64 = 150;
+/// Give another long-lived bridge time to stop without making saturated starts hang indefinitely.
 const WORKER_BUDGET_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// How many ephemeral ports `start_server` tries before giving up. Each retry

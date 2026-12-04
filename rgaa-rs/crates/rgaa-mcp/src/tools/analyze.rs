@@ -14,7 +14,7 @@ pub struct AuditUrlInput {
     pub audit_type: AuditType,
     #[serde(default)]
     pub config: Option<CrawlConfigInput>,
-    /// Maximum duration for the complete crawl and audit, in milliseconds; must be positive (default: 600_000).
+    /// Positive millisecond limit for the full crawl and site audit (default: 600_000), unlike analyze's per-page `config.timeout_ms` (default: 30_000).
     #[serde(default)]
     pub timeout_ms: Option<u64>,
 }
@@ -79,10 +79,7 @@ mod tests {
     fn audit_url_timeout_is_configurable_and_optional() {
         let default: AuditUrlInput =
             serde_json::from_str(r#"{"url":"https://example.com"}"#).expect("audit input");
-        assert_eq!(
-            default.timeout_ms.unwrap_or(DEFAULT_AUDIT_URL_TIMEOUT_MS),
-            600_000
-        );
+        assert_eq!(default.timeout_ms, None);
 
         let configured: AuditUrlInput =
             serde_json::from_str(r#"{"url":"https://example.com","timeout_ms":1234}"#)
@@ -164,6 +161,7 @@ pub struct AnalyzeConfigInput {
     #[serde(default)]
     pub screenshot: Option<ScreenshotInput>,
     #[serde(default)]
+    /// Maximum duration for this page analysis, in milliseconds (default: 30_000).
     pub timeout_ms: Option<u64>,
     #[serde(default)]
     pub retry_limit: Option<u8>,

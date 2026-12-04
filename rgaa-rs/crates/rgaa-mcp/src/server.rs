@@ -1640,6 +1640,14 @@ mod tests {
         assert_eq!(error.message, "timeout_ms must be greater than 0");
     }
 
+    #[test]
+    fn audit_url_timeout_defaults_to_the_documented_limit() {
+        assert_eq!(
+            resolve_audit_url_timeout(None).expect("default timeout"),
+            crate::tools::DEFAULT_AUDIT_URL_TIMEOUT_MS
+        );
+    }
+
     struct CaptureProbe;
 
     #[async_trait::async_trait]

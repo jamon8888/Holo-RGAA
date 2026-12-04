@@ -30,6 +30,10 @@ Runs until stopped (Ctrl-C or SIGTERM); does not exit on its own once serving.";
 
 const DEFAULT_LISTEN_ADDR: &str = "127.0.0.1:3000";
 
+fn listen_addr(configured: Option<String>) -> String {
+    configured.unwrap_or_else(|| DEFAULT_LISTEN_ADDR.into())
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // Loads `.env` from the working directory (or any parent) so a local
@@ -113,7 +117,7 @@ async fn main() -> anyhow::Result<()> {
 
     let app = build_app(state, license)?;
 
-    let addr = std::env::var("LISTEN_ADDR").unwrap_or_else(|_| DEFAULT_LISTEN_ADDR.into());
+    let addr = listen_addr(std::env::var("LISTEN_ADDR").ok());
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     tracing::info!("Listening on {}", addr);
     axum::serve(listener, app).await?;
@@ -123,10 +127,11 @@ async fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::DEFAULT_LISTEN_ADDR;
+    use super::listen_addr;
 
     #[test]
-    fn default_listen_address_is_loopback_only() {
-        assert_eq!(DEFAULT_LISTEN_ADDR, "127.0.0.1:3000");
+    fn listen_address_defaults_to_loopback_and_honors_explicit_override() {
+        assert_eq!(listen_addr(None), "127.0.0.1:3000");
+        assert_eq!(listen_addr(Some("0.0.0.0:8080".into())), "0.0.0.0:8080");
     }
 }

@@ -243,9 +243,13 @@ audit = response.json()
 
 ### Docker
 
+The default bind is loopback-only. Set `LISTEN_ADDR` explicitly in a
+container when the API must accept connections through a published port.
+
 ```dockerfile
 FROM ghcr.io/jamon8888/rgaa-api:latest
 ENV DATABASE_URL=postgres://user:pass@db:5432/rgaa
+ENV LISTEN_ADDR=0.0.0.0:3000
 EXPOSE 3000
 CMD ["rgaa-api"]
 ```
@@ -260,6 +264,7 @@ services:
       - "3000:3000"
     environment:
       - DATABASE_URL=postgres://user:pass@db:5432/rgaa
+      - LISTEN_ADDR=0.0.0.0:3000
     depends_on:
       - db
 

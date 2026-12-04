@@ -350,16 +350,18 @@ async fn evaluate_brief_opportunities(
     rgaa_leviers::validate(&leviers)
         .map_err(|_| McpFailure::execution("configured opportunity levers are invalid"))?;
     let now = chrono::Utc::now().date_naive();
-    let usable: HashSet<_> = rgaa_leviers::usable_levers(&leviers, now)
+    let known_levers: HashSet<_> = leviers
+        .leviers
+        .iter()
         .map(|lever| lever.id.as_str())
         .collect();
     if regles
         .regles
         .iter()
-        .any(|rule| !usable.contains(rule.levier_id.as_str()))
+        .any(|rule| !known_levers.contains(rule.levier_id.as_str()))
     {
         return Err(McpFailure::execution(
-            "configured opportunity rules reference a missing or unusable lever",
+            "configured opportunity rules reference a missing lever",
         ));
     }
 
@@ -821,10 +823,15 @@ origine = "verdict_automatique"
                 .is_err()
         );
         fs::write(&regles_path, regles).expect("restore rules fixture");
-        let no_offer_validation = catalogue.replace(
-            "[offres.validation]\nrelecteur = \"relecteur-fixture\"\ndate = \"2026-12-01T00:00:00Z\"\n\n",
-            "",
-        );
+        let no_offer_validation = catalogue
+            .replace(
+                "[offres.validation]\nrelecteur = \"relecteur-fixture\"\ndate = \"2026-12-01T00:00:00Z\"\n\n",
+                "",
+            )
+            .replace(
+                "[offres.prix]\nminimum = 0\nmaximum = 0\ndevise = \"fixture\"\n\n[offres.prix.validation]\nrelecteur = \"relecteur-fixture\"\ndate = \"2026-12-01T00:00:00Z\"\n",
+                "",
+            );
         fs::write(&catalogue_path, &no_offer_validation).expect("unvalidated offer fixture");
         assert!(evaluate_brief_opportunities(
             &[BriefOpportunityReference {
@@ -836,13 +843,21 @@ origine = "verdict_automatique"
             &paths,
         )
         .await
-        .is_err());
-        fs::write(&leviers_path, levier("\"\"")).expect("unreviewed lever fixture");
-        assert!(
+        .expect("unvalidated offer without price is excluded")
+        .is_empty());
+        fs::write(&catalogue_path, catalogue).expect("restore catalogue fixture");
+        let unreviewed_lever = format!("{}\n[[leviers]]\nid = \"levier-non-relu-fixture\"\ntexte = \"Levier factice non relu\"\netat = \"fixture\"\ndate = \"2026-12-01\"\nsource = \"fixture://levier-non-relu\"\n", levier("\"2026-12-01\""));
+        let extra_rule = format!("{regles}\n[[regles]]\nid = \"regle-levier-non-relu-fixture\"\ncontroles_rgaa = [\"1.1\"]\noffre_id = \"offre-fixture\"\nlevier_id = \"levier-non-relu-fixture\"\norigine = \"verdict_automatique\"\n");
+        fs::write(&leviers_path, unreviewed_lever).expect("unreviewed lever fixture");
+        fs::write(&regles_path, extra_rule).expect("unreviewed lever rule fixture");
+        assert_eq!(
             evaluate_brief_opportunities(&[reference.clone()], date, &paths)
                 .await
-                .is_err()
+                .expect("unreviewed lever excludes only its rule")
+                .len(),
+            1
         );
+        fs::write(&regles_path, regles).expect("restore rules fixture");
         fs::write(&leviers_path, levier("\"2099-12-01\"")).expect("future review fixture");
         assert!(evaluate_brief_opportunities(&[reference], date, &paths)
             .await

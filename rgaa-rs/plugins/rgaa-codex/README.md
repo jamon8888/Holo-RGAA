@@ -60,7 +60,7 @@ Le serveur enregistre actuellement ces 18 outils :
 | `source_map` | Recherche les emplacements source probables d’observations navigateur. |
 | `verify_fix` | Compare une nouvelle analyse avec un audit de référence. |
 | `igt` | Test guidé clavier historique ; préférer `analyze` avec `config.igt_tools: ["keyboard"]`. |
-| `compte_list` | Liste les comptes d'agence avec pagination (`limit: Option<u32>`, `offset: Option<u32>`) ; défauts : 100 résultats, offset 0. |
+| `compte_list` | Liste les comptes d'agence ; `limit` va de 1 à 500 (défaut 100), `offset` jusqu'à 1 000 000 (défaut 0) (`limit: Option<u32>`, `offset: Option<u32>`). |
 | `compte_get` | Lit un compte, son statut et la présence d'un mandat (`id: String`). |
 | `compte_create` | Crée un compte en tant que prospect (`nom: String`) ; sa conversion en client reste une action humaine. |
 | `compte_add_asset` | Ajoute un actif URL, domaine ou dépôt (`compte_id: String`, `type_actif: String`, `valeur: String`). |

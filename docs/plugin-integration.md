@@ -209,7 +209,7 @@ verify against `#[tool(name = ...)]` in
 | `source_map` | `SourceMapRequest` | `source_location` (file, line, column, snippet) per finding, mapping a browser finding back to the template that produced it; ambiguous ones return in `unmappable` |
 | `verify_fix` | `VerifyFixRequest` | Re-verification against a reference audit: `fixed` / `remaining` / `new`, plus `unverified` for pages that could not be re-analysed |
 | `igt` | `GuidedTestRequest` | Guided keyboard test — **deprecated**, use `analyze` with `config.igt_tools: ["keyboard"]` |
-| `compte_list` | `CompteListInput` (`limit: Option<u32>`, `offset: Option<u32>`) | `Json<Value>`; list agency accounts with bounded pagination (defaults: 100 results, offset 0) |
+| `compte_list` | `CompteListInput` (`limit: Option<u32>`, `offset: Option<u32>`) | `Json<Value>`; list agency accounts (`limit`: 1–500, default 100; `offset`: at most 1,000,000, default 0) |
 | `compte_get` | `CompteGetInput` (`id: String`) | `Json<Value>`; read one account, including status and recorded mandate presence |
 | `compte_create` | `CompteCreateInput` (`nom: String`) | `Json<Value>`; create an account as a prospect; conversion to client remains a human action |
 | `compte_add_asset` | `CompteAddAssetInput` (`compte_id: String`, `type_actif: String`, `valeur: String`) | `Json<Value>`; add a URL, domain (`domaine`) or repository (`depot`) asset |

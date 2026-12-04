@@ -205,6 +205,10 @@ impl BatchRunner for IdleRunner {
 
 fn app() -> Router {
     let storage: Arc<dyn Storage> = Arc::new(TenantStorage::default());
+    app_with_storage(storage)
+}
+
+fn app_with_storage(storage: Arc<dyn Storage>) -> Router {
     let state = AppState {
         orchestrator: Arc::new(Orchestrator::with_storage(storage.clone())),
         storage,
@@ -221,6 +225,73 @@ fn app() -> Router {
         Arc::new(OrgKeys),
     )
     .expect("router")
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
+async fn foreign_account_is_hidden_as_not_found() {
+    let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");
+    let storage: Arc<dyn Storage> = Arc::new(
+        rgaa_storage::PostgresStorage::new(&url)
+            .await
+            .expect("connect and migrate disposable database"),
+    );
+    sqlx::query("INSERT INTO organizations (id, name, plan) VALUES ($1, 'tenant-a-test', 'free'), ($2, 'tenant-b-test', 'free') ON CONFLICT (id) DO NOTHING")
+        .bind(ORG_A).bind(ORG_B).execute(storage.pool()).await.expect("test organizations");
+    let row = sqlx::query(
+        "INSERT INTO comptes_clients (org_id, nom) VALUES ($1, 'client privé') RETURNING id",
+    )
+    .bind(ORG_A)
+    .fetch_one(storage.pool())
+    .await
+    .expect("test account");
+    let id: Uuid = sqlx::Row::try_get(&row, "id").expect("account id");
+    let app = app_with_storage(storage);
+    assert_eq!(
+        send(
+            &app,
+            Method::GET,
+            &format!("/v1/comptes/{id}"),
+            Some("key-b"),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
+async fn imports_thirty_accounts_in_under_two_minutes() {
+    let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");
+    let storage: Arc<dyn Storage> = Arc::new(
+        rgaa_storage::PostgresStorage::new(&url)
+            .await
+            .expect("connect and migrate disposable database"),
+    );
+    sqlx::query("INSERT INTO organizations (id, name, plan) VALUES ($1, 'tenant-a-test', 'free') ON CONFLICT (id) DO NOTHING")
+        .bind(ORG_A).execute(storage.pool()).await.expect("test organization");
+    let app = app_with_storage(storage);
+    let urls: Vec<String> = (0..30)
+        .map(|i| format!("https://client-{i}.example/"))
+        .collect();
+    let started = std::time::Instant::now();
+    let response = send(
+        &app,
+        Method::POST,
+        "/v1/comptes/import",
+        Some("key-a"),
+        Some(json!({"urls": urls})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .expect("import result body");
+    let result: Value = serde_json::from_slice(&body).expect("import result JSON");
+    assert_eq!(result["imported"], 30);
+    assert!(started.elapsed().as_secs() < 120);
 }
 
 async fn send(

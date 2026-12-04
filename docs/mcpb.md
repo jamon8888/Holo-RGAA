@@ -27,6 +27,12 @@ Le manifeste suit le schéma MCPB 0.1 publié par le projet MCPB. Aucun modèle 
 
 Ouvrir le `.mcpb` correspondant à la plateforme dans Claude Desktop, choisir explicitement le répertoire des sources et celui de sortie, puis choisir le fournisseur LLM. Le fournisseur local `ollama` est présélectionné ; renseigner un modèle, et une URL pour `custom`. La clé est sensible et reste vide pour les fournisseurs locaux. Réinstaller manuellement le paquet pour une mise à jour. Le plugin Claude Code et `install.sh` restent les replis pour les clients qui n’acceptent pas les extensions.
 
+## Limites connues
+
+`path_guard` canonicalise les chemins avant de vérifier leur confinement : un `..` qui sort du répertoire autorisé est rejeté, comme les chemins qui sortent par un lien symbolique. Les liens symboliques qui sortent de la racine autorisée sont rejetés pour les entrées ; les symlinks et hard links déjà présents sont rejetés pour les destinations contrôlées. Les fichiers source doivent être réguliers, faire au plus 2 Mio et avoir un type pris en charge.
+
+Cela ne garantit pas l’accès après validation : un processus local du même utilisateur système que Claude Desktop peut remplacer un composant du chemin entre le contrôle et la lecture ou l’écriture de l’extension. La validation et l’accès sont deux opérations par chemin ; les rendre atomiques demanderait d’effectuer l’accès relativement à un descripteur de répertoire, avec une solution multi-plateforme. L’exposition est limitée au poste local, au compte système qui exécute Claude Desktop et à l’extension Desktop. La piste de correction est `openat`/`O_NOFOLLOW` sur Unix ou `cap-std` pour une abstraction multi-plateforme. Suivi : [issue #603](https://github.com/jamon8888/Holo-RGAA/issues/603), signalée avec la [PR #597](https://github.com/jamon8888/Holo-RGAA/pull/597).
+
 ## À vérifier manuellement
 
 - Installation, configuration des dossiers et appel réel des outils dans Claude Desktop sur Windows, macOS Intel et macOS Apple Silicon ; prise en charge Linux Desktop à confirmer.

@@ -123,6 +123,7 @@ pub(crate) fn output_file_path(path: &str) -> Result<PathBuf, crate::server::Mcp
     output_file_path_within(path, root)
 }
 
+// shortcut: TOCTOU entre validation et écriture, à traiter avec une écriture relative à un descripteur de répertoire (cap-std)
 fn output_file_path_within(path: &str, root: &Path) -> Result<PathBuf, crate::server::McpFailure> {
     let supplied = Path::new(path);
     let candidate = if supplied.is_absolute() {

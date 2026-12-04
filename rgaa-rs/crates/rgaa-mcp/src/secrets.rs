@@ -6,14 +6,50 @@ use std::{
 
 pub(super) fn load_secret_files(paths: impl IntoIterator<Item = PathBuf>) -> Result<()> {
     for path in paths {
-        let metadata = match std::fs::metadata(&path) {
+        let metadata = match std::fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => {
                 return Err(error).with_context(|| format!("inspecting {}", path.display()))
             }
         };
-        if !metadata.is_file() {
+        if !metadata.is_file() || metadata.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} is not a regular file", path.display()),
+            )
+            .into());
+        }
+        let file =
+            std::fs::File::open(&path).with_context(|| format!("opening {}", path.display()))?;
+        let opened_metadata = file
+            .metadata()
+            .with_context(|| format!("inspecting {}", path.display()))?;
+        let path_metadata = std::fs::symlink_metadata(&path)
+            .with_context(|| format!("inspecting {}", path.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if path_metadata.file_type().is_symlink()
+                || path_metadata.dev() != opened_metadata.dev()
+                || path_metadata.ino() != opened_metadata.ino()
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{} changed while opening", path.display()),
+                )
+                .into());
+            }
+        }
+        #[cfg(not(unix))]
+        if path_metadata.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} is not a regular file", path.display()),
+            )
+            .into());
+        }
+        if !opened_metadata.is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!("{} is not a regular file", path.display()),
@@ -36,7 +72,7 @@ pub(super) fn load_secret_files(paths: impl IntoIterator<Item = PathBuf>) -> Res
                 )
                 .into());
             }
-            if metadata.permissions().mode() & 0o077 != 0 {
+            if opened_metadata.permissions().mode() & 0o077 != 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     format!(
@@ -47,8 +83,7 @@ pub(super) fn load_secret_files(paths: impl IntoIterator<Item = PathBuf>) -> Res
                 .into());
             }
         }
-        let mut values = dotenvy::from_path_iter(&path)
-            .with_context(|| format!("reading {}", path.display()))?;
+        let mut values = dotenvy::from_read_iter(file);
         for value in &mut values {
             let (key, value) = value.map_err(|error| match error {
                 dotenvy::Error::LineParse(_, line) => {
@@ -213,6 +248,33 @@ mod tests {
             "metadata error for configured secret file must not be ignored"
         );
         fs::remove_file(path).expect("remove test symlink");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_symlinked_secret_files() {
+        use std::os::unix::fs::symlink;
+
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock is after UNIX epoch")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("rgaa-mcp-symlinked-secret-{unique}"));
+        fs::create_dir(&dir).expect("create test directory");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))
+            .expect("secure test directory");
+        let target = dir.join("target.env");
+        let link = dir.join("llm.env");
+        fs::write(&target, "RGAA_MCP_FAKE_KEY=fake-value\n").expect("write target");
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).expect("secure target");
+        symlink(&target, &link).expect("create symlink");
+
+        assert!(
+            load_secret_files([link]).is_err(),
+            "symlink must be refused"
+        );
+
+        fs::remove_dir_all(dir).expect("remove test directory");
     }
 
     #[cfg(unix)]

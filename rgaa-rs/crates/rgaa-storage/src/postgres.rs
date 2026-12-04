@@ -344,9 +344,12 @@ impl Storage for PostgresStorage {
             .bind(&bundle.audit_id)
             .bind(&finding.id)
             .bind(&finding.rule)
-            .bind(finding.criterion_id.as_ref().map(|id| {
-                if id.referential() == "rgaa" { id.id().to_owned() } else { id.to_string() }
-            }))
+            .bind(
+                finding
+                    .criterion_id
+                    .as_ref()
+                    .map(|id| id.finding_wire_id().into_owned()),
+            )
             .bind(&finding.url)
             .bind(&finding.target)
             .bind(&finding.component_path)

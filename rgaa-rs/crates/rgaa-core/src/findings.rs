@@ -42,13 +42,7 @@ mod finding_criterion_id_serde {
     ) -> Result<S::Ok, S::Error> {
         value
             .as_ref()
-            .map(|id| {
-                if id.referential() == "rgaa" {
-                    id.id().to_owned()
-                } else {
-                    id.to_string()
-                }
-            })
+            .map(|id| id.finding_wire_id().into_owned())
             .serialize(serializer)
     }
 
@@ -124,13 +118,10 @@ impl FindingFingerprint {
     pub fn from_finding(finding: &Finding) -> String {
         let mut hash = 0xcbf29ce484222325_u64;
         hash = hash_field(hash, Some(&finding.rule));
-        let criterion_id = finding.criterion_id.as_ref().map(|id| {
-            if id.referential() == "rgaa" {
-                id.id().to_owned()
-            } else {
-                id.to_string()
-            }
-        });
+        let criterion_id = finding
+            .criterion_id
+            .as_ref()
+            .map(QualifiedId::finding_wire_id);
         hash = hash_field(hash, criterion_id.as_deref());
         hash = hash_field(hash, Some(&finding.url));
         hash = hash_field(hash, Some(&finding.target));

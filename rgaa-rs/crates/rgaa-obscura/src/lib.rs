@@ -50,7 +50,7 @@ pub use guided::{
     GuidedRunResult, GuidedStep, GuidedTest, TerminationReason,
 };
 pub use results::{AnalyzePageResult, IgtElement, IgtIssue, IgtResult, IgtResults, ObscuraError};
-use rgaa_core::{CriterionStatus, Finding, FindingFingerprint};
+use rgaa_core::{CriterionStatus, Finding, FindingFingerprint, QualifiedId};
 use rgaa_rules::AxeMapper;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -237,8 +237,11 @@ fn findings_from_axe(
                 let mut finding =
                     Finding::new(format!("rgaa-{criterion_id}-{}-{node_index}", violation.id));
                 finding.rule = violation.id.clone();
-                finding.criterion_id = (criterion_id != "unmapped")
-                    .then(|| criterion_id.parse().expect("identifiant RGAA valide"));
+                finding.criterion_id = if criterion_id == "unmapped" {
+                    None
+                } else {
+                    Some(parse_mapped_criterion_id(criterion_id)?)
+                };
                 finding.url = url.into();
                 finding.target = target;
                 finding.html = Some(node.html.clone());
@@ -263,6 +266,12 @@ fn findings_from_axe(
         )
     });
     Ok(findings)
+}
+
+fn parse_mapped_criterion_id(id: &str) -> Result<QualifiedId, ObscuraError> {
+    id.parse().map_err(|error| {
+        ObscuraError::Evaluation(format!("invalid mapped criterion ID `{id}`: {error}"))
+    })
 }
 
 /// Per-request bound on the readiness probe, so one stalled connection cannot
@@ -4169,6 +4178,12 @@ mod tests {
             validate_axe_payload(&payload),
             Err(ObscuraError::Json(_))
         ));
+    }
+
+    #[test]
+    fn invalid_mapped_criterion_id_returns_an_error_without_panicking() {
+        let error = parse_mapped_criterion_id("invalid/id").unwrap_err();
+        assert!(error.to_string().contains("invalid/id"));
     }
 
     #[test]

@@ -403,13 +403,9 @@ impl From<rgaa_core::Finding> for FindingDto {
         Self {
             id: finding.id,
             rule: finding.rule,
-            criterion_id: finding.criterion_id.map(|id| {
-                if id.referential() == "rgaa" {
-                    id.id().to_owned()
-                } else {
-                    id.to_string()
-                }
-            }),
+            criterion_id: finding
+                .criterion_id
+                .map(|id| id.finding_wire_id().into_owned()),
             url: finding.url,
             target: finding.target,
             component_path: finding.component_path,

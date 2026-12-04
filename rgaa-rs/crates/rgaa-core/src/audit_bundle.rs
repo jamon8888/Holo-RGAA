@@ -274,8 +274,10 @@ impl From<&CrawlConfig> for AuditConfig {
     }
 }
 
-impl From<AuditResult> for AuditBundle {
-    fn from(result: AuditResult) -> Self {
+impl TryFrom<AuditResult> for AuditBundle {
+    type Error = RgaaError;
+
+    fn try_from(result: AuditResult) -> Result<Self, Self::Error> {
         let mut findings = Vec::new();
         let mut page_audits = Vec::with_capacity(result.pages.len());
 
@@ -291,7 +293,7 @@ impl From<AuditResult> for AuditBundle {
                         &page.url,
                         &page_id,
                         findings.len() + page_findings.len(),
-                    );
+                    )?;
                     page_findings.push(finding);
                 }
             }
@@ -340,7 +342,7 @@ impl From<AuditResult> for AuditBundle {
             .filter(|c| c.status == CriterionStatus::Error)
             .count();
 
-        Self {
+        Ok(Self {
             schema_version: CURRENT_SCHEMA_VERSION.to_owned(),
             audit_id: result.audit_id,
             url: result.url,
@@ -365,7 +367,7 @@ impl From<AuditResult> for AuditBundle {
                 na,
                 errors,
             },
-        }
+        })
     }
 }
 
@@ -375,23 +377,20 @@ fn finding_from_violation(
     page_url: &str,
     page_id: &str,
     index: usize,
-) -> Finding {
+) -> Result<Finding, RgaaError> {
     let id = format!("{page_id}-{}-{}", criterion.criterion_id, index);
     let mut finding = Finding::new(id);
     finding.rule = violation.rule_id.clone();
-    finding.criterion_id = Some(
-        criterion
-            .criterion_id
-            .parse()
-            .expect("catalogue RGAA valide"),
-    );
+    finding.criterion_id = Some(criterion.criterion_id.parse().map_err(|error| {
+        RgaaError::InvalidCriterion(format!("{}: {error}", criterion.criterion_id))
+    })?);
     finding.url = page_url.to_string();
     finding.target = format!("[data-rgaa-criterion=\"{}\"]", criterion.criterion_id);
     finding.status = criterion.status.clone();
     finding.severity = Some(violation.impact.clone());
     finding.description = Some(violation.description.clone());
     finding.source = criterion.source.clone();
-    finding
+    Ok(finding)
 }
 
 #[cfg(test)]
@@ -594,7 +593,7 @@ mod tests {
     fn from_audit_result_populates_bundle() {
         let mut result = sample_audit_result();
         result.navigateur_audit = Some("obscura 0.2.4".into());
-        let bundle = AuditBundle::from(result);
+        let bundle = AuditBundle::try_from(result).unwrap();
 
         assert_eq!(bundle.schema_version, CURRENT_SCHEMA_VERSION);
         assert_eq!(bundle.navigateur_audit.as_deref(), Some("obscura 0.2.4"));
@@ -617,10 +616,20 @@ mod tests {
     }
 
     #[test]
+    fn invalid_criterion_id_returns_an_error_without_panicking() {
+        let mut result = sample_audit_result();
+        result.pages[0].criteria[0].criterion_id = "invalid/id".into();
+
+        let error = AuditBundle::try_from(result).unwrap_err();
+
+        assert!(error.to_string().contains("invalid/id"));
+    }
+
+    #[test]
     fn from_audit_result_keeps_each_finding_once_and_validates() {
         let mut result = sample_audit_result();
         result.pages.push(result.pages[0].clone());
-        let bundle = AuditBundle::from(result);
+        let bundle = AuditBundle::try_from(result).unwrap();
 
         let page_copies: usize = bundle.pages.iter().map(|p| p.findings.len()).sum();
         assert_eq!(page_copies, 0);
@@ -636,7 +645,7 @@ mod tests {
         let mut result = sample_audit_result();
         result.audit_complete = true;
 
-        let bundle = AuditBundle::from(result);
+        let bundle = AuditBundle::try_from(result).unwrap();
 
         assert_eq!(bundle.audit_complete, Some(true));
         assert!(bundle.pages[0].completed);
@@ -651,7 +660,7 @@ mod tests {
         site.status = CriterionStatus::NeedsReview;
         result.site_criteria.push(site);
 
-        let bundle = AuditBundle::from(result);
+        let bundle = AuditBundle::try_from(result).unwrap();
 
         assert_eq!(bundle.summary.needs_review, 1);
         assert_eq!(bundle.summary.na, 0);

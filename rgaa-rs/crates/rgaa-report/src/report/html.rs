@@ -266,13 +266,7 @@ fn write_html_findings(html: &mut String, bundle: &AuditBundle) {
         };
         let severity_text = finding.severity.as_deref().unwrap_or("unknown");
         let description = finding.description.as_deref().unwrap_or("N/A");
-        let criterion_id = finding.criterion_id.as_ref().map(|id| {
-            if id.referential() == "rgaa" {
-                id.id().to_owned()
-            } else {
-                id.to_string()
-            }
-        });
+        let criterion_id = finding.criterion_id.as_ref().map(|id| id.finding_wire_id());
 
         let _ = writeln!(
             html,

@@ -1,11 +1,14 @@
 //! Local handoff of deliverables after signed reviewer approval.
 
-use std::io::Read;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use lettre::message::{header::ContentType, Attachment, Mailbox, Message, MultiPart, SinglePart};
+use lettre::transport::smtp::authentication::Credentials;
+use lettre::{SmtpTransport, Transport};
 use rgaa_remediation::{deliverable_hash, ApprovalKey, DeliverableApproval};
+use serde::Deserialize;
 
 use crate::CliError;
 
@@ -18,6 +21,15 @@ pub struct DeliverArgs {
     /// JSON file containing the reviewer's signed approval.
     #[clap(long)]
     pub approval: PathBuf,
+    /// Prepare an e-mail delivery (simulation unless --confirm is also given).
+    #[clap(long, requires = "to")]
+    pub send: bool,
+    /// The single recipient of the e-mail.
+    #[clap(long, requires = "send")]
+    pub to: Option<String>,
+    /// Actually send the e-mail. Requires --send.
+    #[clap(long, requires = "send")]
+    pub confirm: bool,
 }
 
 /// Verifies a one-send approval, records it privately, and writes the exact bytes to stdout.
@@ -38,7 +50,19 @@ pub fn run(args: DeliverArgs, trusted_key_file: Option<PathBuf>) -> Result<i32, 
         )
     })?;
     let key = super::approve::load_key(&key_path)?;
-    let (spool, reservation) = validate_and_record(
+    if args.send {
+        let to = validate_recipient(args.to.as_deref().unwrap_or_default())?;
+        let config = SmtpConfig::from_process()?;
+        return send_email(
+            &args,
+            &key,
+            Path::new("logs/deliveries"),
+            &config,
+            &SmtpMailer,
+            &to,
+        );
+    }
+    let (spool, reservation, _) = validate_and_record(
         &args.file,
         &args.approval,
         &key,
@@ -54,6 +78,282 @@ pub fn run(args: DeliverArgs, trusted_key_file: Option<PathBuf>) -> Result<i32, 
     Ok(0)
 }
 
+/// Injectable mail transport; implementations must not include credentials in errors.
+pub trait Mailer {
+    fn send(
+        &self,
+        config: &SmtpConfig,
+        to: &str,
+        filename: &str,
+        content: &[u8],
+    ) -> Result<(), MailerError>;
+}
+
+/// Redacted transport failure, so SMTP diagnostics cannot expose credentials.
+#[derive(Debug, Clone, Copy)]
+pub struct MailerError;
+
+#[derive(Deserialize)]
+pub struct SmtpConfig {
+    host: String,
+    port: u16,
+    username: String,
+    password: String,
+    from: String,
+}
+
+impl SmtpConfig {
+    fn from_process() -> Result<Self, CliError> {
+        if let Some(path) = std::env::var_os("RGAA_SMTP_CONFIG") {
+            return Self::from_file(&PathBuf::from(path));
+        }
+
+        Self::from_values(
+            std::env::var("RGAA_SMTP_HOST").ok(),
+            std::env::var("RGAA_SMTP_PORT").ok(),
+            std::env::var("RGAA_SMTP_USER").ok(),
+            std::env::var("RGAA_SMTP_PASSWORD").ok(),
+            std::env::var("RGAA_SMTP_FROM").ok(),
+        )
+    }
+
+    fn from_values(
+        host: Option<String>,
+        port: Option<String>,
+        username: Option<String>,
+        password: Option<String>,
+        from: Option<String>,
+    ) -> Result<Self, CliError> {
+        let (Some(host), Some(port), Some(username), Some(password), Some(from)) =
+            (host, port, username, password, from)
+        else {
+            return Err(CliError::execution(
+                "SMTP is not configured: set RGAA_SMTP_HOST, RGAA_SMTP_PORT, RGAA_SMTP_USER, RGAA_SMTP_PASSWORD, and RGAA_SMTP_FROM or RGAA_SMTP_CONFIG",
+            ));
+        };
+        let config = Self {
+            host,
+            port: port
+                .parse()
+                .map_err(|_| CliError::invalid_input("invalid SMTP port"))?,
+            username,
+            password,
+            from,
+        };
+        config.validate()?;
+        Ok(config)
+    }
+
+    fn from_file(path: &Path) -> Result<Self, CliError> {
+        #[cfg(unix)]
+        {
+            let mut file = std::fs::File::open(path).map_err(|_| {
+                CliError::execution("SMTP configuration file is missing or unreadable")
+            })?;
+            let metadata = file.metadata().map_err(|_| {
+                CliError::execution("SMTP configuration file is missing or unreadable")
+            })?;
+            if !metadata.is_file() {
+                return Err(CliError::execution(
+                    "SMTP configuration file is missing or unreadable",
+                ));
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if metadata.permissions().mode() & 0o777 != 0o600 {
+                    return Err(CliError::execution(
+                        "SMTP configuration file must be private (mode 0600)",
+                    ));
+                }
+            }
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes).map_err(|_| {
+                CliError::execution("SMTP configuration file is missing or unreadable")
+            })?;
+            let config: Self = serde_json::from_slice(&bytes)
+                .map_err(|_| CliError::invalid_input("invalid SMTP configuration"))?;
+            config.validate()?;
+            Ok(config)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = path;
+            Err(CliError::execution(
+                "SMTP config files require verifiable Unix permissions; use process environment variables",
+            ))
+        }
+    }
+
+    fn validate(&self) -> Result<(), CliError> {
+        if self.host.is_empty()
+            || self.port == 0
+            || self.username.is_empty()
+            || self.password.is_empty()
+        {
+            return Err(CliError::invalid_input("incomplete SMTP configuration"));
+        }
+        parse_mailbox(&self.from)
+            .map(|_| ())
+            .map_err(|_| CliError::invalid_input("invalid SMTP sender address"))
+    }
+}
+
+struct SmtpMailer;
+
+impl Mailer for SmtpMailer {
+    fn send(
+        &self,
+        config: &SmtpConfig,
+        to: &str,
+        filename: &str,
+        content: &[u8],
+    ) -> Result<(), MailerError> {
+        if filename.is_empty() || filename.bytes().any(|byte| byte.is_ascii_control()) {
+            return Err(MailerError);
+        }
+        let from = parse_mailbox(&config.from).map_err(|_| MailerError)?;
+        let to = parse_mailbox(to).map_err(|_| MailerError)?;
+        let attachment = Attachment::new(filename.to_owned()).body(
+            content.to_vec(),
+            ContentType::parse("application/octet-stream").map_err(|_| MailerError)?,
+        );
+        let message = Message::builder()
+            .from(from)
+            .to(to)
+            .subject("Livrable approuvé")
+            .multipart(
+                MultiPart::mixed()
+                    .singlepart(SinglePart::plain(
+                        "Veuillez trouver le livrable approuvé en pièce jointe.".to_owned(),
+                    ))
+                    .singlepart(attachment),
+            )
+            .map_err(|_| MailerError)?;
+        let transport = SmtpTransport::starttls_relay(&config.host)
+            .map_err(|_| MailerError)?
+            .port(config.port)
+            .credentials(Credentials::new(
+                config.username.clone(),
+                config.password.clone(),
+            ))
+            .build();
+        transport.send(&message).map_err(|_| MailerError)?;
+        Ok(())
+    }
+}
+
+fn parse_mailbox(value: &str) -> Result<Mailbox, lettre::address::AddressError> {
+    value.parse::<Mailbox>()
+}
+
+fn validate_recipient(value: &str) -> Result<String, CliError> {
+    if value.len() > 254
+        || value.is_empty()
+        || value.bytes().any(|byte| byte.is_ascii_control())
+        || value.bytes().any(|byte| byte.is_ascii_whitespace())
+        || value.contains(',')
+        || value.contains(';')
+    {
+        return Err(CliError::invalid_input(
+            "recipient must be one valid e-mail address",
+        ));
+    }
+    let mailbox = parse_mailbox(value)
+        .map_err(|_| CliError::invalid_input("recipient must be one valid e-mail address"))?;
+    if mailbox.name.is_some() {
+        return Err(CliError::invalid_input(
+            "recipient must be one valid e-mail address",
+        ));
+    }
+    Ok(mailbox.email.to_string())
+}
+
+fn send_email(
+    args: &DeliverArgs,
+    key: &ApprovalKey,
+    trace_dir: &Path,
+    config: &SmtpConfig,
+    mailer: &impl Mailer,
+    to: &str,
+) -> Result<i32, CliError> {
+    let (spool, reservation, approval) =
+        validate_and_record(&args.file, &args.approval, key, trace_dir)?;
+    if !args.confirm {
+        println!(
+            "Simulation : envoi de {} à {} via {}:{}",
+            args.file.display(),
+            to,
+            config.host,
+            config.port
+        );
+        record_send_status(trace_dir, "simulation", to, &args.file)?;
+        return Ok(0);
+    }
+
+    let id = args
+        .file
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| CliError::invalid_input("deliverable name must be valid UTF-8"))?;
+    let mut bytes = Vec::new();
+    spool
+        .reopen()
+        .and_then(|mut file| file.read_to_end(&mut bytes))
+        .map_err(|_| {
+            CliError::execution("approved spool could not be read; no delivery performed")
+        })?;
+    approval.ensure_sendable(id, &bytes, key).map_err(|_| {
+        CliError::execution("deliverable approval is no longer valid; no delivery performed")
+    })?;
+
+    if mailer.send(config, to, id, &bytes).is_err() {
+        record_send_status(trace_dir, "échec", to, &args.file)?;
+        return Err(CliError::execution(
+            "SMTP delivery failed; approval was not consumed",
+        ));
+    }
+    reservation.commit();
+    record_send_status(trace_dir, "envoyé", to, &args.file)?;
+    Ok(0)
+}
+
+fn record_send_status(
+    trace_dir: &Path,
+    status: &str,
+    to: &str,
+    file: &Path,
+) -> Result<(), CliError> {
+    let recipient_ref = deliverable_hash(to.as_bytes());
+    let trace = serde_json::json!({
+        "event": "email_delivery",
+        "timestamp": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
+        "status": status,
+        "recipient_ref": recipient_ref,
+        "deliverable": file.file_name().and_then(|name| name.to_str()).unwrap_or("unknown"),
+    });
+    let line = serde_json::to_vec(&trace)
+        .map_err(|_| CliError::execution("failed to serialize delivery trace"))?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let path = trace_dir.join(trace_file_name(
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default(),
+        &recipient_ref,
+    ));
+    let mut trace_file = options
+        .open(&path)
+        .map_err(|_| CliError::execution("failed to create delivery status trace"))?;
+    trace_file
+        .write_all(&line)
+        .and_then(|()| trace_file.write_all(b"\n"))
+        .map_err(|_| CliError::execution("failed to write delivery status trace"))
+}
+
 fn write_handoff(output: &mut impl Write, content: &mut impl Read) -> std::io::Result<()> {
     // shortcut: stdout locks are process-local; callers must serialize deliver processes sharing a pipe.
     std::io::copy(content, output)?;
@@ -65,7 +365,14 @@ fn validate_and_record(
     approval_file: &Path,
     key: &ApprovalKey,
     trace_dir: &Path,
-) -> Result<(tempfile::NamedTempFile, ApprovalReservation), CliError> {
+) -> Result<
+    (
+        tempfile::NamedTempFile,
+        ApprovalReservation,
+        DeliverableApproval,
+    ),
+    CliError,
+> {
     let mut source = std::fs::File::open(file).map_err(|e| {
         CliError::execution(format!("deliverable unreadable {}: {e}", file.display()))
     })?;
@@ -173,7 +480,7 @@ fn validate_and_record(
             ))
         )));
     }
-    Ok((spool, reservation))
+    Ok((spool, reservation, approval))
 }
 
 #[derive(Debug)]
@@ -313,7 +620,7 @@ mod tests {
         std::fs::write(&file, bytes).unwrap();
         std::fs::write(&approval, signed("rapport.html", bytes, &key)).unwrap();
 
-        let (spool, reservation) = validate_and_record(&file, &approval, &key, &traces).unwrap();
+        let (spool, reservation, _) = validate_and_record(&file, &approval, &key, &traces).unwrap();
         assert_eq!(std::fs::read(spool.path()).unwrap(), bytes);
         let mut content = spool.reopen().unwrap();
         let mut output = Vec::new();
@@ -421,12 +728,13 @@ mod tests {
         let bytes = b"rapport";
         std::fs::write(&file, bytes).unwrap();
         std::fs::write(&approval, signed("rapport.html", bytes, &key)).unwrap();
-        let (_spool, reservation) = validate_and_record(&file, &approval, &key, &traces).unwrap();
+        let (_spool, reservation, _) =
+            validate_and_record(&file, &approval, &key, &traces).unwrap();
         let mut content = std::io::Cursor::new(bytes);
         assert!(write_handoff(&mut FlushFails, &mut content).is_err());
         drop(reservation);
 
-        let (retry_spool, retry_reservation) =
+        let (retry_spool, retry_reservation, _) =
             validate_and_record(&file, &approval, &key, &traces).unwrap();
         assert_eq!(std::fs::read(retry_spool.path()).unwrap(), bytes);
         drop(retry_reservation);
@@ -438,6 +746,240 @@ mod tests {
             trace_file_name(0, "approval-a"),
             trace_file_name(0, "approval-b")
         );
+    }
+
+    struct FakeMailer {
+        calls: std::cell::Cell<usize>,
+        sent: std::cell::RefCell<Vec<u8>>,
+        fail: bool,
+    }
+
+    impl Mailer for FakeMailer {
+        fn send(
+            &self,
+            _config: &SmtpConfig,
+            _to: &str,
+            _filename: &str,
+            content: &[u8],
+        ) -> Result<(), MailerError> {
+            self.calls.set(self.calls.get() + 1);
+            self.sent.borrow_mut().extend_from_slice(content);
+            if self.fail {
+                Err(MailerError)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    fn smtp_config() -> SmtpConfig {
+        SmtpConfig {
+            host: "smtp.example.test".into(),
+            port: 587,
+            username: "agent@example.test".into(),
+            password: "secret-mail-password".into(),
+            from: "sender@example.test".into(),
+        }
+    }
+
+    fn fake_mailer(fail: bool) -> FakeMailer {
+        FakeMailer {
+            calls: std::cell::Cell::new(0),
+            sent: std::cell::RefCell::new(Vec::new()),
+            fail,
+        }
+    }
+
+    fn send_args(file: PathBuf, approval: PathBuf, confirm: bool) -> DeliverArgs {
+        DeliverArgs {
+            file,
+            approval,
+            send: true,
+            to: Some("client@example.test".into()),
+            confirm,
+        }
+    }
+
+    #[test]
+    fn simulation_does_not_send_or_consume_the_approval() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = ApprovalKey::new(vec![7; 32]);
+        let file = dir.path().join("rapport.html");
+        let approval = dir.path().join("approval.json");
+        let traces = dir.path().join("traces");
+        let bytes = b"rapport approuve";
+        std::fs::write(&file, bytes).unwrap();
+        std::fs::write(&approval, signed("rapport.html", bytes, &key)).unwrap();
+        let mailer = fake_mailer(false);
+
+        send_email(
+            &send_args(file.clone(), approval.clone(), false),
+            &key,
+            &traces,
+            &smtp_config(),
+            &mailer,
+            "client@example.test",
+        )
+        .unwrap();
+
+        assert_eq!(mailer.calls.get(), 0);
+        assert!(mailer.sent.borrow().is_empty());
+        assert!(validate_and_record(&file, &approval, &key, &traces).is_ok());
+        let status = std::fs::read_dir(&traces)
+            .unwrap()
+            .flatten()
+            .find_map(|entry| {
+                let bytes = std::fs::read(entry.path()).ok()?;
+                let trace: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+                (trace["event"] == "email_delivery").then_some(trace)
+            })
+            .unwrap();
+        assert_eq!(status["status"], "simulation");
+        assert!(status["recipient_ref"].as_str().is_some());
+        assert!(!status.to_string().contains("client@example.test"));
+    }
+
+    #[test]
+    fn confirm_sends_the_spooled_approved_bytes_once_and_consumes_approval() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = ApprovalKey::new(vec![7; 32]);
+        let file = dir.path().join("rapport.html");
+        let approval = dir.path().join("approval.json");
+        let traces = dir.path().join("traces");
+        let bytes = b"rapport approuve";
+        std::fs::write(&file, bytes).unwrap();
+        std::fs::write(&approval, signed("rapport.html", bytes, &key)).unwrap();
+        let mailer = fake_mailer(false);
+
+        send_email(
+            &send_args(file.clone(), approval.clone(), true),
+            &key,
+            &traces,
+            &smtp_config(),
+            &mailer,
+            "client@example.test",
+        )
+        .unwrap();
+
+        assert_eq!(mailer.calls.get(), 1);
+        assert_eq!(&*mailer.sent.borrow(), bytes);
+        assert!(validate_and_record(&file, &approval, &key, &traces)
+            .unwrap_err()
+            .to_string()
+            .contains("already used"));
+    }
+
+    #[test]
+    fn mail_failure_does_not_consume_approval_or_expose_the_secret() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = ApprovalKey::new(vec![7; 32]);
+        let file = dir.path().join("rapport.html");
+        let approval = dir.path().join("approval.json");
+        let traces = dir.path().join("traces");
+        let bytes = b"rapport approuve";
+        std::fs::write(&file, bytes).unwrap();
+        std::fs::write(&approval, signed("rapport.html", bytes, &key)).unwrap();
+        let mailer = fake_mailer(true);
+        let error = send_email(
+            &send_args(file.clone(), approval.clone(), true),
+            &key,
+            &traces,
+            &smtp_config(),
+            &mailer,
+            "client@example.test",
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert_eq!(mailer.calls.get(), 1);
+        assert!(!error.contains("secret-mail-password"));
+        assert!(validate_and_record(&file, &approval, &key, &traces).is_ok());
+        let trace_text = std::fs::read_dir(&traces)
+            .unwrap()
+            .flatten()
+            .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+            .collect::<String>();
+        assert!(trace_text.contains("échec"));
+        assert!(!trace_text.contains("secret-mail-password"));
+        assert!(!trace_text.contains("client@example.test"));
+    }
+
+    #[test]
+    fn recipient_rejects_crlf_and_multiple_addresses() {
+        assert!(validate_recipient("client@example.test\r\nBcc: attacker@example.test").is_err());
+        assert!(validate_recipient("one@example.test,two@example.test").is_err());
+    }
+
+    #[test]
+    fn invalid_or_changed_deliverables_never_reach_the_mailer() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = ApprovalKey::new(vec![7; 32]);
+        let file = dir.path().join("rapport.html");
+        let approval = dir.path().join("approval.json");
+        let traces = dir.path().join("traces");
+        std::fs::write(&file, b"version modifiee").unwrap();
+        std::fs::write(
+            &approval,
+            signed("rapport.html", b"version approuvee", &key),
+        )
+        .unwrap();
+        let mailer = fake_mailer(false);
+        let error = send_email(
+            &send_args(file.clone(), approval.clone(), true),
+            &key,
+            &traces,
+            &smtp_config(),
+            &mailer,
+            "client@example.test",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("not approved"));
+        assert_eq!(mailer.calls.get(), 0);
+
+        std::fs::write(&file, b"version approuvee").unwrap();
+        let result = send_email(
+            &send_args(file, approval, true),
+            &key,
+            &traces,
+            &smtp_config(),
+            &mailer,
+            "client@example.test",
+        );
+        assert!(result.is_ok());
+        assert_eq!(mailer.calls.get(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn smtp_config_file_must_not_be_readable_by_others() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("smtp.json");
+        std::fs::write(
+            &path,
+            br#"{"host":"smtp.example.test","port":587,"username":"user","password":"secret-mail-password","from":"sender@example.test"}"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let error = SmtpConfig::from_file(&path).err().unwrap().to_string();
+        assert!(error.contains("mode 0600"));
+        assert!(!error.contains("secret-mail-password"));
+    }
+
+    #[test]
+    fn missing_smtp_configuration_fails_without_echoing_a_secret() {
+        let error = SmtpConfig::from_values(
+            None,
+            Some("587".into()),
+            Some("user".into()),
+            Some("secret-mail-password".into()),
+            Some("sender@example.test".into()),
+        )
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(error.contains("SMTP is not configured"));
+        assert!(!error.contains("secret-mail-password"));
     }
 
     #[test]

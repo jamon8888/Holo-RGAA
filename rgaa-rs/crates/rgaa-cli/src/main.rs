@@ -6,6 +6,15 @@ use rgaa_cli::commands::{AuditCommand, ExportCommand};
 use rgaa_cli::CliError;
 use std::path::PathBuf;
 
+const SMTP_ENV_VARS: [&str; 6] = [
+    "RGAA_SMTP_CONFIG",
+    "RGAA_SMTP_HOST",
+    "RGAA_SMTP_PORT",
+    "RGAA_SMTP_USER",
+    "RGAA_SMTP_PASSWORD",
+    "RGAA_SMTP_FROM",
+];
+
 #[derive(Debug, Parser)]
 #[command(name = "rgaa", version, about = "RGAA accessibility audit CLI")]
 struct Cli {
@@ -81,6 +90,10 @@ enum Action {
 
 #[tokio::main]
 async fn main() {
+    let smtp_environment: Vec<_> = SMTP_ENV_VARS
+        .into_iter()
+        .map(|name| (name, std::env::var_os(name)))
+        .collect();
     // A project `.env` is not trusted to select the reviewer's signing key.
     let delivery_key_file = trusted_delivery_key_file(
         std::env::var_os("RGAA_APPROVAL_KEY_FILE"),
@@ -97,6 +110,14 @@ async fn main() {
     // overrides a variable already set.
     if let Some(dir) = rgaa_license::LicenseCache::default_dir() {
         let _ = dotenvy::from_path(dir.join(".env"));
+    }
+    // SMTP secrets are accepted from the actual process environment or a
+    // separately permission-checked config file, never from a dotenv file.
+    for (name, value) in smtp_environment {
+        match value {
+            Some(value) => std::env::set_var(name, value),
+            None => std::env::remove_var(name),
+        }
     }
 
     let cli = Cli::parse();

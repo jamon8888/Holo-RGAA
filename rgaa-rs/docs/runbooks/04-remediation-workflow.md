@@ -147,7 +147,7 @@ reviewer keeps the token and uses it in the approval step.
 
 For a client-facing file, obtain a signed `DeliverableApproval` JSON from the
 human reviewer, covering the file's exact bytes and its basename as the
-deliverable ID. Keep the JSON in a private file and run:
+deliverable ID. Keep the JSON in a private file and run the local handoff:
 
 ```bash
 rgaa deliver --file ./rapport.html --approval ./rapport.approval.json
@@ -157,16 +157,40 @@ The command uses `RGAA_APPROVAL_KEY_FILE` from the process environment (project
 `.env` values cannot choose the reviewer's key), or the user's default key. It
 verifies the signature, basename and content fingerprint, reserves the
 approval for one send, then writes a private timestamped JSON-lines trace under
-`logs/deliveries/` before copying the approved bytes to stdout. The trace has a
-non-identifying reference to the signed approval instead of the reviewer's
-personal account and records authorization, not proof that stdout completed.
-The approval becomes single-use after stdout is flushed; a reported write error
-releases the reservation. Any missing, invalid, refused, replayed, wrong-file
-or stale approval fails before output. This is a local handoff point only: it
-performs no network or email delivery. A future F-COM-3 sender can be connected
-after this gate and trace succeed. The exact file is copied to a private
-temporary spool before hashing and delivery, so memory use is bounded while
-temporary disk use grows with the file size.
+`logs/deliveries/` before copying the approved bytes to stdout. The approval
+becomes single-use after stdout is flushed; a reported write error releases the
+reservation.
+
+To prepare an e-mail, configure SMTP using either `RGAA_SMTP_HOST`,
+`RGAA_SMTP_PORT`, `RGAA_SMTP_USER`, `RGAA_SMTP_PASSWORD` and `RGAA_SMTP_FROM`
+in the process environment, or a JSON file selected by `RGAA_SMTP_CONFIG` with
+these fields:
+
+```json
+{"host":"smtp.example.test","port":587,"username":"user","password":"<secret>","from":"sender@example.test"}
+```
+
+On Unix, make the configuration file private (`chmod 600 smtp.json`). Preview
+the recipient and attachment without sending:
+
+```bash
+rgaa deliver --file ./rapport.html --approval ./rapport.approval.json --send --to client@example.test
+```
+
+Only add `--confirm` to send the message:
+
+```bash
+rgaa deliver --file ./rapport.html --approval ./rapport.approval.json --send --to client@example.test --confirm
+```
+
+The mailer rechecks the signature against the bytes read from the private spool
+immediately before SMTP submission. The status trace records `simulation`,
+`envoyé` or `échec` and a hashed recipient reference; it never records SMTP
+credentials. A successful SMTP submission consumes the approval. Simulation or
+SMTP failure releases it. SMTP failure is closed: there is no queue or retry,
+and Holo does not manage DKIM/SPF. The attachment is loaded into memory to build
+the e-mail; spool creation itself uses temporary disk proportional to the file
+size.
 
 ### State: `not_required`
 

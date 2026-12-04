@@ -94,7 +94,8 @@ pub fn denial_error_data(denial: &Denial) -> ErrorData {
     )
 }
 
-pub(crate) fn tool_denial_error_data(tool: &str, denial: &Denial) -> ErrorData {
+/// A refusal error that identifies the MCP tool that was denied.
+pub fn denial_error_data_for_tool(tool: &str, denial: &Denial) -> ErrorData {
     ErrorData::new(
         ErrorCode(denial.jsonrpc_code()),
         format!("tool `{tool}`: {}", denial.error),

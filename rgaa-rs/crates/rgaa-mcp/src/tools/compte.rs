@@ -7,7 +7,7 @@ const MAX_IMPORT_ROWS: usize = 1_000;
 
 fn compte_configuration_error() -> McpFailure {
     McpFailure::unsupported(
-        "Compte instance is not configured; set RGAA_COMPTE_BASE_URL and RGAA_COMPTE_API_KEY",
+        "compte instance is not configured; set RGAA_COMPTE_BASE_URL and RGAA_COMPTE_API_KEY",
     )
 }
 
@@ -243,7 +243,7 @@ async fn compte_request_to(
     path: &str,
     body: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, McpFailure> {
-    if key.is_empty() {
+    if key.trim().is_empty() {
         return Err(compte_configuration_error());
     }
     let mut base = parse_compte_base_url(base)?;
@@ -297,8 +297,7 @@ fn redact_secret(value: &mut serde_json::Value, secret: &str) {
 }
 
 fn parse_compte_base_url(value: &str) -> Result<reqwest::Url, McpFailure> {
-    let base = reqwest::Url::parse(value)
-        .map_err(|_| McpFailure::invalid("Compte base URL must use http or https"))?;
+    let base = reqwest::Url::parse(value).map_err(|_| compte_configuration_error())?;
     if !matches!(base.scheme(), "http" | "https")
         || base.host_str().is_none()
         || !base.username().is_empty()
@@ -306,9 +305,7 @@ fn parse_compte_base_url(value: &str) -> Result<reqwest::Url, McpFailure> {
         || base.query().is_some()
         || base.fragment().is_some()
     {
-        return Err(McpFailure::invalid(
-            "Compte base URL must use http or https without credentials",
-        ));
+        return Err(compte_configuration_error());
     }
     Ok(base)
 }
@@ -398,19 +395,33 @@ mod tests {
 
     #[tokio::test]
     async fn missing_account_configuration_is_not_reported_as_invalid_input() {
-        let error = compte_request_to(
-            "http://127.0.0.1:1",
-            "",
-            reqwest::Method::GET,
-            "/v1/comptes?limit=5&offset=0",
-            None,
-        )
-        .await
-        .expect_err("missing API key is a configuration error");
+        for key in ["", "   "] {
+            let error = compte_request_to(
+                "http://127.0.0.1:1",
+                key,
+                reqwest::Method::GET,
+                "/v1/comptes?limit=5&offset=0",
+                None,
+            )
+            .await
+            .expect_err("missing API key is a configuration error");
 
-        assert_eq!(error.code(), "UNSUPPORTED_CONFIGURATION");
-        assert!(format!("{error:?}").contains("RGAA_COMPTE_BASE_URL"));
-        assert!(format!("{error:?}").contains("RGAA_COMPTE_API_KEY"));
+            assert_eq!(error.code(), "UNSUPPORTED_CONFIGURATION");
+            assert!(format!("{error:?}").contains("RGAA_COMPTE_BASE_URL"));
+            assert!(format!("{error:?}").contains("RGAA_COMPTE_API_KEY"));
+            assert!(format!("{error:?}").contains("compte instance"));
+        }
+    }
+
+    #[test]
+    fn invalid_account_base_urls_are_configuration_errors() {
+        for base in ["", "not a url", "file:///tmp/api"] {
+            let error = parse_compte_base_url(base).expect_err("invalid configuration");
+            assert_eq!(error.code(), "UNSUPPORTED_CONFIGURATION");
+            assert!(format!("{error:?}").contains("RGAA_COMPTE_BASE_URL"));
+            assert!(format!("{error:?}").contains("RGAA_COMPTE_API_KEY"));
+            assert!(format!("{error:?}").contains("compte instance"));
+        }
     }
 
     #[test]

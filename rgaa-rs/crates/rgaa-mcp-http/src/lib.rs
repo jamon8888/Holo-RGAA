@@ -19,8 +19,8 @@ use std::time::Duration;
 use tower_http::cors::{AllowHeaders, CorsLayer};
 
 pub use rgaa_license::LicenseGate;
-use rgaa_mcp::LicenseOutcome;
 pub use rgaa_mcp::ToolServer;
+use rgaa_mcp::{denial_error_data_for_tool, LicenseOutcome};
 
 /// Shared server state: the tool server plus a progress event bus for SSE.
 #[derive(Clone)]
@@ -363,7 +363,11 @@ fn rpc_err(id: Option<Value>, code: i32, message: impl Into<String>) -> Value {
 }
 
 fn error_data_to_rpc(id: Option<Value>, error: ErrorData) -> Value {
-    rpc_err(id, error.code.0, error.message.as_ref())
+    let mut response = rpc_err(id, error.code.0, error.message.as_ref());
+    if let Some(data) = error.data {
+        response["error"]["data"] = data;
+    }
+    response
 }
 
 async fn jsonrpc(State(state): State<AppState>, headers: HeaderMap, body: String) -> Response {
@@ -420,10 +424,12 @@ async fn jsonrpc(State(state): State<AppState>, headers: HeaderMap, body: String
                 rgaa_mcp::capture_license_outcome(call_tool(&state.server, params)).await;
             let _ = state.events.send(ProgressEvent {
                 event: "tool_completed",
-                tool: tool_name,
+                tool: tool_name.clone(),
             });
             match licence {
-                Some(LicenseOutcome::Denied(denial)) => return denial_response(id, &denial),
+                Some(LicenseOutcome::Denied(denial)) => {
+                    return denial_response(id, &tool_name, &denial);
+                }
                 Some(LicenseOutcome::Admitted(admission)) => {
                     let envelope = match outcome {
                         Ok(result) => rpc_ok(id, result),
@@ -445,11 +451,10 @@ async fn jsonrpc(State(state): State<AppState>, headers: HeaderMap, body: String
 }
 
 /// A licence refusal over HTTP: the denial's status (401/402/429) and headers
-/// (`Retry-After` on quota), with a JSON-RPC envelope whose `error` is
-/// [`rgaa_license::Denial::jsonrpc_error`].
-fn denial_response(id: Option<Value>, denial: &rgaa_license::Denial) -> Response {
+/// (`Retry-After` on quota), with a JSON-RPC error that names the denied tool.
+fn denial_response(id: Option<Value>, tool: &str, denial: &rgaa_license::Denial) -> Response {
     let status = StatusCode::from_u16(denial.http_status()).unwrap_or(StatusCode::PAYMENT_REQUIRED);
-    let envelope = json!({"jsonrpc": "2.0", "id": id, "error": denial.jsonrpc_error()});
+    let envelope = error_data_to_rpc(id, denial_error_data_for_tool(tool, denial));
     let mut response = (status, Json(envelope)).into_response();
     append_headers(&mut response, denial.headers());
     response
@@ -1132,5 +1137,23 @@ mod auth_tests {
         assert!(!is_loopback("192.168.1.10"));
         // Not an IP literal: warn rather than assume.
         assert!(!is_loopback("localhost"));
+    }
+}
+
+#[cfg(test)]
+mod rpc_error_tests {
+    #[test]
+    fn http_error_conversion_preserves_configuration_code() {
+        let error = rgaa_mcp::McpFailure::unsupported(
+            "compte instance is not configured; set RGAA_COMPTE_BASE_URL and RGAA_COMPTE_API_KEY",
+        )
+        .into_error_data();
+        let response = super::error_data_to_rpc(Some(serde_json::json!(7)), error);
+
+        assert_eq!(response["id"], 7);
+        assert_eq!(
+            response["error"]["data"]["code"],
+            "UNSUPPORTED_CONFIGURATION"
+        );
     }
 }

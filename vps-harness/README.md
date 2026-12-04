@@ -40,10 +40,13 @@ Run from this source tree with `bin/agent-harness <command>` or
 * `doctor` checks basemind 0.34.0, Orca >= 1.4.263 and the six CLIs. An absent
   optional CLI is `not_installed` and never fails the doctor.
 * `bootstrap --check` performs no writes. `--apply` merges only the managed
-  entry, writes a timestamped backup before each write, and re-verifies.
+  entry, backs up recognized non-secret configs before each write, and re-verifies.
   JSON/JSONC configs are re-serialized when a change is needed (so JSONC
-  comments are normalized); the untouched original is always kept in the
-  backup, and an already-correct config is never rewritten.
+  comments are normalized); an already-correct config is never rewritten.
+  Backup exclusion checks known filenames and setting names for API keys,
+  tokens, passwords, secrets, credentials, authorization, private keys,
+  license keys, and approval keys. This is a heuristic: do not store secrets in
+  managed configs, since an unrecognized secret format can still be backed up.
 * `setup --root` is read-only and fails closed when the repo is not a git
   worktree, basemind lacks the full tool set, or the index is empty.
 * `self-test` reports `unsupported` (non-zero) unless an actual live prover

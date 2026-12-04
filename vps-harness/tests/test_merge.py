@@ -176,6 +176,33 @@ command = "npx"
 
 
 class SafeWriteTests(TempEnvTestCase):
+    def test_known_private_key_fields_are_not_backed_up(self):
+        for field in ("Authorization", "private_key", "privateKey", "SSH_PRIVATE_KEY"):
+            with self.subTest(field=field):
+                path = self.root / "config.json"
+                path.write_text(f'{{"{field}":"FAKE-KEY-DO-NOT-USE"}}\n')
+                self.assertIsNone(backup_and_write(path, '{"updated":true}\n'))
+                path.unlink()
+
+    def test_backup_uses_the_scanned_snapshot_and_keeps_private_mode(self):
+        path = self.root / "config.json"
+        original = '{"theme":"dark"}\n'
+        path.write_text(original)
+        read_bytes = Path.read_bytes
+
+        def replace_after_scan(target, *args, **kwargs):
+            result = read_bytes(target, *args, **kwargs)
+            if target == path:
+                path.write_text('{"RGAA_LLM_API_KEY":"FAKE-KEY-DO-NOT-USE"}\n')
+            return result
+
+        with mock.patch.object(Path, "read_bytes", replace_after_scan):
+            backup = backup_and_write(path, '{"updated":true}\n')
+
+        self.assertIsNotNone(backup)
+        self.assertEqual(Path(backup).read_text(), original)
+        self.assertEqual(Path(backup).stat().st_mode & 0o777, 0o600)
+
     def test_secret_bearing_config_is_not_backed_up(self):
         path = self.root / "config.json"
         path.write_text('{"env":{"RGAA_LLM_API_KEY":"fake-placeholder"}}\n')

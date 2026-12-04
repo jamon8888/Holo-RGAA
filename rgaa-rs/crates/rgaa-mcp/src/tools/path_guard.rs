@@ -71,10 +71,37 @@ pub(crate) fn directory_path(path: &str) -> Result<PathBuf, crate::server::McpFa
             .collect::<Vec<_>>(),
         None => Vec::new(),
     };
-    let candidate = Path::new(path).canonicalize().map_err(|error| {
+    let supplied = Path::new(path);
+    let unresolved = if supplied.is_absolute() {
+        supplied.to_path_buf()
+    } else {
+        allowed
+            .first()
+            .map(|root| root.join(supplied))
+            .ok_or_else(|| crate::server::McpFailure::invalid("no output directory is allowed"))?
+    };
+    let mut ancestor = unresolved.as_path();
+    let mut missing = Vec::new();
+    while !ancestor.exists() {
+        missing.push(
+            ancestor
+                .file_name()
+                .ok_or_else(|| crate::server::McpFailure::invalid("invalid output directory"))?
+                .to_os_string(),
+        );
+        ancestor = ancestor
+            .parent()
+            .ok_or_else(|| crate::server::McpFailure::invalid("invalid output directory"))?;
+    }
+    let mut candidate = ancestor.canonicalize().map_err(|error| {
         crate::server::McpFailure::invalid(format!("output directory {path:?}: {error}"))
     })?;
-    if !candidate.is_dir() || !allowed.iter().any(|root| candidate.starts_with(root)) {
+    for part in missing.into_iter().rev() {
+        candidate.push(part);
+    }
+    if !allowed.iter().any(|root| candidate.starts_with(root))
+        || (unresolved.exists() && !candidate.is_dir())
+    {
         return Err(crate::server::McpFailure::invalid(format!(
             "output directory {path:?} resolves outside the configured output directory"
         )));
@@ -114,9 +141,13 @@ fn output_file_path_within(path: &str, root: &Path) -> Result<PathBuf, crate::se
             .ok_or_else(|| crate::server::McpFailure::invalid("output file name is required"))?,
     );
     let existing_target_is_outside = match std::fs::symlink_metadata(&resolved) {
-        Ok(_) => !resolved
-            .canonicalize()
-            .is_ok_and(|file| file.starts_with(root)),
+        Ok(metadata) => {
+            metadata.file_type().is_symlink()
+                || has_multiple_links(&metadata)
+                || !resolved
+                    .canonicalize()
+                    .is_ok_and(|file| file.starts_with(root))
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Err(_) => true,
     };
@@ -126,6 +157,23 @@ fn output_file_path_within(path: &str, root: &Path) -> Result<PathBuf, crate::se
         )));
     }
     Ok(resolved)
+}
+
+#[cfg(unix)]
+fn has_multiple_links(metadata: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    metadata.nlink() > 1
+}
+
+#[cfg(windows)]
+fn has_multiple_links(metadata: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    metadata.number_of_links() > 1
+}
+
+#[cfg(not(any(unix, windows)))]
+fn has_multiple_links(_: &std::fs::Metadata) -> bool {
+    false
 }
 
 fn file_path_under(path: &str, variable: &str) -> Result<PathBuf, crate::server::McpFailure> {
@@ -164,7 +212,7 @@ fn file_path_within(path: &str, allowed: &[PathBuf]) -> Result<PathBuf, crate::s
     }
     let metadata = std::fs::metadata(&resolved)
         .map_err(|error| crate::server::McpFailure::invalid(error.to_string()))?;
-    if !metadata.is_file() || metadata.len() > MAX_DOCUMENT_BYTES {
+    if !metadata.is_file() || has_multiple_links(&metadata) || metadata.len() > MAX_DOCUMENT_BYTES {
         return Err(crate::server::McpFailure::invalid(format!(
             "file {path:?} is not a regular file under {MAX_DOCUMENT_BYTES} bytes"
         )));
@@ -188,7 +236,11 @@ mod tests {
         let huge = root.join("large.html");
         std::fs::write(&huge, vec![b'x'; MAX_DOCUMENT_BYTES as usize + 1]).unwrap();
         let allowed = vec![root.canonicalize().unwrap()];
-        assert!(file_path_within("../outside/outside.html", &allowed).is_err());
+        let traversal = format!(
+            "../{}/outside.html",
+            outside.file_name().unwrap().to_string_lossy()
+        );
+        assert!(file_path_within(&traversal, &allowed).is_err());
         assert!(document_path_within("large.html", &allowed).is_err());
         std::fs::write(root.join("unsupported.pdf"), b"x").unwrap();
         assert!(document_path_within("unsupported.pdf", &allowed).is_err());
@@ -198,12 +250,25 @@ mod tests {
             &"x".repeat(MAX_DOCUMENT_BYTES as usize + 1)
         )
         .is_err());
-        assert!(output_file_path_within("../outside/result.png", &allowed[0]).is_err());
+        let traversal = format!(
+            "../{}/result.png",
+            outside.file_name().unwrap().to_string_lossy()
+        );
+        assert!(output_file_path_within(&traversal, &allowed[0]).is_err());
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(outside.join("outside.html"), root.join("linked.html"))
                 .unwrap();
             assert!(file_path_within("linked.html", &allowed).is_err());
+            std::fs::hard_link(outside.join("outside.html"), root.join("hard-linked.html"))
+                .unwrap();
+            assert!(file_path_within("hard-linked.html", &allowed).is_err());
+            std::fs::hard_link(
+                outside.join("outside.html"),
+                root.join("hard-linked-output.png"),
+            )
+            .unwrap();
+            assert!(output_file_path_within("hard-linked-output.png", &allowed[0]).is_err());
             std::os::unix::fs::symlink(&outside, root.join("output-link")).unwrap();
             assert!(output_file_path_within("output-link/result.png", &allowed[0]).is_err());
             std::os::unix::fs::symlink(
@@ -212,6 +277,15 @@ mod tests {
             )
             .unwrap();
             assert!(output_file_path_within("broken-output-link.png", &allowed[0]).is_err());
+        }
+        #[cfg(feature = "dev-explore")]
+        {
+            std::env::set_var("RGAA_OUTPUT_DIR", &root);
+            assert_eq!(
+                directory_path(&root.join("new/nested").to_string_lossy()).unwrap(),
+                root.join("new/nested")
+            );
+            std::env::remove_var("RGAA_OUTPUT_DIR");
         }
         let _ = std::fs::remove_dir_all(root);
         let _ = std::fs::remove_dir_all(outside);

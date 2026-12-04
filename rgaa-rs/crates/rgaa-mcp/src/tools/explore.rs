@@ -131,6 +131,26 @@ mod tests {
     }
 
     #[test]
+    fn public_conversion_reads_configured_binary_from_environment() {
+        let prior = std::env::var_os("RGAA_OBSCURA_BIN");
+        std::env::set_var("RGAA_OBSCURA_BIN", "/tmp/configured-obscura");
+        let options = ExploreRequest {
+            url: "https://example.com".to_owned(),
+            ..ExploreRequest::default()
+        }
+        .into_options()
+        .expect("configured binary");
+        assert_eq!(
+            options.executable_path,
+            PathBuf::from("/tmp/configured-obscura")
+        );
+        match prior {
+            Some(value) => std::env::set_var("RGAA_OBSCURA_BIN", value),
+            None => std::env::remove_var("RGAA_OBSCURA_BIN"),
+        }
+    }
+
+    #[test]
     fn rejects_bad_viewport_and_unknown_observation() {
         let base = || ExploreRequest {
             url: "https://example.com".to_owned(),

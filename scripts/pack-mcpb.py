@@ -6,6 +6,8 @@ import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import tarfile
+import re
+import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -79,8 +81,11 @@ def deterministic_mcpb(output, manifest, files):
             archive.writestr(item, entries[name])
 
 
-def manifest_for(windows):
+def manifest_for(windows, version):
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    cargo = (ROOT / "rgaa-rs/crates/rgaa-mcp/Cargo.toml").read_text(encoding="utf-8")
+    release_version = re.search(r'^version = "([^"]+)"', cargo, re.MULTILINE).group(1)
+    manifest["version"] = release_version if version == "latest" else version.removeprefix("v")
     manifest["server"]["entry_point"] = "bin/rgaa-mcp.exe" if windows else "bin/rgaa-mcp"
     return (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode()
 
@@ -112,7 +117,15 @@ def main():
         files = archive_members(release, windows)
         files.update(obscura_members(obscura, windows))
         args.output_dir.mkdir(parents=True, exist_ok=True)
-        deterministic_mcpb(output, manifest_for(windows), files)
+        with tempfile.NamedTemporaryFile(
+            dir=args.output_dir, prefix=f".{output.name}.", suffix=".tmp", delete=False
+        ) as temporary:
+            temporary_path = Path(temporary.name)
+        try:
+            deterministic_mcpb(temporary_path, manifest_for(windows, args.version), files)
+            temporary_path.replace(output)
+        finally:
+            temporary_path.unlink(missing_ok=True)
         print(f"packed {output}")
 
 

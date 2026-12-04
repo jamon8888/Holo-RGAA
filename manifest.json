@@ -21,7 +21,9 @@
         "RGAA_SOURCE_MAP_ROOTS": "${user_config.import_dir}",
         "RGAA_OUTPUT_DIR": "${user_config.output_dir}",
         "RGAA_LLM_PROVIDER": "${user_config.provider}",
-        "RGAA_LLM_API_KEY": "${user_config.api_key}"
+        "RGAA_LLM_API_KEY": "${user_config.api_key}",
+        "RGAA_LLM_MODEL": "${user_config.model}",
+        "RGAA_LLM_BASE_URL": "${user_config.base_url}"
       },
       "platform_overrides": {
         "win32": {
@@ -31,7 +33,9 @@
             "RGAA_SOURCE_MAP_ROOTS": "${user_config.import_dir}",
             "RGAA_OUTPUT_DIR": "${user_config.output_dir}",
             "RGAA_LLM_PROVIDER": "${user_config.provider}",
-            "RGAA_LLM_API_KEY": "${user_config.api_key}"
+            "RGAA_LLM_API_KEY": "${user_config.api_key}",
+            "RGAA_LLM_MODEL": "${user_config.model}",
+            "RGAA_LLM_BASE_URL": "${user_config.base_url}"
           }
         }
       }
@@ -54,7 +58,7 @@
       "type": "string",
       "title": "Fournisseur LLM",
       "description": "Identifiant du fournisseur compatible RGAA_LLM_PROVIDER.",
-      "default": "myia",
+      "default": "ollama",
       "required": true
     },
     "api_key": {
@@ -62,6 +66,18 @@
       "title": "Clé API du fournisseur",
       "description": "Laisser vide pour un fournisseur local sans clé.",
       "sensitive": true,
+      "required": false
+    },
+    "model": {
+      "type": "string",
+      "title": "Modèle LLM",
+      "description": "Modèle requis par le fournisseur choisi.",
+      "required": true
+    },
+    "base_url": {
+      "type": "string",
+      "title": "URL du fournisseur personnalisé",
+      "description": "Requise pour le fournisseur custom.",
       "required": false
     }
   },

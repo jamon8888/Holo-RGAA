@@ -41,12 +41,18 @@ For a client that spawns the server as a child process, configure one server:
 }
 ```
 
-In Claude Code, `rgaa-consultant` (marketplace id `rgaa-accessibility`) is the
-only plugin that declares this server. The `rgaa-compte` plugin declares a
-dependency on `rgaa-accessibility` in its manifest and has no `.mcp.json`;
-installing it from the same marketplace loads the shared engine and its
-`compte_*` tools. Configure `RGAA_COMPTE_BASE_URL` and
-`RGAA_COMPTE_API_KEY` for those tools. See the [official plugin dependency
+In the Holo Claude Code marketplace, `rgaa-consultant` (plugin id
+`rgaa-accessibility`) is the only plugin that declares this server.
+`rgaa-compte` and `acces-accessibility` depend on it and do not declare their
+own `.mcp.json`; installing either from this marketplace loads the shared
+engine. This also installs `rgaa-accessibility`'s audit skills, a compromise
+for reusing the existing base plugin instead of adding an engine-only package.
+Configure `RGAA_COMPTE_BASE_URL` and `RGAA_COMPTE_API_KEY` for the `compte_*`
+tools. Engine options `llm_api_key`, `license_key`, and `obscura_bin` are
+configured on `rgaa-accessibility`; values previously stored for
+`acces-accessibility` are not transferred automatically. The separate Codex
+plugin has its own `.mcp.json` referenced by `.codex-plugin/plugin.json`; Claude
+Code does not load that configuration. See the [official plugin dependency
 documentation](https://code.claude.com/docs/en/plugins/dependencies).
 
 ### HTTP transport

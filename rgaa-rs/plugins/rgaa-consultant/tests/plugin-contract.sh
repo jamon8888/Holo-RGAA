@@ -149,25 +149,36 @@ REPO_ROOT="$(cd "$PLUGIN_ROOT/../../.." && pwd)"
 SERVER_RS="$REPO_ROOT/rgaa-rs/crates/rgaa-mcp/src/server.rs"
 INSTALL_DOC="$REPO_ROOT/docs/rgaa-plugin-install.md"
 INTEGRATION_DOC="$REPO_ROOT/docs/plugin-integration.md"
-COMPTE_PLUGIN="$REPO_ROOT/rgaa-rs/plugins/rgaa-compte"
+MARKETPLACE="$REPO_ROOT/.claude-plugin/marketplace.json"
 
-# The domain plugins share one engine. Compte must load the MCP server declared
-# by the primary plugin through Claude Code's plugin dependency mechanism.
-if ! jq -e '.mcpServers["rgaa-mcp"].command == "rgaa-mcp"' "$PLUGIN_ROOT/.mcp.json" >/dev/null 2>&1; then
-  echo "❌ MCP ENGINE: rgaa-consultant must declare the rgaa-mcp server"
-  FAILURES=$((FAILURES + 1))
-fi
-if [[ -f "$COMPTE_PLUGIN/.mcp.json" ]]; then
-  echo "❌ MCP ENGINE: rgaa-compte duplicates the rgaa-mcp server declaration"
-  FAILURES=$((FAILURES + 1))
-fi
 engine_plugin=$(jq -r '.name' "$PLUGIN_ROOT/.claude-plugin/plugin.json")
-if ! jq -e --arg name "$engine_plugin" \
-  '(.dependencies // []) | any(if type == "string" then . == $name else .name == $name end)' \
-  "$COMPTE_PLUGIN/.claude-plugin/plugin.json" >/dev/null 2>&1; then
-  echo "❌ MCP ENGINE: rgaa-compte must depend on the engine plugin '$engine_plugin'"
+# Domain plugins share the engine declared by this base plugin.
+if ! jq -e '.mcpServers["rgaa-mcp"].command == "rgaa-mcp"' "$PLUGIN_ROOT/.mcp.json" >/dev/null 2>&1; then
+  echo "❌ MCP ENGINE: '$engine_plugin' must declare the rgaa-mcp server"
   FAILURES=$((FAILURES + 1))
 fi
+for dependent_id in rgaa-compte acces-accessibility; do
+  source=$(jq -r --arg name "$dependent_id" \
+    '.plugins[] | select(.name == $name) | .source // empty' "$MARKETPLACE")
+  if [[ -z $source ]]; then
+    echo "❌ MCP ENGINE: marketplace plugin '$dependent_id' was not found"
+    FAILURES=$((FAILURES + 1))
+    continue
+  fi
+  dependent_root="$REPO_ROOT/${source#./}"
+  dependent_manifest="$dependent_root/.claude-plugin/plugin.json"
+  dependent_name=$(jq -r '.name' "$dependent_manifest")
+  if jq -e '.mcpServers["rgaa-mcp"] != null' "$dependent_root/.mcp.json" >/dev/null 2>&1; then
+    echo "❌ MCP ENGINE: '$dependent_name' must not declare a second rgaa-mcp server"
+    FAILURES=$((FAILURES + 1))
+  fi
+  if ! jq -e --arg name "$engine_plugin" \
+    '(.dependencies // []) | any(if type == "string" then . == $name else .name == $name end)' \
+    "$dependent_manifest" >/dev/null 2>&1; then
+    echo "❌ MCP ENGINE: '$dependent_name' must depend on '$engine_plugin'"
+    FAILURES=$((FAILURES + 1))
+  fi
+done
 
 # Print a markdown file from the heading matching $2 up to the next heading of
 # the same or higher level.

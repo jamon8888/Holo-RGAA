@@ -1,6 +1,6 @@
 # Plugin Compte
 
-Plugin de domaine Compte sur le moteur `rgaa-mcp` partagé. Il dépend du plugin `rgaa-accessibility` (dossier `rgaa-consultant`), seul à déclarer le serveur MCP. Claude Code installe cette dépendance depuis le même marketplace ; les deux plugins partagent alors un seul processus moteur. Voir la [documentation officielle sur les dépendances de plugins](https://code.claude.com/docs/en/plugins/dependencies).
+Plugin de domaine Compte sur le moteur `rgaa-mcp` partagé. Il dépend du plugin `rgaa-accessibility` (dossier `rgaa-consultant`), seul à déclarer le serveur MCP. Claude Code installe cette dépendance depuis le même marketplace ; les deux plugins partagent alors un seul processus moteur. Installer Compte seul installe aussi les skills d'audit de `rgaa-accessibility` : c'est le compromis actuel. Un plugin socle dédié au moteur sans skills éviterait ces skills supplémentaires, mais ajouterait un paquet et un cycle de publication pour ce correctif ; on réutilise donc le plugin socle existant. Voir la [documentation officielle sur les dépendances de plugins](https://code.claude.com/docs/en/plugins/dependencies).
 
 Configurez `RGAA_COMPTE_BASE_URL` et `RGAA_COMPTE_API_KEY` vers l'API de l'agence ; le portefeuille et son état restent dans son instance Postgres.
 

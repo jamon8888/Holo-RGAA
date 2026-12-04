@@ -1,4 +1,4 @@
-# 0007 — Statut et périmètre du RGESN retenus pour les contrôles d'éco-conception
+# 0008 — Statut et périmètre du RGESN retenus pour les contrôles d'éco-conception
 
 - Statut : **brouillon, à compléter par une personne qualifiée** (ticket #610). Aucun contrôle RGESN, aucune
   référence légale ni aucun numéro de critère ne doit être écrit tant que ce document n'est pas rempli et accepté.

@@ -37,7 +37,7 @@ pub use proposals::*;
 /// finding.url = "https://example.test/page".into();
 /// finding.html = Some("<img src=\"hero.png\">".into());
 /// finding.description = Some("Image has no alternative text".into());
-/// finding.criterion_id = Some("1.1".into());
+/// finding.criterion_id = Some("1.1".parse().unwrap());
 /// finding.status = CriterionStatus::Fail;
 ///
 /// let issue = from_finding(&finding);

@@ -1,12 +1,13 @@
 use serde::{Deserialize, Serialize};
 
-use crate::EvidenceRef;
+use crate::{EvidenceRef, QualifiedId};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Finding {
     pub id: String,
     pub rule: String,
-    pub criterion_id: Option<String>,
+    #[serde(with = "finding_criterion_id_serde")]
+    pub criterion_id: Option<QualifiedId>,
     pub url: String,
     pub target: String,
     pub component_path: Option<String>,
@@ -28,6 +29,34 @@ pub struct Finding {
     /// yet resolvable. The criterion status is `NeedsReview`.
     #[serde(default)]
     pub previously_incomplete: bool,
+}
+
+mod finding_criterion_id_serde {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use crate::QualifiedId;
+
+    pub fn serialize<S: Serializer>(
+        value: &Option<QualifiedId>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        value
+            .as_ref()
+            .map(|id| {
+                if id.referential() == "rgaa" {
+                    id.id().to_owned()
+                } else {
+                    id.to_string()
+                }
+            })
+            .serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<QualifiedId>, D::Error> {
+        Option::<QualifiedId>::deserialize(deserializer)
+    }
 }
 
 impl Finding {
@@ -95,7 +124,14 @@ impl FindingFingerprint {
     pub fn from_finding(finding: &Finding) -> String {
         let mut hash = 0xcbf29ce484222325_u64;
         hash = hash_field(hash, Some(&finding.rule));
-        hash = hash_field(hash, finding.criterion_id.as_deref());
+        let criterion_id = finding.criterion_id.as_ref().map(|id| {
+            if id.referential() == "rgaa" {
+                id.id().to_owned()
+            } else {
+                id.to_string()
+            }
+        });
+        hash = hash_field(hash, criterion_id.as_deref());
         hash = hash_field(hash, Some(&finding.url));
         hash = hash_field(hash, Some(&finding.target));
         hash = hash_field(hash, finding.component_path.as_deref());
@@ -126,6 +162,35 @@ fn fnv_byte(hash: u64, byte: u8) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finding_criterion_id_keeps_the_legacy_wire_format() {
+        let mut finding = Finding::new("finding");
+        finding.criterion_id = Some("1.1.1".parse().unwrap());
+        let mut legacy: serde_json::Value = serde_json::to_value(&finding).unwrap();
+        legacy["criterion_id"] = serde_json::json!("1.1.1");
+        let finding: Finding = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&finding).unwrap(), legacy);
+        let mut canonical = serde_json::to_value(&finding).unwrap();
+        canonical["criterion_id"] = serde_json::json!("rgaa:1.1.1");
+        let finding = serde_json::from_value::<Finding>(canonical).unwrap();
+        assert_eq!(
+            serde_json::to_value(&finding).unwrap()["criterion_id"],
+            "1.1.1"
+        );
+
+        let mut finding = finding;
+        finding.criterion_id = Some("rgesn:test-1".parse().unwrap());
+        let encoded = serde_json::to_string(&finding).unwrap();
+        assert!(encoded.contains(r#""criterion_id":"rgesn:test-1""#));
+        let decoded: Finding = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded.criterion_id, finding.criterion_id);
+
+        let mut unknown = serde_json::to_value(finding).unwrap();
+        unknown["criterion_id"] = serde_json::json!("unknown:1");
+        let error = serde_json::from_value::<Finding>(unknown).unwrap_err();
+        assert!(error.to_string().contains("unknown referential prefix"));
+    }
 
     #[test]
     fn identical_findings_have_identical_fingerprints() {
@@ -179,9 +244,9 @@ mod tests {
     #[test]
     fn fingerprint_distinguishes_criteria_on_the_same_element() {
         let mut first = valid_finding();
-        first.criterion_id = Some("1.1".into());
+        first.criterion_id = Some("1.1".parse().unwrap());
         let mut second = first.clone();
-        second.criterion_id = Some("1.2".into());
+        second.criterion_id = Some("1.2".parse().unwrap());
 
         assert_ne!(
             FindingFingerprint::from_finding(&first),

@@ -237,7 +237,8 @@ fn findings_from_axe(
                 let mut finding =
                     Finding::new(format!("rgaa-{criterion_id}-{}-{node_index}", violation.id));
                 finding.rule = violation.id.clone();
-                finding.criterion_id = (criterion_id != "unmapped").then(|| criterion_id.clone());
+                finding.criterion_id = (criterion_id != "unmapped")
+                    .then(|| criterion_id.parse().expect("identifiant RGAA valide"));
                 finding.url = url.into();
                 finding.target = target;
                 finding.html = Some(node.html.clone());
@@ -4191,7 +4192,7 @@ mod tests {
             .find(|finding| finding.target == "#a")
             .expect("target preserved");
         assert_eq!(finding.html.as_deref(), Some("<img id=\"a\">"));
-        assert_eq!(finding.criterion_id.as_deref(), Some("1.1"));
+        assert_eq!(finding.criterion_id.as_ref().map(|id| id.id()), Some("1.1"));
         assert_eq!(finding.source, "axe-core");
         assert_eq!(finding.evidence, evidence);
     }
@@ -4228,7 +4229,8 @@ mod tests {
             let kept = findings
                 .iter()
                 .find(|finding| {
-                    finding.target == "#kept" && finding.criterion_id.as_deref() == Some("1.1")
+                    finding.target == "#kept"
+                        && finding.criterion_id.as_ref().map(|id| id.id()) == Some("1.1")
                 })
                 .expect("untouched finding is still reported");
             FindingFingerprint::from_finding(kept)

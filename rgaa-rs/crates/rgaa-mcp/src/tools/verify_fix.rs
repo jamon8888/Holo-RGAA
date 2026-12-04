@@ -231,8 +231,9 @@ fn attach(
         .map(|finding| {
             let cited = finding
                 .criterion_id
-                .as_deref()
-                .and_then(|id| citations.get(id))
+                .as_ref()
+                .filter(|id| id.referential() == "rgaa")
+                .and_then(|id| citations.get(id.id()))
                 .cloned()
                 .unwrap_or_default();
             VerifiedFindingDto {

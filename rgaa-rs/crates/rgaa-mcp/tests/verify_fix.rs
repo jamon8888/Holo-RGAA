@@ -123,7 +123,7 @@ fn finding(id: &str, target: &str, criterion: &str) -> Finding {
     f.rule = "image-alt".into();
     f.url = PAGE.into();
     f.target = target.into();
-    f.criterion_id = Some(criterion.into());
+    f.criterion_id = Some(criterion.parse().unwrap());
     f.status = CriterionStatus::Fail;
     f.evidence = reference_evidence();
     f

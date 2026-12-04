@@ -186,7 +186,7 @@ mod tests {
         let finding = |id: &str, criterion: &str, target: &str, evidence: Vec<_>| {
             let mut f = Finding::new(id);
             f.rule = "image-alt".into();
-            f.criterion_id = Some(criterion.into());
+            f.criterion_id = Some(criterion.parse().unwrap());
             f.url = "https://example.test".into();
             f.target = target.into();
             f.status = CriterionStatus::Fail;
@@ -246,7 +246,7 @@ mod tests {
         let on_same_element = |criterion: &str| {
             let mut f = Finding::new(format!("rgaa-{criterion}-image-alt-0"));
             f.rule = "image-alt".into();
-            f.criterion_id = Some(criterion.into());
+            f.criterion_id = Some(criterion.parse().unwrap());
             f.url = "https://example.test".into();
             f.target = "#img".into();
             f.status = CriterionStatus::Fail;
@@ -270,14 +270,14 @@ mod tests {
         assert_eq!(
             diff.resolved_findings
                 .iter()
-                .map(|f| f.criterion_id.as_deref())
+                .map(|f| f.criterion_id.as_ref().map(|id| id.id()))
                 .collect::<Vec<_>>(),
             vec![Some("1.1")]
         );
         assert_eq!(
             diff.unchanged
                 .iter()
-                .map(|f| f.criterion_id.as_deref())
+                .map(|f| f.criterion_id.as_ref().map(|id| id.id()))
                 .collect::<Vec<_>>(),
             vec![Some("1.2")]
         );

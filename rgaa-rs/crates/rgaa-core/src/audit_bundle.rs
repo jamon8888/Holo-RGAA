@@ -379,7 +379,12 @@ fn finding_from_violation(
     let id = format!("{page_id}-{}-{}", criterion.criterion_id, index);
     let mut finding = Finding::new(id);
     finding.rule = violation.rule_id.clone();
-    finding.criterion_id = Some(criterion.criterion_id.clone());
+    finding.criterion_id = Some(
+        criterion
+            .criterion_id
+            .parse()
+            .expect("catalogue RGAA valide"),
+    );
     finding.url = page_url.to_string();
     finding.target = format!("[data-rgaa-criterion=\"{}\"]", criterion.criterion_id);
     finding.status = criterion.status.clone();
@@ -395,15 +400,21 @@ mod tests {
 
     #[test]
     fn bundle_round_trips_and_defaults_to_schema_one() {
-        let bundle = AuditBundle::new("audit-1", "https://example.test", AuditConfig::default());
+        let mut bundle =
+            AuditBundle::new("audit-1", "https://example.test", AuditConfig::default());
+        let mut finding = Finding::new("finding-1");
+        finding.criterion_id = Some("1.1.1".parse().unwrap());
+        bundle.findings.push(finding);
         let json = serde_json::to_string(&bundle).unwrap();
-        let decoded: AuditBundle = serde_json::from_str(&json).unwrap();
+        let mut legacy_json: serde_json::Value = serde_json::from_str(&json).unwrap();
+        legacy_json["findings"][0]["criterion_id"] = serde_json::json!("1.1.1");
+        let decoded: AuditBundle = serde_json::from_value(legacy_json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), legacy_json);
 
         assert_eq!(decoded.schema_version, "1.0");
         assert_eq!(decoded.audit_id, "audit-1");
         assert_eq!(decoded.audit_complete, None);
 
-        let mut legacy_json: serde_json::Value = serde_json::from_str(&json).unwrap();
         legacy_json
             .as_object_mut()
             .unwrap()
@@ -592,7 +603,10 @@ mod tests {
         assert_eq!(bundle.pages[0].criteria.len(), 1);
         assert_eq!(bundle.findings.len(), 1);
         assert_eq!(bundle.findings[0].rule, "image-alt");
-        assert_eq!(bundle.findings[0].criterion_id.as_deref(), Some("1.1"));
+        assert_eq!(
+            bundle.findings[0].criterion_id.as_ref().map(|id| id.id()),
+            Some("1.1")
+        );
         assert_eq!(bundle.summary.passed, 100);
         assert_eq!(bundle.summary.failed, 5);
         assert_eq!(bundle.summary.needs_review, 0);

@@ -17,7 +17,7 @@ async fn second_bridge_starts_and_timed_out_bridge_releases_its_process_and_leas
     first.start_server().await.expect("first bridge starts");
     let first_port = first.server_port();
 
-    let second = ObscuraBridge::from_env()
+    let mut second = ObscuraBridge::from_env()
         .with_ephemeral_port()
         .expect("second ephemeral CDP port");
     let second_port = second.server_port();

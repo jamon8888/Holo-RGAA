@@ -97,6 +97,7 @@ Skills activate automatically when relevant — no need to invoke them directly.
 | `remediate` | Fix proposals needed for accessibility violations |
 | `verify` | Post-fix validation or re-audit requested |
 | `report` | Compliance documentation or export needed |
+| `onboarding` | Propose an agency offer catalogue draft from its website and supplied documents |
 | `guided-test` | Manual accessibility testing (keyboard, focus, contrast) |
 | `criteria` | A specific RGAA criterion needs looking up or explaining |
 | `contraste` | `/rgaa:contraste` — contrast proofs from plugin `contrast` (ratio, threshold, vignette, states) |

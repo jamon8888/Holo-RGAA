@@ -1,6 +1,6 @@
 //! Chargement et validation du catalogue d'offres d'une agence.
 
-use std::{collections::HashSet, fs::File, io::Read, path::Path};
+use std::{collections::HashSet, fmt, fs::File, io::Read, path::Path};
 
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -82,6 +82,116 @@ pub enum CatalogueError {
     Lecture(#[from] std::io::Error),
     #[error("catalogue TOML invalide: {0}")]
     Toml(#[from] toml::de::Error),
+}
+
+/// Provenance d'une offre dans le fichier compagnon `catalogue.provenance.toml`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProvenanceBrouillon {
+    sources: std::collections::HashMap<String, String>,
+}
+
+/// Rapport déterministe de vérification d'un brouillon.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RapportBrouillon {
+    pub offres: Vec<String>,
+    pub prix_absents: Vec<String>,
+    pub violations: Vec<String>,
+}
+
+impl RapportBrouillon {
+    /// Indique si le brouillon respecte les invariants du catalogue et du brouillon.
+    #[must_use]
+    pub fn est_valide(&self) -> bool {
+        self.violations.is_empty()
+    }
+}
+
+impl fmt::Display for RapportBrouillon {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "Offres ({}):", self.offres.len())?;
+        for offre in &self.offres {
+            writeln!(f, "- {offre}")?;
+        }
+        writeln!(f, "Prix absents ({}):", self.prix_absents.len())?;
+        for offre in &self.prix_absents {
+            writeln!(f, "- {offre}")?;
+        }
+        writeln!(f, "Violations ({}):", self.violations.len())?;
+        for violation in &self.violations {
+            writeln!(f, "- {violation}")?;
+        }
+        Ok(())
+    }
+}
+
+/// Charge et vérifie un brouillon et son fichier compagnon de provenance.
+///
+/// Le fichier de provenance utilise `[sources]` avec un identifiant d'offre par clé.
+/// Chaque valeur doit être une URL ou un nom de document source.
+///
+/// # Errors
+/// Renvoie une erreur si l'un des deux fichiers TOML est invalide ou trop volumineux.
+#[must_use = "handle draft verification report"]
+pub fn verifier_brouillon(
+    catalogue_toml: &str,
+    provenance_toml: &str,
+) -> Result<RapportBrouillon, CatalogueError> {
+    let catalogue = depuis_toml(catalogue_toml)?;
+    if provenance_toml.len() > MAX_CATALOGUE_BYTES {
+        return Err(CatalogueError::TropVolumineux);
+    }
+    let provenance: ProvenanceBrouillon = toml::from_str(provenance_toml)?;
+    let mut rapport = RapportBrouillon {
+        offres: Vec::with_capacity(catalogue.offres.len()),
+        prix_absents: Vec::new(),
+        violations: Vec::new(),
+    };
+
+    if let Err(violations) = validate(&catalogue) {
+        rapport.violations.extend(
+            violations
+                .into_iter()
+                .map(|violation| format!("catalogue: {violation:?}")),
+        );
+    }
+    for offre in &catalogue.offres {
+        rapport
+            .offres
+            .push(format!("{} — {}", offre.id, offre.intitule));
+        if offre.prix.is_none() {
+            rapport.prix_absents.push(offre.id.clone());
+        } else if !provenance
+            .sources
+            .get(&offre.id)
+            .is_some_and(|source| !source.trim().is_empty())
+        {
+            rapport
+                .violations
+                .push(format!("{}: prix présent sans source", offre.id));
+        }
+        if !provenance
+            .sources
+            .get(&offre.id)
+            .is_some_and(|source| !source.trim().is_empty())
+        {
+            rapport
+                .violations
+                .push(format!("{}: source absente", offre.id));
+        }
+        if offre.validation.is_some()
+            || offre
+                .prix
+                .as_ref()
+                .is_some_and(|prix| prix.validation.is_some())
+        {
+            rapport.violations.push(format!(
+                "{}: validation interdite dans un brouillon",
+                offre.id
+            ));
+        }
+    }
+    Ok(rapport)
 }
 
 /// Charge un catalogue TOML après contrôle de sa taille.
@@ -433,5 +543,76 @@ mod tests {
             depuis_toml(&contenu),
             Err(CatalogueError::TropVolumineux)
         ));
+    }
+
+    #[test]
+    fn brouillon_valide_sans_prix() {
+        let rapport = verifier_brouillon(
+            r#"[[offres]]
+id = "audit-site"
+intitule = "Audit de site"
+description = "Description issue des sources"
+unite = "jour"
+"#,
+            "[sources]\naudit-site = \"https://agence.example/offres\"",
+        )
+        .unwrap();
+        assert!(rapport.est_valide(), "{rapport}");
+        assert_eq!(rapport.prix_absents, ["audit-site"]);
+    }
+
+    #[test]
+    fn brouillon_avec_prix_sans_source_est_refuse() {
+        let rapport = verifier_brouillon(
+            r#"[[offres]]
+id = "audit-site"
+intitule = "Audit de site"
+description = "Description issue des sources"
+unite = "jour"
+prix = { minimum = 100, maximum = 200, devise = "EUR" }
+"#,
+            "[sources]",
+        )
+        .unwrap();
+        assert!(!rapport.est_valide());
+        assert!(rapport
+            .violations
+            .iter()
+            .any(|v| v.contains("prix présent sans source")));
+    }
+
+    #[test]
+    fn brouillon_refuse_une_validation_posee_par_l_agent() {
+        let rapport = verifier_brouillon(
+            r#"[[offres]]
+id = "audit-site"
+intitule = "Audit de site"
+description = "Description issue des sources"
+unite = "jour"
+validation = { relecteur = "agent", date = "2026-12-01T12:00:00Z" }
+"#,
+            "[sources]\naudit-site = \"fiche.pdf\"",
+        )
+        .unwrap();
+        assert!(!rapport.est_valide());
+        assert!(rapport
+            .violations
+            .iter()
+            .any(|v| v.contains("validation interdite")));
+    }
+
+    #[test]
+    fn brouillon_refuse_un_champ_inconnu() {
+        assert!(verifier_brouillon(
+            r#"[[offres]]
+id = "audit-site"
+intitule = "Audit de site"
+description = "Description issue des sources"
+unite = "jour"
+tarif_estime = 100
+"#,
+            "[sources]\naudit-site = \"fiche.pdf\"",
+        )
+        .is_err());
     }
 }

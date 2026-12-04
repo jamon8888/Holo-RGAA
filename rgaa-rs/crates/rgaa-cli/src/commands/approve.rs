@@ -22,27 +22,40 @@ pub struct ApproveArgs {
     pub hash: String,
 }
 
-fn key_path() -> Result<PathBuf, CliError> {
+pub(crate) fn key_path() -> Result<PathBuf, CliError> {
     if let Some(p) = std::env::var_os(KEY_FILE_ENV).filter(|p| !p.is_empty()) {
         return Ok(PathBuf::from(p));
     }
+    default_key_path()
+}
+
+pub(crate) fn default_key_path() -> Result<PathBuf, CliError> {
     rgaa_license::LicenseCache::default_dir()
         .map(|d| d.join("approval.key"))
         .ok_or_else(|| CliError::execution("no config directory: set RGAA_APPROVAL_KEY_FILE to a private file path, e.g. ~/.config/rgaa/approval.key"))
+}
+
+pub(crate) fn load_key(path: &std::path::Path) -> Result<ApprovalKey, CliError> {
+    let bytes = std::fs::read(path).map_err(|e| {
+        CliError::execution(format!(
+            "{}: approval impossible without an existing key: {e}",
+            path.display()
+        ))
+    })?;
+    if bytes.len() < 32 {
+        return Err(CliError::execution(format!(
+            "{}: key too short",
+            path.display()
+        )));
+    }
+    Ok(ApprovalKey::new(bytes))
 }
 
 /// Loads the reviewer's key, creating it (32 random bytes, mode 0600) on first use.
 fn load_or_create_key(path: &std::path::Path) -> Result<ApprovalKey, CliError> {
     let io = |e: std::io::Error| CliError::execution(format!("{}: {e}", path.display()));
     if path.exists() {
-        let bytes = std::fs::read(path).map_err(io)?;
-        if bytes.len() < 32 {
-            return Err(CliError::execution(format!(
-                "{}: key too short",
-                path.display()
-            )));
-        }
-        return Ok(ApprovalKey::new(bytes));
+        return load_key(path);
     }
     let mut bytes = vec![0u8; 32];
     getrandom::getrandom(&mut bytes)

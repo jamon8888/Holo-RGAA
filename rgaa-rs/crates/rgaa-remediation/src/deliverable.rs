@@ -8,17 +8,37 @@
 use crate::proposals::ApprovalKey;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::io::Read;
 use subtle::ConstantTimeEq;
 
 const DOMAIN: &str = "rgaa-deliverable-v1";
 
 /// Fingerprint of the exact bytes that will be sent.
 pub fn deliverable_hash(content: &[u8]) -> String {
-    let digest: String = Sha256::digest(content)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("rgaa-deliverable-v1-{digest}")
+    format_digest(&Sha256::digest(content))
+}
+
+/// Fingerprint a stream with bounded memory.
+///
+/// # Errors
+///
+/// Returns an I/O error if reading the stream fails.
+pub fn deliverable_hash_reader(reader: &mut impl Read) -> std::io::Result<String> {
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = reader.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(format_digest(&hasher.finalize()))
+}
+
+fn format_digest(digest: &[u8]) -> String {
+    let encoded: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    format!("{DOMAIN}-{encoded}")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -45,6 +65,8 @@ pub enum DeliverableError {
     Refused(String),
     /// Unsigned, signed with another key, or signed for other content.
     NotApproved,
+    /// The deliverable stream could not be read.
+    ReadFailure(String),
 }
 
 impl std::fmt::Display for DeliverableError {
@@ -55,6 +77,7 @@ impl std::fmt::Display for DeliverableError {
             }
             Self::Refused(reason) => write!(f, "refused by the reviewer: {reason}"),
             Self::NotApproved => f.write_str("no valid approval for this exact deliverable"),
+            Self::ReadFailure(error) => write!(f, "failed to read deliverable: {error}"),
         }
     }
 }
@@ -119,6 +142,32 @@ impl DeliverableApproval {
         content: &[u8],
         key: &ApprovalKey,
     ) -> Result<(), DeliverableError> {
+        self.ensure_sendable_hash(deliverable_id, &deliverable_hash(content), key)
+    }
+
+    /// Enforces the send gate while hashing a reader without loading it fully into memory.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeliverableError::NotApproved`] for a missing or mismatched signature, or
+    /// [`DeliverableError::ReadFailure`] if the stream cannot be read.
+    pub fn ensure_sendable_reader(
+        &self,
+        deliverable_id: &str,
+        content: &mut impl Read,
+        key: &ApprovalKey,
+    ) -> Result<(), DeliverableError> {
+        let actual_hash = deliverable_hash_reader(content)
+            .map_err(|error| DeliverableError::ReadFailure(error.to_string()))?;
+        self.ensure_sendable_hash(deliverable_id, &actual_hash, key)
+    }
+
+    fn ensure_sendable_hash(
+        &self,
+        deliverable_id: &str,
+        actual_hash: &str,
+        key: &ApprovalKey,
+    ) -> Result<(), DeliverableError> {
         let expected = Self::signature_for(
             &self.deliverable_id,
             &self.deliverable_hash,
@@ -127,9 +176,7 @@ impl DeliverableApproval {
             key,
         );
         let signed = bool::from(expected.as_bytes().ct_eq(self.signature.as_bytes()));
-        if !signed
-            || self.deliverable_id != deliverable_id
-            || self.deliverable_hash != deliverable_hash(content)
+        if !signed || self.deliverable_id != deliverable_id || self.deliverable_hash != actual_hash
         {
             return Err(DeliverableError::NotApproved);
         }
@@ -166,6 +213,18 @@ mod tests {
         let k = key(1);
         let a = approved(b"brief v1", &k);
         assert!(a.ensure_sendable("brief-1", b"brief v1", &k).is_ok());
+        let mut reader = std::io::Cursor::new(b"brief v1");
+        assert_eq!(
+            deliverable_hash_reader(&mut reader).unwrap(),
+            deliverable_hash(b"brief v1")
+        );
+        reader.set_position(0);
+        assert!(a.ensure_sendable_reader("brief-1", &mut reader, &k).is_ok());
+        let mut changed_reader = std::io::Cursor::new(b"brief v2");
+        assert_eq!(
+            a.ensure_sendable_reader("brief-1", &mut changed_reader, &k),
+            Err(DeliverableError::NotApproved)
+        );
         // One byte changed: the approval no longer covers what is sent.
         assert_eq!(
             a.ensure_sendable("brief-1", b"brief v2", &k),

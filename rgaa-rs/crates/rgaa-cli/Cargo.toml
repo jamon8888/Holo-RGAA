@@ -56,8 +56,8 @@ tracing-appender = "0.2"
 reqwest = { workspace = true, features = ["stream"] }
 futures = { workspace = true }
 getrandom = { workspace = true }
+tempfile = "3"
 
 [dev-dependencies]
 rgaa-agent = { path = "../rgaa-agent" }
 rgaa-holo = { path = "../rgaa-holo" }
-tempfile = "3"

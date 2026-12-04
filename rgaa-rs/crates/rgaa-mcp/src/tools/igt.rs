@@ -160,6 +160,7 @@ impl From<rgaa_obscura::GuidedRunResult> for GuidedTestResponse {
 pub enum IgtStatus {
     Complete,
     Incomplete,
+    NotExecutable,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -195,6 +196,7 @@ impl From<rgaa_obscura::IgtResult> for IgtResultDto {
         Self {
             status: match result.status.as_str() {
                 "complete" => IgtStatus::Complete,
+                "not_executable" => IgtStatus::NotExecutable,
                 _ => IgtStatus::Incomplete,
             },
             issues: result
@@ -226,5 +228,24 @@ impl From<rgaa_obscura::IgtResults> for IgtResultsDto {
         Self {
             keyboard: results.keyboard.into(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn not_executable_status_survives_mcp_conversion() {
+        let result = IgtResultDto::from(rgaa_obscura::IgtResult {
+            status: "not_executable".into(),
+            issues: vec![],
+            igt_elements: vec![],
+            terminated_reason: None,
+        });
+        assert_eq!(
+            serde_json::to_value(result).unwrap()["status"],
+            "not_executable"
+        );
     }
 }

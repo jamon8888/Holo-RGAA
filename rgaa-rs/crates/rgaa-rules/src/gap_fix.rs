@@ -704,10 +704,13 @@ impl GapFixRules {
         issue_rules: &[String],
         elements_observed: usize,
     ) -> HashMap<String, CriterionResult> {
+        let not_executable = status == "not_executable";
         let trapped = issue_rules.iter().any(|rule| rule == "keyboard-trap");
         let complete = status == "complete";
         let reason = if trapped {
             "Obscura detected that keyboard focus repeated on one element"
+        } else if not_executable {
+            "Keyboard testing is not executable under Obscura; see #29"
         } else if complete {
             "No trap was observed in the bounded Tab traversal; other page states still need review"
         } else {
@@ -724,8 +727,16 @@ impl GapFixRules {
         [
             (
                 "12.8",
-                CriterionStatus::NeedsReview,
-                format!("Obscura observed {elements_observed} keyboard-focusable element(s); compare the actual focus sequence with visual/reading order"),
+                if not_executable {
+                    CriterionStatus::NotTested
+                } else {
+                    CriterionStatus::NeedsReview
+                },
+                if not_executable {
+                    "Keyboard testing is not executable under Obscura; see #29".to_string()
+                } else {
+                    format!("Obscura observed {elements_observed} keyboard-focusable element(s); compare the actual focus sequence with visual/reading order")
+                },
             ),
             ("12.9", status_12_9, reason.to_string()),
         ]
@@ -864,6 +875,15 @@ mod tests {
             .as_deref()
             .unwrap_or_default()
             .contains("4"));
+
+        let not_executable = GapFixRules::parse_keyboard_observation("not_executable", &[], 0);
+        assert_eq!(not_executable["12.8"].status, CriterionStatus::NotTested);
+        assert_eq!(not_executable["12.9"].status, CriterionStatus::NotTested);
+        assert!(not_executable["12.8"]
+            .justification
+            .as_deref()
+            .unwrap_or_default()
+            .contains("not executable under Obscura; see #29"));
     }
 
     /// A snapshot inventory must not restore the old reflow verdict based on

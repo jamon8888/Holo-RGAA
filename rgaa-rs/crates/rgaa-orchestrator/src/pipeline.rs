@@ -1912,17 +1912,21 @@ async fn audit_one(
     let keyboard_results = if keyboard_is_routed {
         match bridge.observe_keyboard(&url).await {
             Ok(observation) => {
-                let issue_rules: Vec<String> = observation
-                    .keyboard
-                    .issues
-                    .iter()
-                    .map(|issue| issue.rule.clone())
-                    .collect();
-                GapFixRules::parse_keyboard_observation(
-                    &observation.keyboard.status,
-                    &issue_rules,
-                    observation.keyboard.igt_elements.len(),
-                )
+                if observation.keyboard.status == "not_executable" {
+                    GapFixRules::parse_keyboard_observation("not_executable", &[], 0)
+                } else {
+                    let issue_rules: Vec<String> = observation
+                        .keyboard
+                        .issues
+                        .iter()
+                        .map(|issue| issue.rule.clone())
+                        .collect();
+                    GapFixRules::parse_keyboard_observation(
+                        &observation.keyboard.status,
+                        &issue_rules,
+                        observation.keyboard.igt_elements.len(),
+                    )
+                }
             }
             Err(error) => {
                 tracing::warn!(url, error = %error, "Obscura keyboard probe failed; retain static review results");

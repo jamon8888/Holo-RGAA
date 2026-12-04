@@ -94,6 +94,11 @@ impl ChatBackend {
 
     /// Evaluates a prompt and returns optional thinking as a separate
     /// diagnostic artifact. The verdict always comes from final `text`.
+    ///
+    /// # Errors
+    /// Returns [`RgaaError`] when model calls are disabled or the transport
+    /// cannot complete or parse the response.
+    #[must_use]
     pub async fn evaluate_with_diagnostics(
         &self,
         prompt: &str,
@@ -247,9 +252,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.verdict, "fail");
-        assert!(diagnostic
-            .as_deref()
-            .is_some_and(|text| text.contains("diagnostic seulement")));
+        assert_eq!(
+            diagnostic.as_deref(),
+            Some("Brouillon : {\"verdict\":\"pass\",\"confidence\":0.2,\"justification\":\"diagnostic seulement\"}")
+        );
     }
 
     /// The body of the recorded request, as JSON.

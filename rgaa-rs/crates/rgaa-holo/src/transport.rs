@@ -509,9 +509,10 @@ mod tests {
         let (response, diagnostic) =
             extract_json_with_diagnostics(body, true).expect("final text parses");
         assert_eq!(response.verdict, "fail");
-        assert!(diagnostic
-            .as_deref()
-            .is_some_and(|text| text.contains("diagnostic seulement")));
+        assert_eq!(
+            diagnostic.as_deref(),
+            Some("Brouillon : {\"verdict\":\"pass\",\"confidence\":0.2,\"justification\":\"diagnostic seulement\"}")
+        );
     }
 
     #[test]

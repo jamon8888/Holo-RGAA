@@ -348,7 +348,7 @@ pub fn render_declaration_fr(input: &DeclarationFrInput) -> Result<String, Repor
 /// # Errors
 ///
 /// Returns [`ReportError::InvalidInput`] if the declaration cannot be generated from `input`.
-#[must_use]
+#[must_use = "traiter les erreurs de validation de la déclaration"]
 pub fn render_declaration_fr_with_brand(
     input: &DeclarationFrInput,
     brand: Option<&crate::CabinetBrand>,

@@ -37,7 +37,7 @@ impl CabinetBrand {
     ///
     /// Returns [`ReportError::InvalidInput`] when a name, color, contrast, or logo is invalid,
     /// or [`ReportError::LogoIo`] when the logo file cannot be read.
-    #[must_use]
+    #[must_use = "utiliser la configuration validée ou traiter l’erreur"]
     pub fn new(
         name: impl Into<String>,
         logo: Option<BrandLogo>,

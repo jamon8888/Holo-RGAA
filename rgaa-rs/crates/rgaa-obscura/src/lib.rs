@@ -536,7 +536,7 @@ impl ObscuraBridge {
                                 transferred_bytes: None,
                                 decoded_bytes: None,
                                 third_party: false,
-                                response_headers: HashMap::with_capacity(4),
+                                response_headers: HashMap::new(),
                             });
                         pending.insert(id.to_owned());
                         quiet_until = Some(Instant::now() + Duration::from_millis(500));

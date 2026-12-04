@@ -603,3 +603,31 @@ async fn admin_scope_is_separate_from_audit_scope() {
         StatusCode::UNAUTHORIZED
     );
 }
+
+#[tokio::test]
+async fn asset_with_overlong_host_is_rejected_before_database_access() {
+    let router = app();
+    let host = format!("{}.example.test", "a".repeat(200));
+    let response = send(
+        &router,
+        Method::POST,
+        &format!("/v1/comptes/{}/actifs", Uuid::new_v4()),
+        Some("key-a-compte"),
+        Some(json!({"type_actif":"url", "valeur":format!("https://{host}/")})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn compte_key_cannot_call_admin_purge_route() {
+    let response = send(
+        &app(),
+        Method::POST,
+        "/v1/admin/comptes/purge",
+        Some("key-a-compte"),
+        Some(json!({"org_id": ORG_A})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}

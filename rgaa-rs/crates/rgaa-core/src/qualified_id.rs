@@ -9,6 +9,10 @@ use thiserror::Error;
 pub const KNOWN_REFERENTIALS: &[&str] = &["rgaa", "rgesn"];
 
 /// Référence qualifiée, affichée sous la forme `referentiel:identifiant`.
+///
+/// Un identifiant sans préfixe est lu comme `rgaa:` : les identifiants historiques (`1.1.1`)
+/// restent valides. Le préfixe est sensible à la casse et en minuscules (`RGAA:1.1.1` est
+/// refusé comme préfixe inconnu).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct QualifiedId {
     referential: String,
@@ -39,6 +43,7 @@ impl QualifiedId {
 impl FromStr for QualifiedId {
     type Err = QualifiedIdError;
 
+    /// Lit `referentiel:identifiant` ou, sans préfixe, un identifiant `rgaa:`.
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let (referential, id) = match value.split_once(':') {
             Some(("", _)) => return Err(QualifiedIdError::EmptyReferential),
@@ -78,6 +83,8 @@ impl Serialize for QualifiedId {
     }
 }
 
+/// Les erreurs de lecture serde sont des messages texte (`QualifiedIdError` via `Display`) ;
+/// les variantes typées ne sont disponibles qu'avec `str::parse`.
 impl<'de> Deserialize<'de> for QualifiedId {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = String::deserialize(deserializer)?;
@@ -121,6 +128,10 @@ mod tests {
             ("", QualifiedIdError::EmptyIdentifier),
             (":1", QualifiedIdError::EmptyReferential),
             ("rgaa:bad/id", QualifiedIdError::InvalidCharacter),
+            (
+                "RGAA:1.1.1",
+                QualifiedIdError::UnknownReferential("RGAA".into()),
+            ),
         ];
         for (input, expected) in cases {
             assert_eq!(input.parse::<QualifiedId>(), Err(expected));

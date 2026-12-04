@@ -33,6 +33,7 @@ members = [
     "crates/rgaa-report",
     "crates/rgaa-linter",
     "crates/rgaa-license",
+    "crates/rgaa-leviers",
 ]
 
 [workspace.package]

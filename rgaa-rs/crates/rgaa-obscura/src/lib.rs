@@ -6,8 +6,6 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::net::TcpStream;
 use tokio::process::{Child, Command};
-use tokio::sync::mpsc;
-use tokio::sync::Semaphore;
 use tokio::time::{timeout, Instant};
 use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, WebSocketStream};
 use tracing::{info, warn};
@@ -2116,28 +2114,19 @@ impl ObscuraBridge {
 
         // Fetch axe-core once for the whole batch.
         let axe_source = self.fetch_axe_source().await?;
-        let sem = Arc::new(Semaphore::new(concurrency));
-
-        let (tx, mut rx) = mpsc::channel(urls.len());
-
-        for url in urls {
-            let tx = tx.clone();
+        let url_count = urls.len();
+        let mut audits = futures_util::stream::iter(urls.into_iter().map(|url| {
             let axe = axe_source.clone();
-            let sem = Arc::clone(&sem);
             let this = self.clone();
-
-            tokio::spawn(async move {
-                let _permit = sem.acquire().await.expect("semaphore closed unexpectedly");
-
+            async move {
                 let result = this.run_axe_with_script(&url, &axe).await;
-                let _ = tx.send((url, result)).await;
-            });
-        }
+                (url, result)
+            }
+        }))
+        .buffer_unordered(concurrency);
 
-        drop(tx);
-
-        let mut results = HashMap::new();
-        while let Some((url, result)) = rx.recv().await {
+        let mut results = HashMap::with_capacity(url_count);
+        while let Some((url, result)) = audits.next().await {
             match result {
                 Ok(violations) => {
                     results.insert(url, violations);
@@ -2184,6 +2173,7 @@ impl ObscuraBridge {
                 .arg("--timeout")
                 .arg("60")
                 .arg("--quiet")
+                .kill_on_drop(true)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .output()
@@ -2261,6 +2251,7 @@ impl ObscuraBridge {
                 .arg("--timeout")
                 .arg("60")
                 .arg("--quiet")
+                .kill_on_drop(true)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .output()
@@ -4286,9 +4277,12 @@ mod tests {
     /// Regression: dropping the bridge must stop the server *and* its forked
     /// workers. Killing only the parent used to leave the workers orphaned.
     #[cfg(target_os = "linux")]
-    #[ignore = "needs the pinned obscura binary"]
     #[tokio::test]
     async fn drop_stops_server_and_worker_processes() {
+        if !rgaa_test_corpus::e2e::enabled("drop_stops_server_and_worker_processes") {
+            return;
+        }
+
         fn children_of(pid: u32) -> Vec<u32> {
             std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
                 .unwrap_or_default()

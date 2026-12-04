@@ -131,7 +131,7 @@ resolved on issue #35.
 
 | Variable | Default | What it does |
 |---|---|---|
-| `OBSCURA_WORKERS` | one per CPU (`std::thread::available_parallelism()`) | Worker budget for the whole process, passed as `serve --workers N`. Each bridge starts its own server on its own ephemeral port; a server started while others run in the same process gets the remaining workers. Startup returns a capacity error if all workers are leased. Override to under/over-subscribe a shared host. |
+| `OBSCURA_WORKERS` | one per CPU (`std::thread::available_parallelism()`) | Worker budget for the whole process, passed as `serve --workers N`. Each bridge receives at most half the budget (rounded up); with 12 workers, two bridges receive 6 each. Startup waits up to 30 seconds for capacity before returning an error. A single bridge therefore gets half the configured budget; set this to twice the CPU count to restore one bridge's previous per-CPU worker count (for example, `OBSCURA_WORKERS=24` on a 12-CPU host). With a budget of 1, a second bridge fails after 30 seconds if the first is still running. |
 | `OBSCURA_VERBOSE` | unset (silent) | `1` drops the always-on `--quiet` flag and stops nulling the child's stdout/stderr, so `RUST_LOG`/obscura's own logs are actually visible — previously `--quiet` + null stdio was unconditional, which defeated any `RUST_LOG` setting regardless of what an operator configured. |
 | `OBSCURA_V8_FLAGS` | unset (obscura's own default heap) | Opt-in passthrough as `serve --v8-flags "<value>"`, e.g. `--max-old-space-size=4096`. Left unset by default rather than guessing a heap size for every deploy's memory budget. |
 

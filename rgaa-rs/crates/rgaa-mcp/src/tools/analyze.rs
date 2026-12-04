@@ -14,7 +14,7 @@ pub struct AuditUrlInput {
     pub audit_type: AuditType,
     #[serde(default)]
     pub config: Option<CrawlConfigInput>,
-    /// Maximum duration for the complete crawl and audit, in milliseconds (default: 600_000).
+    /// Maximum duration for the complete crawl and audit, in milliseconds; must be positive (default: 600_000).
     #[serde(default)]
     pub timeout_ms: Option<u64>,
 }

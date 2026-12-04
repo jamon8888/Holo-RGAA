@@ -140,10 +140,13 @@ utilisent `with_deferred_ephemeral_port()`, qui n'alloue le port qu'au premier o
 démarre le navigateur — un échec d'allocation est alors l'erreur de cet outil, pas
 l'arrêt du serveur entier. Le revers : un serveur `obscura serve` par lot. Pour ne pas
 multiplier les workers par le nombre de lots qui se chevauchent, `OBSCURA_WORKERS` (une
-par CPU par défaut) est un **budget pour tout le processus** : un serveur démarré
-pendant que d'autres tournent reçoit les workers encore disponibles. Si le budget est
-épuisé, le démarrage renvoie une erreur et peut être retenté après l’arrêt d’un
-serveur. Chaque processus dispose de son propre plafond.
+par CPU par défaut) est un **budget pour tout le processus** : chaque pont reçoit au
+plus la moitié du budget (arrondie vers le haut), et attend jusqu'à 30 secondes si
+aucun worker n'est disponible. Un pont seul n'a donc que la moitié du budget ; pour
+retrouver son ancien quota d'un worker par CPU, configurez deux fois le nombre de CPU
+(par exemple `OBSCURA_WORKERS=24` sur une machine à 12 CPU). Avec un budget de 1,
+le second pont échoue après 30 secondes si le premier tourne toujours. Chaque
+processus dispose de son propre plafond.
 Seul `with_port(...)` garde la sémantique partagée d'un port fixe, pour qui la demande
 explicitement.
 

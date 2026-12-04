@@ -410,6 +410,14 @@ mod tests {
         let decoded: AuditBundle = serde_json::from_value(legacy_json.clone()).unwrap();
         assert_eq!(serde_json::to_value(&decoded).unwrap(), legacy_json);
 
+        let mut bundle_without_criterion: serde_json::Value = legacy_json.clone();
+        bundle_without_criterion["findings"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("criterion_id");
+        let legacy_bundle: AuditBundle = serde_json::from_value(bundle_without_criterion).unwrap();
+        assert_eq!(legacy_bundle.findings[0].criterion_id, None);
+
         assert_eq!(decoded.schema_version, "1.0");
         assert_eq!(decoded.audit_id, "audit-1");
         assert_eq!(decoded.audit_complete, None);

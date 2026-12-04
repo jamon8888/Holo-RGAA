@@ -6,7 +6,7 @@ use crate::{EvidenceRef, QualifiedId};
 pub struct Finding {
     pub id: String,
     pub rule: String,
-    #[serde(with = "finding_criterion_id_serde")]
+    #[serde(default, with = "finding_criterion_id_serde")]
     pub criterion_id: Option<QualifiedId>,
     pub url: String,
     pub target: String,

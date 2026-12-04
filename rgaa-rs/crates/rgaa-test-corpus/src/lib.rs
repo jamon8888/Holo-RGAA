@@ -6,6 +6,13 @@ use serde::Deserialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+/// Required share of citations that must resolve to available catalog evidence.
+pub const GOLDEN_CITED_EVIDENCE_THRESHOLD_PERCENT: usize = 100;
+
+fn evidence_id(id: &str) -> &str {
+    id.strip_prefix("rgaa:").unwrap_or(id)
+}
+
 /// A compact golden-account dataset replayable without a live model.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,6 +58,12 @@ pub async fn run_golden_account(
     let backend = CassetteBackend::new("cassette", "recorded", cassette);
     let mut results = Vec::with_capacity(account.cases.len());
     for case in account.cases {
+        if rgaa_core::RgaaCriteria::find(&case.criterion_id).is_none() {
+            return Err(format!(
+                "{}: unknown RGAA criterion: {}",
+                case.case_id, case.criterion_id
+            ));
+        }
         let fixture = Path::new(&case.fixture);
         if fixture.is_absolute()
             || fixture.components().count() != 1
@@ -79,23 +92,40 @@ pub async fn run_golden_account(
                 case.case_id, case.fixture
             ));
         }
-        for evidence_id in &case.available_evidence {
-            let test_id = evidence_id.strip_prefix("rgaa:").unwrap_or(evidence_id);
-            if rgaa_core::RgaaMethodologies::get(test_id).is_none() {
+        for available_id in &case.available_evidence {
+            if rgaa_core::RgaaMethodologies::get(evidence_id(available_id)).is_none() {
                 return Err(format!(
-                    "{}: evidence does not exist in the RGAA catalog: {evidence_id}",
-                    case.case_id
+                    "{}: evidence does not exist in the RGAA catalog: {available_id}",
+                    case.case_id,
                 ));
             }
         }
-        let evidence: HashSet<&str> = case.available_evidence.iter().map(String::as_str).collect();
-        for citation in &case.cited_evidence {
-            if !evidence.contains(citation.as_str()) {
-                return Err(format!(
-                    "{}: cited evidence does not exist: {citation}",
-                    case.case_id
-                ));
-            }
+        let evidence: HashSet<&str> = case
+            .available_evidence
+            .iter()
+            .map(|id| evidence_id(id))
+            .collect();
+        let total_citations = case.cited_evidence.len();
+        let valid_citations = case
+            .cited_evidence
+            .iter()
+            .filter(|citation| evidence.contains(evidence_id(citation)))
+            .count();
+        let cited_evidence_percent = valid_citations
+            .checked_mul(100)
+            .and_then(|percent| percent.checked_div(total_citations))
+            .unwrap_or(0);
+        if cited_evidence_percent < GOLDEN_CITED_EVIDENCE_THRESHOLD_PERCENT {
+            let missing: Vec<_> = case
+                .cited_evidence
+                .iter()
+                .filter(|citation| !evidence.contains(evidence_id(citation)))
+                .map(String::as_str)
+                .collect();
+            return Err(format!(
+                "{}: preuves citées = {valid_citations}/{total_citations} ({cited_evidence_percent} %), seuil bloquant : preuves citées = {} %; preuves absentes : {missing:?}",
+                case.case_id, GOLDEN_CITED_EVIDENCE_THRESHOLD_PERCENT
+            ));
         }
         let response = backend
             .evaluate(&case.prompt)

@@ -1,36 +1,129 @@
-use rgaa_test_corpus::run_golden_account;
-use std::path::Path;
+use rgaa_test_corpus::{run_golden_account, ExpectedVerdict, TestCorpus};
+use std::path::{Path, PathBuf};
 
-const ACCOUNT: &str = include_str!("../golden-accounts/atelier-accessible.json");
-const CASSETTE: &str = include_str!("../golden-accounts/atelier-accessible.cassette.json");
-
-fn criteria_dir() -> std::path::PathBuf {
+fn criteria_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("criteria")
 }
 
+fn golden_accounts_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("golden-accounts")
+}
+
 #[tokio::test]
-async fn golden_account_replays_without_a_live_model_and_checks_fixture_and_evidence() {
-    let report = run_golden_account(ACCOUNT, CASSETTE, &criteria_dir())
+async fn every_golden_account_replays_offline_and_meets_blocking_invariants() {
+    let mut directory = tokio::fs::read_dir(golden_accounts_dir())
         .await
-        .expect("cassette replay and deterministic invariants should pass");
-    assert_eq!(report.account_id, "atelier-accessible");
-    assert_eq!(report.results.len(), 1);
-    assert_eq!(
-        report.results[0].expected_verdict,
-        rgaa_test_corpus::ExpectedVerdict::Fail
-    );
-    assert!(report.results[0]
-        .fixture_html
-        .contains("<img src=\"photo.jpg\">"));
-    assert_eq!(report.results[0].response.verdict, "pass");
+        .expect("golden-accounts directory exists");
+    let mut accounts = Vec::new();
+    while let Some(entry) = directory
+        .next_entry()
+        .await
+        .expect("golden account entry is readable")
+    {
+        let path = entry.path();
+        if path.extension().is_some_and(|ext| ext == "json")
+            && !path.to_string_lossy().ends_with(".cassette.json")
+        {
+            accounts.push(path);
+        }
+    }
+    accounts.sort();
+    assert!(!accounts.is_empty(), "no golden accounts found");
+
+    let corpus_path = criteria_dir();
+    let corpus = tokio::task::spawn_blocking(move || TestCorpus::load(&corpus_path))
+        .await
+        .expect("criteria fixture loader did not panic")
+        .expect("criteria fixtures load");
+    for account_path in accounts {
+        let cassette_path = account_path.with_file_name(format!(
+            "{}.cassette.json",
+            account_path
+                .file_stem()
+                .expect("account filename")
+                .to_string_lossy()
+        ));
+        let account = tokio::fs::read_to_string(&account_path)
+            .await
+            .unwrap_or_else(|error| panic!("{}: {error}", account_path.display()));
+        let cassette = tokio::fs::read_to_string(&cassette_path)
+            .await
+            .unwrap_or_else(|error| {
+                panic!("{}: cassette is required: {error}", cassette_path.display())
+            });
+        let report = run_golden_account(&account, &cassette, &criteria_dir())
+            .await
+            .unwrap_or_else(|error| panic!("{}: {error}", account_path.display()));
+
+        assert!(
+            !report.results.is_empty(),
+            "{} has no cases",
+            report.account_id
+        );
+        for result in report.results {
+            let fixture_name = result.fixture.trim_end_matches(".html");
+            let fixture = corpus
+                .all_pages()
+                .iter()
+                .find(|page| page.name == fixture_name)
+                .unwrap_or_else(|| panic!("{}: fixture is not registered", result.fixture));
+            let expected = match result.expected_verdict {
+                ExpectedVerdict::Pass => "Pass",
+                ExpectedVerdict::Fail => "Fail",
+                ExpectedVerdict::NotApplicable => "NotApplicable",
+            };
+            assert_eq!(fixture.expected_status, expected, "{}", result.case_id);
+            assert!(!result.fixture_html.trim().is_empty(), "{}", result.case_id);
+        }
+    }
 }
 
 #[tokio::test]
 async fn missing_cited_evidence_fails_the_golden_run() {
+    const ACCOUNT: &str = include_str!("../golden-accounts/atelier-accessible.json");
+    const CASSETTE: &str = include_str!("../golden-accounts/atelier-accessible.cassette.json");
     let mut invalid: serde_json::Value = serde_json::from_str(ACCOUNT).expect("valid fixture");
     invalid["cases"][0]["cited_evidence"][0] = serde_json::json!("rgaa:9.9.9");
     let error = run_golden_account(&invalid.to_string(), CASSETTE, &criteria_dir())
         .await
-        .expect_err("an absent cited proof must fail the CI test");
-    assert!(error.contains("cited evidence does not exist"), "{error}");
+        .expect_err("an absent cited proof must fail the blocking threshold");
+    assert!(error.contains("preuves citées = 0/1 (0 %)"), "{error}");
+    assert!(
+        error.contains("seuil bloquant : preuves citées = 100 %"),
+        "{error}"
+    );
+
+    let mut ungrounded: serde_json::Value = serde_json::from_str(ACCOUNT).expect("valid fixture");
+    ungrounded["cases"][0]["cited_evidence"] = serde_json::json!([]);
+    let error = run_golden_account(&ungrounded.to_string(), CASSETTE, &criteria_dir())
+        .await
+        .expect_err("zero citations must fail the 100% threshold");
+    assert!(error.contains("preuves citées = 0/0 (0 %)"), "{error}");
+    assert!(
+        error.contains("seuil bloquant : preuves citées = 100 %"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn cited_evidence_accepts_bare_and_prefixed_catalog_ids() {
+    const ACCOUNT: &str = include_str!("../golden-accounts/atelier-accessible.json");
+    const CASSETTE: &str = include_str!("../golden-accounts/atelier-accessible.cassette.json");
+    let mut account: serde_json::Value = serde_json::from_str(ACCOUNT).expect("valid fixture");
+    account["cases"][0]["available_evidence"][0] = serde_json::json!("1.1.1");
+    run_golden_account(&account.to_string(), CASSETTE, &criteria_dir())
+        .await
+        .expect("equivalent catalog IDs must satisfy the 100% threshold");
+}
+
+#[tokio::test]
+async fn unknown_criterion_fails_the_golden_run() {
+    const ACCOUNT: &str = include_str!("../golden-accounts/atelier-accessible.json");
+    const CASSETTE: &str = include_str!("../golden-accounts/atelier-accessible.cassette.json");
+    let mut account: serde_json::Value = serde_json::from_str(ACCOUNT).expect("valid fixture");
+    account["cases"][0]["criterion_id"] = serde_json::json!("99.99");
+    let error = run_golden_account(&account.to_string(), CASSETTE, &criteria_dir())
+        .await
+        .expect_err("an unknown criterion must fail validation");
+    assert!(error.contains("unknown RGAA criterion: 99.99"), "{error}");
 }

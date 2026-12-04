@@ -92,6 +92,17 @@ async fn missing_cited_evidence_fails_the_golden_run() {
         error.contains("seuil bloquant : preuves citées = 100 %"),
         "{error}"
     );
+
+    let mut ungrounded: serde_json::Value = serde_json::from_str(ACCOUNT).expect("valid fixture");
+    ungrounded["cases"][0]["cited_evidence"] = serde_json::json!([]);
+    let error = run_golden_account(&ungrounded.to_string(), CASSETTE, &criteria_dir())
+        .await
+        .expect_err("zero citations must fail the 100% threshold");
+    assert!(error.contains("preuves citées = 0/0 (0 %)"), "{error}");
+    assert!(
+        error.contains("seuil bloquant : preuves citées = 100 %"),
+        "{error}"
+    );
 }
 
 #[tokio::test]

@@ -44,7 +44,7 @@ source de découverte du plugin.
 
 ## Outils MCP
 
-Le serveur enregistre actuellement ces douze outils :
+Le serveur enregistre actuellement ces 18 outils :
 
 | Outil | Rôle |
 |---|---|
@@ -60,6 +60,16 @@ Le serveur enregistre actuellement ces douze outils :
 | `source_map` | Recherche les emplacements source probables d’observations navigateur. |
 | `verify_fix` | Compare une nouvelle analyse avec un audit de référence. |
 | `igt` | Test guidé clavier historique ; préférer `analyze` avec `config.igt_tools: ["keyboard"]`. |
+| `compte_list` | Liste les comptes d'agence avec pagination (`limit: Option<u32>`, `offset: Option<u32>`) ; défauts : 100 résultats, offset 0. |
+| `compte_get` | Lit un compte, son statut et la présence d'un mandat (`id: String`). |
+| `compte_create` | Crée un compte en tant que prospect (`nom: String`) ; sa conversion en client reste une action humaine. |
+| `compte_add_asset` | Ajoute un actif URL, domaine ou dépôt (`compte_id: String`, `type_actif: String`, `valeur: String`). |
+| `compte_import` | Importe jusqu'à 1 000 comptes depuis une liste d'URLs ou un CSV à colonne `url` (`urls: Option<Vec<String>>`, `csv: Option<String>` ; un seul des deux). |
+| `compte_brief` | Produit un brief Markdown déterministe à partir du compte, des observations structurées et des opportunités évaluées ; ne calcule ni prix ni opportunités (`CompteBriefInput -> String`). |
+
+Les outils Compte requièrent une instance configurée avec `RGAA_COMPTE_BASE_URL`
+et `RGAA_COMPTE_API_KEY`. Aucun outil ne crée de mandat ni ne met fin au suivi :
+ce sont des actions humaines (R12/F-CPT-2).
 
 `audit_url` ne fournit qu’un résumé de site. Pour le détail par critère,
 appeler `analyze` sur les URLs de `sampled_page_urls`. Les résultats

@@ -1,0 +1,11 @@
+# Fixture entièrement fictive : ce fichier n'est jamais chargé automatiquement.
+schema_version = 1
+
+[[regles]]
+id = "regle-fixture-fictive"
+controles_rgaa = ["1.1"]
+mecanismes = ["mecanisme-fixture-fictif"]
+offre_id = "offre-fixture-fictive"
+levier_id = "levier-fixture-fictif"
+origine = "verdict_automatique"
+pourquoi_maintenant = "Exemple fictif à remplacer par une formulation revue."

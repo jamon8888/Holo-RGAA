@@ -8391,6 +8391,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rgaa-opportunites"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rgaa-catalogue",
+ "rgaa-leviers",
+ "serde",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
 name = "rgaa-orchestrator"
 version = "0.1.0"
 dependencies = [

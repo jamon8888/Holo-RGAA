@@ -31,6 +31,8 @@ pub struct Finding {
     pub previously_incomplete: bool,
 }
 
+/// Keeps legacy RGAA identifiers bare on the wire while qualifying other referentials.
+/// Deserialization accepts bare or qualified RGAA IDs and requires qualification otherwise.
 mod finding_criterion_id_serde {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 

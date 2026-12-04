@@ -149,6 +149,25 @@ REPO_ROOT="$(cd "$PLUGIN_ROOT/../../.." && pwd)"
 SERVER_RS="$REPO_ROOT/rgaa-rs/crates/rgaa-mcp/src/server.rs"
 INSTALL_DOC="$REPO_ROOT/docs/rgaa-plugin-install.md"
 INTEGRATION_DOC="$REPO_ROOT/docs/plugin-integration.md"
+COMPTE_PLUGIN="$REPO_ROOT/rgaa-rs/plugins/rgaa-compte"
+
+# The domain plugins share one engine. Compte must load the MCP server declared
+# by the primary plugin through Claude Code's plugin dependency mechanism.
+if ! jq -e '.mcpServers["rgaa-mcp"].command == "rgaa-mcp"' "$PLUGIN_ROOT/.mcp.json" >/dev/null 2>&1; then
+  echo "❌ MCP ENGINE: rgaa-consultant must declare the rgaa-mcp server"
+  FAILURES=$((FAILURES + 1))
+fi
+if [[ -f "$COMPTE_PLUGIN/.mcp.json" ]]; then
+  echo "❌ MCP ENGINE: rgaa-compte duplicates the rgaa-mcp server declaration"
+  FAILURES=$((FAILURES + 1))
+fi
+engine_plugin=$(jq -r '.name' "$PLUGIN_ROOT/.claude-plugin/plugin.json")
+if ! jq -e --arg name "$engine_plugin" \
+  '(.dependencies // []) | any(if type == "string" then . == $name else .name == $name end)' \
+  "$COMPTE_PLUGIN/.claude-plugin/plugin.json" >/dev/null 2>&1; then
+  echo "❌ MCP ENGINE: rgaa-compte must depend on the engine plugin '$engine_plugin'"
+  FAILURES=$((FAILURES + 1))
+fi
 
 # Print a markdown file from the heading matching $2 up to the next heading of
 # the same or higher level.

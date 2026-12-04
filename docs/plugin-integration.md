@@ -31,8 +31,7 @@ cargo build --release
 
 ### stdio transport
 
-For a client that spawns the server as a child process (the Claude Code
-plugin does this):
+For a client that spawns the server as a child process, configure one server:
 
 ```json
 {
@@ -41,6 +40,14 @@ plugin does this):
   }
 }
 ```
+
+In Claude Code, `rgaa-consultant` (marketplace id `rgaa-accessibility`) is the
+only plugin that declares this server. The `rgaa-compte` plugin declares a
+dependency on `rgaa-accessibility` in its manifest and has no `.mcp.json`;
+installing it from the same marketplace loads the shared engine and its
+`compte_*` tools. Configure `RGAA_COMPTE_BASE_URL` and
+`RGAA_COMPTE_API_KEY` for those tools. See the [official plugin dependency
+documentation](https://code.claude.com/docs/en/plugins/dependencies).
 
 ### HTTP transport
 

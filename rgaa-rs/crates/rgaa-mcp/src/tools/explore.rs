@@ -44,24 +44,37 @@ impl ExploreRequest {
     /// # Errors
     ///
     /// Returns a message when the URL, observation names or viewport are
-    /// invalid, or when no Obscura executable path can be resolved.
+    /// invalid, the executable differs from the configured Obscura binary, or
+    /// no configured Obscura binary is available.
     pub fn into_options(self) -> Result<ExploreOptions, String> {
-        let executable_path = self
-            .executable_path
-            .or_else(|| std::env::var("RGAA_OBSCURA_BIN").ok())
+        self.into_options_with_binary(std::env::var("RGAA_OBSCURA_BIN").ok())
+    }
+
+    fn into_options_with_binary(
+        self,
+        configured_binary: Option<String>,
+    ) -> Result<ExploreOptions, String> {
+        let executable_path = configured_binary
             .filter(|path| !path.is_empty())
+            .filter(|path| {
+                self.executable_path
+                    .as_ref()
+                    .is_none_or(|requested| requested == path)
+            })
             .map(PathBuf::from)
-            .ok_or_else(|| {
-                "pass executable_path or set RGAA_OBSCURA_BIN to the pinned obscura binary"
-                    .to_owned()
-            })?;
+            .ok_or_else(|| "use the configured RGAA_OBSCURA_BIN executable".to_owned())?;
 
         let mut options = ExploreOptions {
             url: self.url,
             executable_path,
             keep_open: self.keep_open.unwrap_or(false),
             allow_private_network: self.allow_private_network.unwrap_or(false),
-            artifact_dir: self.artifact_dir.map(PathBuf::from),
+            artifact_dir: self
+                .artifact_dir
+                .as_deref()
+                .map(super::path_guard::directory_path)
+                .transpose()
+                .map_err(|_| "artifact_dir must be inside RGAA_OUTPUT_DIR".to_owned())?,
             namespace: self.namespace,
             session: self.session,
             ..ExploreOptions::default()
@@ -102,11 +115,39 @@ mod tests {
             executable_path: Some("/tmp/obscura".to_owned()),
             ..ExploreRequest::default()
         }
-        .into_options()
+        .into_options_with_binary(Some("/tmp/obscura".to_owned()))
         .expect("options");
         assert!(!options.keep_open);
         assert!(!options.allow_private_network);
         assert!(options.viewport.is_none());
+        let different_binary = ExploreRequest {
+            url: "https://example.com".to_owned(),
+            executable_path: Some("/tmp/arbitrary-program".to_owned()),
+            ..ExploreRequest::default()
+        };
+        assert!(different_binary
+            .into_options_with_binary(Some("/tmp/obscura".to_owned()))
+            .is_err());
+    }
+
+    #[test]
+    fn public_conversion_reads_configured_binary_from_environment() {
+        let prior = std::env::var_os("RGAA_OBSCURA_BIN");
+        std::env::set_var("RGAA_OBSCURA_BIN", "/tmp/configured-obscura");
+        let options = ExploreRequest {
+            url: "https://example.com".to_owned(),
+            ..ExploreRequest::default()
+        }
+        .into_options()
+        .expect("configured binary");
+        assert_eq!(
+            options.executable_path,
+            PathBuf::from("/tmp/configured-obscura")
+        );
+        match prior {
+            Some(value) => std::env::set_var("RGAA_OBSCURA_BIN", value),
+            None => std::env::remove_var("RGAA_OBSCURA_BIN"),
+        }
     }
 
     #[test]
@@ -118,10 +159,14 @@ mod tests {
         };
         let mut bad_viewport = base();
         bad_viewport.viewport = Some(vec![1920]);
-        assert!(bad_viewport.into_options().is_err());
+        assert!(bad_viewport
+            .into_options_with_binary(Some("/tmp/obscura".to_owned()))
+            .is_err());
 
         let mut bad_include = base();
         bad_include.include = Some(vec!["verdict".to_owned()]);
-        assert!(bad_include.into_options().is_err());
+        assert!(bad_include
+            .into_options_with_binary(Some("/tmp/obscura".to_owned()))
+            .is_err());
     }
 }

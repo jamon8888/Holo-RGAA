@@ -3,6 +3,7 @@ pub mod analyze;
 pub mod explore;
 pub mod igt;
 pub mod lint;
+pub(crate) mod path_guard;
 pub mod remediate;
 pub mod source_map;
 pub mod verify_fix;

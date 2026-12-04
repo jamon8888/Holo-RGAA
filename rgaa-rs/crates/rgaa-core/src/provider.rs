@@ -547,13 +547,15 @@ impl LlmSettings {
     ) -> Result<Self, RgaaError> {
         let is_primary = prefix.is_empty();
         let key = |suffix: &str| format!("RGAA_LLM_{prefix}{suffix}");
-        // An empty value counts as unset, for *every* variable below: CI
-        // secrets and `.env` templates routinely inject a variable with no
-        // value, and treating that as a real setting turns a working
-        // configuration into a startup failure (a blank provider read as
-        // unknown, a blank base URL overriding the preset, a blank generic key
-        // hiding the provider's own, a blank timeout failing to parse).
-        let non_empty = |v: String| Some(v).filter(|v| !v.trim().is_empty());
+        // Empty values and unexpanded MCPB placeholders count as unset, for
+        // every variable below; otherwise optional settings can override
+        // presets or make valid configurations fail to parse.
+        let non_empty = |v: String| {
+            let trimmed = v.trim();
+            let is_empty_or_placeholder =
+                trimmed.is_empty() || (trimmed.starts_with("${") && trimmed.ends_with('}'));
+            (!is_empty_or_placeholder).then_some(v)
+        };
         let get = |name: &str| var(name).and_then(non_empty);
         // `RGAA_LLM_MODE` is unprefixed: it is an offer-level setting, not a
         // per-route one. Both the primary and any fallback route obey it.
@@ -1079,6 +1081,20 @@ mod tests {
             s.chat_completions_url(),
             "http://localhost:11434/v1/chat/completions"
         );
+    }
+
+    #[test]
+    fn mcpb_unexpanded_optional_placeholders_are_ignored() {
+        let settings = LlmSettings::from_env_with(env(&[
+            ("RGAA_LLM_PROVIDER", "ollama"),
+            ("RGAA_LLM_MODEL", "qwen2.5:14b-instruct"),
+            ("RGAA_LLM_BASE_URL", "${user_config.base_url}"),
+            ("RGAA_LLM_API_KEY", "${user_config.api_key}"),
+        ]))
+        .unwrap();
+
+        assert_eq!(settings.base_url, "http://localhost:11434/v1");
+        assert_eq!(settings.api_key_opt(), None);
     }
 
     #[test]

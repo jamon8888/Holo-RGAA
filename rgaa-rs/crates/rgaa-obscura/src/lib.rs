@@ -3448,6 +3448,7 @@ impl ObscuraBridge {
         let mut trap_counter = 0;
         let mut terminated_reason: Option<TerminationReason> = None;
         let mut completed_cycle = false;
+        let mut focus_did_not_move = false;
 
         let interactive_roles = [
             "button",
@@ -3491,7 +3492,7 @@ impl ObscuraBridge {
             let focused = if let Ok(r) = get_focused {
                 let result_val = r.get("result")?;
                 let v = result_val.get("value")?;
-                Some(v.clone())
+                Some(v.clone()).filter(|value| !value.is_null())
             } else {
                 None
             };
@@ -3516,14 +3517,16 @@ impl ObscuraBridge {
                 (String::new(), String::new(), String::new(), String::new())
             };
             if focused.is_none() {
+                focus_did_not_move = first_focused.is_none();
                 completed_cycle = true;
             }
 
             if !tag.is_empty() {
-                if interactive_roles.contains(&role.as_str())
-                    || tag == "a"
-                    || tag == "button"
-                    || tag == "input"
+                if !seen_identities.contains(&identity)
+                    && (interactive_roles.contains(&role.as_str())
+                        || tag == "a"
+                        || tag == "button"
+                        || tag == "input")
                 {
                     igt_elements.push(IgtElement {
                         role: role.clone(),
@@ -3595,7 +3598,13 @@ impl ObscuraBridge {
             terminated_reason = Some(TerminationReason::Timeout);
         }
 
-        if igt_elements.is_empty() {
+        if focus_did_not_move {
+            issues.push(IgtIssue {
+                rule: "keyboard-focus-did-not-move".to_string(),
+                element: "document".to_string(),
+                description: "Keyboard IGT is not executable under Obscura because focus did not move after Tab".to_string(),
+            });
+        } else if igt_elements.is_empty() {
             issues.push(IgtIssue {
                 rule: "no-interactive-elements".to_string(),
                 element: "document".to_string(),
@@ -3605,7 +3614,9 @@ impl ObscuraBridge {
 
         Some(IgtResults {
             keyboard: IgtResult {
-                status: if terminated_reason.is_some()
+                status: if focus_did_not_move {
+                    "not_executable".to_string()
+                } else if terminated_reason.is_some()
                     || issues.iter().any(|i| i.rule == "keyboard-trap")
                 {
                     "incomplete".to_string()
@@ -3704,6 +3715,74 @@ mod tests {
     /// A substrate path that cannot exist, so a start attempt stops at the
     /// version check instead of spawning a real server.
     const MISSING_BINARY: &str = "/nonexistent/rgaa-test/obscura";
+
+    async fn run_keyboard_with_focuses(focuses: Vec<serde_json::Value>) -> IgtResult {
+        use futures_util::SinkExt;
+        use tokio_tungstenite::tungstenite::Message;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let mut focus_index = 0;
+            while let Some(Ok(Message::Text(text))) = ws.next().await {
+                let command: serde_json::Value = serde_json::from_str(&text).unwrap();
+                let result = if command["method"] == "Runtime.evaluate" {
+                    let focus = focuses
+                        .get(focus_index)
+                        .cloned()
+                        .unwrap_or(serde_json::Value::Null);
+                    focus_index += 1;
+                    serde_json::json!({"result": {"type": "object", "subtype": focus.is_null().then_some("null"), "value": focus}})
+                } else {
+                    serde_json::json!({})
+                };
+                ws.send(Message::Text(
+                    serde_json::json!({"id": command["id"], "result": result}).to_string(),
+                ))
+                .await
+                .unwrap();
+            }
+        });
+        let (mut ws, _) = connect_async(format!("ws://{address}")).await.unwrap();
+        let mut config = AnalyzeConfig::default();
+        config.igt_tools.push("keyboard".into());
+        let request = AnalyzeRequest {
+            url: "https://fixture.test".into(),
+            config,
+        };
+        let result = ObscuraBridge::new()
+            .run_igt_keyboard(&mut ws, "fixture", &request)
+            .await
+            .unwrap()
+            .keyboard;
+        drop(ws);
+        server.await.unwrap();
+        result
+    }
+
+    #[tokio::test]
+    async fn keyboard_igt_reports_three_links_when_focus_moves() {
+        let focuses = ["A", "B", "C", "A"].map(|name| serde_json::json!({"tag":"a","role":"link","name":name,"id":name,"path":name})).into();
+        let result = run_keyboard_with_focuses(focuses).await;
+        assert_eq!(result.status, "complete");
+        assert_eq!(result.igt_elements.len(), 3);
+        assert!(!result
+            .issues
+            .iter()
+            .any(|issue| issue.rule == "no-interactive-elements"));
+    }
+
+    #[tokio::test]
+    async fn keyboard_igt_does_not_claim_no_elements_when_focus_does_not_move() {
+        let result = run_keyboard_with_focuses(vec![serde_json::Value::Null]).await;
+        assert_eq!(result.status, "not_executable");
+        assert!(!result
+            .issues
+            .iter()
+            .any(|issue| issue.rule == "no-interactive-elements"));
+    }
 
     #[test]
     fn plugin_capture_script_collects_the_page_inputs() {

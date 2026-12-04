@@ -1,0 +1,6 @@
+# Unité neutre à préciser par l'agence.
+[[offres]]
+id = "delivrabilite"
+intitule = "Délivrabilité"
+description = "Contrôles de délivrabilité portant sur SPF, DMARC et MX."
+unite = "à définir par l'agence"

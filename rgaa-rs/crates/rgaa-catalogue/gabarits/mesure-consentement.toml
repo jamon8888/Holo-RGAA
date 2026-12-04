@@ -1,0 +1,6 @@
+# Unité neutre à préciser par l'agence.
+[[offres]]
+id = "mesure-consentement"
+intitule = "Mesure et consentement"
+description = "Capture réseau des URL, types, statuts, en-têtes et octets ; parcours de consentement accepter ou refuser et séparation des traceurs avant et après."
+unite = "à définir par l'agence"

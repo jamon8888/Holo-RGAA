@@ -1,0 +1,6 @@
+# Unité neutre à préciser par l'agence.
+[[offres]]
+id = "maintenance-prouvee"
+intitule = "Maintenance prouvée"
+description = "Veille sur les contrôles automatiques de délivrabilité, de sécurité passive et de robots IA ; l'obsolescence est prévue à J1."
+unite = "à définir par l'agence"

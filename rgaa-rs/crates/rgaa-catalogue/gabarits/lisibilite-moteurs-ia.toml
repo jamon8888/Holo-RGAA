@@ -1,0 +1,6 @@
+# Unité neutre à préciser par l'agence.
+[[offres]]
+id = "lisibilite-moteurs-ia"
+intitule = "Lisibilité moteurs IA"
+description = "Contrôles des directives par robot dans robots.txt et de contenu absent du HTML brut."
+unite = "à définir par l'agence"

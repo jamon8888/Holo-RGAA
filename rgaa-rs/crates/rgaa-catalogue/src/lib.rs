@@ -6,6 +6,30 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use thiserror::Error;
 
+/// Gabarits d'offres neutres livrés avec le catalogue.
+#[must_use = "handle template catalogue parsing errors"]
+pub fn gabarits() -> Result<Catalogue, CatalogueError> {
+    depuis_toml(concat!(
+        include_str!("../gabarits/maintenance-prouvee.toml"),
+        "\n",
+        include_str!("../gabarits/conformite-eaa-ecommerce.toml"),
+        "\n",
+        include_str!("../gabarits/delivrabilite.toml"),
+        "\n",
+        include_str!("../gabarits/mesure-consentement.toml"),
+        "\n",
+        include_str!("../gabarits/assistants-ia.toml"),
+        "\n",
+        include_str!("../gabarits/lisibilite-moteurs-ia.toml"),
+        "\n",
+        include_str!("../gabarits/sous-titrage.toml"),
+        "\n",
+        include_str!("../gabarits/design-system.toml"),
+        "\n",
+        include_str!("../gabarits/dossier-marches-publics.toml"),
+    ))
+}
+
 /// Taille maximale acceptée pour `catalogue.toml`.
 pub const MAX_CATALOGUE_BYTES: usize = 1_048_576;
 
@@ -175,6 +199,39 @@ pub fn citable_offers(catalogue: &Catalogue) -> impl Iterator<Item = &Offre> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gabarits_livres_valides_sans_prix_ni_validation() {
+        let catalogue = gabarits().unwrap();
+        let attendus = [
+            "maintenance-prouvee",
+            "conformite-eaa-ecommerce",
+            "delivrabilite",
+            "mesure-consentement",
+            "assistants-ia",
+            "lisibilite-moteurs-ia",
+            "sous-titrage",
+            "design-system",
+            "dossier-marches-publics",
+        ];
+
+        assert_eq!(catalogue.offres.len(), attendus.len());
+        assert_eq!(validate(&catalogue), Ok(()));
+        assert_eq!(
+            catalogue
+                .offres
+                .iter()
+                .map(|offre| offre.id.as_str())
+                .collect::<HashSet<_>>(),
+            attendus.into_iter().collect()
+        );
+        assert!(catalogue.offres.iter().all(|offre| offre.prix.is_none()));
+        assert!(catalogue
+            .offres
+            .iter()
+            .all(|offre| offre.validation.is_none()));
+        assert_eq!(citable_offers(&catalogue).count(), 0);
+    }
 
     fn validation() -> Validation {
         Validation {

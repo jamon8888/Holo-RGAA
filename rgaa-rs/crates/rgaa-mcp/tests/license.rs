@@ -260,7 +260,16 @@ async fn stdio_dispatch_carries_the_licence_error() {
     }
     let analyze = analyze.unwrap();
     let expected = expected_denial(Feature::FullAudit).jsonrpc_error();
-    assert_eq!(analyze["error"], expected, "{analyze}");
+    assert_eq!(analyze["error"]["code"], expected["code"], "{analyze}");
+    assert_eq!(analyze["error"]["data"], expected["data"], "{analyze}");
+    assert_eq!(
+        analyze["error"]["message"],
+        format!(
+            "tool `analyze`: {}",
+            expected["message"].as_str().expect("denial message")
+        ),
+        "{analyze}"
+    );
     let lint = lint.unwrap();
     assert!(lint["error"].is_null(), "{lint}");
     assert!(lint["result"].is_object(), "{lint}");

@@ -13,6 +13,7 @@ pub mod methodologies;
 pub mod na_detection;
 pub mod non_conformity;
 pub mod provider;
+pub mod qualified_id;
 pub mod registry;
 pub mod review_decision;
 pub mod test_plan;
@@ -43,6 +44,7 @@ pub use provider::{
     endpoint_host, is_agent_publisher_endpoint, provider, LlmCoverage, LlmMode, LlmSettings,
     ModeStatus, Provider, FORBIDDEN_AGENT_HOSTS, PROVIDERS,
 };
+pub use qualified_id::{QualifiedId, QualifiedIdError, KNOWN_REFERENTIALS};
 pub use registry::{Mechanism, MechanismKind, MechanismRegistry, Outcome};
 pub use review_decision::{ReviewDecision, ReviewTarget};
 pub use test_plan::{CoverageLevel, TestRoute, TestRoutePlan};

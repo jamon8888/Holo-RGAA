@@ -324,6 +324,20 @@ def atomic_write(path: Path, text: str, *, exclusive: bool = False) -> None:
 
 
 _UNCHECKED = object()
+_SECRET_SETTING = re.compile(
+    r"(?i)(?:api[_-]?(?:key|token)|token|password|secret|credential|license[_-]?key|approval[_-]?key)"
+)
+
+
+def _may_contain_secrets(path: Path) -> bool:
+    if path.name.lower() in {"llm.env", "compte.env", "license.toml", "approval.key"}:
+        return True
+    if path.name.lower().endswith(".env"):
+        return True
+    try:
+        return bool(_SECRET_SETTING.search(path.read_text(encoding="utf-8")))
+    except UnicodeDecodeError:
+        return True
 
 
 def backup_and_write(path: Path, text: str, *, expected_sha256: object = _UNCHECKED) -> str | None:
@@ -346,7 +360,7 @@ def backup_and_write(path: Path, text: str, *, expected_sha256: object = _UNCHEC
         not path.exists() or sha256_file(path) != expected_sha256
     ):
         raise ConfigConflict(f"{path} changed after planning")
-    if path.exists():
+    if path.exists() and not _may_contain_secrets(path):
         stamp = _dt.datetime.now().strftime("%Y%m%d%H%M%S")
         stem = f"{path.name}.agent-harness.bak.{stamp}"
         for sequence in range(1000):

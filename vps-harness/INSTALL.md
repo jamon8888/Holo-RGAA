@@ -110,9 +110,10 @@ agent-harness bootstrap --apply --json    # code 0
 Garanties :
 
 - `--check` ne modifie aucun fichier ;
-- `--apply` ne touche que la clé `basemind`, fait une **sauvegarde horodatée**
-  (`<config>.agent-harness.bak.<AAAAMMJJHHMMSS>`) avant chaque écriture, puis
-  revérifie le résultat ;
+- `--apply` ne touche que la clé `basemind`, sauvegarde les configurations
+  existantes sans champ sensible (`<config>.agent-harness.bak.<AAAAMMJJHHMMSS>`)
+  avant écriture, puis revérifie le résultat. Les fichiers `.env` et les
+  configurations mentionnant un champ de secret connu ne sont jamais copiés ;
 - relancer `--apply` ne change rien (idempotent) ;
 - les configs JSONC sont resérialisées lorsqu'une modification est nécessaire
   (les commentaires sont normalisés), mais l'original est toujours dans la
@@ -165,7 +166,7 @@ réversible :
 ```sh
 rm -f "$HOME/.local/bin/agent-harness"
 rm -rf "$HOME/.local/share/agent-harness"
-# pour annuler bootstrap : restaurer les fichiers .agent-harness.bak.* à la main
+# pour annuler bootstrap : restaurer les sauvegardes non sensibles à la main
 ```
 
 ## 9. Dépannage

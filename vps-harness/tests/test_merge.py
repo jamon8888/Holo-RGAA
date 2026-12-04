@@ -176,6 +176,23 @@ command = "npx"
 
 
 class SafeWriteTests(TempEnvTestCase):
+    def test_secret_bearing_config_is_not_backed_up(self):
+        path = self.root / "config.json"
+        path.write_text('{"env":{"RGAA_LLM_API_KEY":"fake-placeholder"}}\n')
+
+        backup = backup_and_write(path, '{"updated":true}\n')
+
+        self.assertIsNone(backup)
+        self.assertEqual(path.read_text(), '{"updated":true}\n')
+        self.assertEqual(list(self.root.glob("*.bak.*")), [])
+
+    def test_env_file_is_never_backed_up(self):
+        path = self.root / "llm.env"
+        path.write_text("CUSTOM_PROVIDER_TOKEN=fake-placeholder\n")
+
+        self.assertIsNone(backup_and_write(path, "updated\n"))
+        self.assertEqual(list(self.root.glob("*.bak.*")), [])
+
     def test_backup_and_write_creates_backup_once(self):
         path = self.root / "config.json"
         path.write_text("original\n", encoding="utf-8")

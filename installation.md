@@ -287,6 +287,52 @@ Les autres fournisseurs (openai, openrouter, groq, ollama, vllm, etc.) sont docu
 dans `.env.example`. Ne **jamais** commiter `.env`. Une variable déjà présente dans
 l'environnement (systemd, CI) l'emporte sur `.env`.
 
+### 5.2 Configuration des secrets
+
+`rgaa-mcp` (stdio, lancé par Claude Code ou Claude Desktop) charge le premier
+`.env` trouvé dans le répertoire courant ou ses parents, puis, dans
+`$XDG_CONFIG_HOME/rgaa` (par défaut `~/.config/rgaa`), `llm.env`, `compte.env`
+et enfin `.env` pour compatibilité. **La première valeur rencontrée gagne** :
+l'environnement du processus prime sur le `.env` du projet, qui prime sur
+`llm.env`, puis `compte.env`, puis l'ancien `.env` utilisateur. Un fichier
+utilisateur absent est ignoré; un fichier lisible par le groupe ou les autres
+utilisateurs sous Unix fait échouer le démarrage (`chmod 600`).
+
+Créez les fichiers privés avec :
+
+```bash
+install -d -m 700 "${XDG_CONFIG_HOME:-$HOME/.config}/rgaa"
+umask 077
+$EDITOR "${XDG_CONFIG_HOME:-$HOME/.config}/rgaa/llm.env"
+$EDITOR "${XDG_CONFIG_HOME:-$HOME/.config}/rgaa/compte.env"
+chmod 600 "${XDG_CONFIG_HOME:-$HOME/.config}/rgaa/llm.env" \
+  "${XDG_CONFIG_HOME:-$HOME/.config}/rgaa/compte.env"
+```
+
+`llm.env` contient la route et la clé du fournisseur (`MYIA_API_KEY`, la
+variable native du fournisseur ou `RGAA_LLM_API_KEY`). `compte.env` peut
+contenir `RGAA_LICENSE_KEY`. Ces deux fichiers ne sont lus que par `rgaa-mcp`;
+les autres binaires reçoivent leurs variables selon le tableau ci-dessous.
+
+| Binaire | Source de la clé / configuration vérifiée dans le code |
+|---|---|
+| `rgaa` (TUI) et `rgaa-cli` | Variables du processus, puis `.env` du projet (répertoire courant ou parent), puis `~/.config/rgaa/.env`; l’environnement déjà défini garde la priorité. |
+| `rgaa-mcp` (stdio) | Variables du processus, `.env` du projet, puis `llm.env`, `compte.env`, `.env` sous `$XDG_CONFIG_HOME/rgaa` (détails et priorité ci-dessus). |
+| `rgaa-api` | Variables du processus et `.env` du répertoire courant ou d’un parent; licence via `RGAA_LICENSE_KEY` ou `~/.config/rgaa/license.toml`. |
+| `rgaa-mcp-http` | Variables du processus uniquement; le binaire ne charge pas de fichier dotenv. Configurez-les dans l’unité systemd ou son `EnvironmentFile`. |
+
+**Rotation** : créez une nouvelle clé chez le fournisseur, remplacez la valeur
+dans `llm.env` (ou dans la source d’environnement du service), redémarrez le
+processus concerné et vérifiez une requête, puis révoquez l’ancienne clé. Les
+clés `RGAA_LICENSE_KEY` se renouvellent auprès de l’émetteur de licence et se
+remplacent dans `compte.env` ou la source d’environnement concernée.
+
+Ne versionnez jamais `.env`, `llm.env`, `compte.env`, les fichiers de licence,
+les clés d’approbation ni les exports ou journaux contenant des valeurs
+secrètes. Le dépôt ignore `.env`; les autres noms doivent rester sous le
+répertoire de configuration utilisateur. Le dépôt ignore aussi `llm.env`,
+`compte.env`, `license.toml` et `approval.key`.
+
 ---
 
 ## 6. Navigateur Obscura 0.2.4 (substrat épinglé)

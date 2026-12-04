@@ -296,6 +296,12 @@ impl McpFailure {
     }
 }
 
+async fn validate_analyze_egress(url: &str) -> Result<(), McpFailure> {
+    rgaa_orchestrator::egress::validate_audit_url(url)
+        .await
+        .map_err(|_| McpFailure::policy("URL must resolve only to a public address"))
+}
+
 const SECRET_KEYS: &[&str] = &[
     "password",
     "passwd",
@@ -1239,6 +1245,9 @@ macro_rules! tool_router_impl {
                         .0
                         .to_domain()
                         .map_err(McpFailure::into_error_data)?;
+                    validate_analyze_egress(&domain.url)
+                        .await
+                        .map_err(McpFailure::into_error_data)?;
                     let result = self
                         .analyze_service
                         .analyze_with_screenshot_writer(domain, screenshot_writer)
@@ -1590,6 +1599,14 @@ impl ServerHandler for ToolServer {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn analyze_rejects_loopback_targets_with_the_shared_egress_policy() {
+        let error = validate_analyze_egress("http://127.0.0.1:8080/")
+            .await
+            .expect_err("loopback must be refused before browser navigation");
+        assert_eq!(error.code(), "POLICY_DENIED");
+    }
 
     struct CaptureProbe;
 

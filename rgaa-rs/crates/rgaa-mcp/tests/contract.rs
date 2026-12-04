@@ -336,7 +336,7 @@ async fn analyze_handler_distinguishes_execution_failure_and_redacts_secrets() {
     .with_license(Arc::new(rgaa_license::LicenseGate::unrestricted()));
     let result = server
         .analyze(Parameters(AnalyzeRequest {
-            url: "https://example.test".into(),
+            url: "https://93.184.216.34/".into(),
             config: Default::default(),
             viewport_width: None,
             viewport_height: None,

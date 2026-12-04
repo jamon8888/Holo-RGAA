@@ -61,6 +61,13 @@ pub fn tool_license(tool: &str) -> Option<ToolLicense> {
         "list_criteria"
         | "get_test_methodology"
         | "list_analysis_plugins"
+        // shortcut: Compte has no licence Feature yet; add it when F-DIST-4 lands.
+        | "compte_list"
+        | "compte_get"
+        | "compte_create"
+        | "compte_add_asset"
+        | "compte_import"
+        | "compte_brief"
         | "initialize"
         | "tools/list" => Exempt,
         // shortcut: unmetered today (its handler never calls `admit`); decide whether it

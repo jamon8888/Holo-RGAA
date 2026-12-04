@@ -23,7 +23,9 @@
         "RGAA_LLM_PROVIDER": "${user_config.provider}",
         "RGAA_LLM_API_KEY": "${user_config.api_key}",
         "RGAA_LLM_MODEL": "${user_config.model}",
-        "RGAA_LLM_BASE_URL": "${user_config.base_url}"
+        "RGAA_LLM_BASE_URL": "${user_config.base_url}",
+        "RGAA_COMPTE_BASE_URL": "${user_config.compte_base_url}",
+        "RGAA_COMPTE_API_KEY": "${user_config.compte_api_key}"
       },
       "platform_overrides": {
         "win32": {
@@ -35,7 +37,9 @@
             "RGAA_LLM_PROVIDER": "${user_config.provider}",
             "RGAA_LLM_API_KEY": "${user_config.api_key}",
             "RGAA_LLM_MODEL": "${user_config.model}",
-            "RGAA_LLM_BASE_URL": "${user_config.base_url}"
+            "RGAA_LLM_BASE_URL": "${user_config.base_url}",
+            "RGAA_COMPTE_BASE_URL": "${user_config.compte_base_url}",
+            "RGAA_COMPTE_API_KEY": "${user_config.compte_api_key}"
           }
         }
       }
@@ -78,6 +82,19 @@
       "type": "string",
       "title": "URL du fournisseur personnalisé",
       "description": "Requise pour le fournisseur custom.",
+      "required": false
+    },
+    "compte_base_url": {
+      "type": "string",
+      "title": "URL de l'instance Compte de l'agence",
+      "description": "URL HTTPS de l'API de l'agence qui conserve son portefeuille de comptes.",
+      "required": false
+    },
+    "compte_api_key": {
+      "type": "string",
+      "title": "Clé API Compte de l'agence",
+      "description": "Clé de l'instance de l'agence avec portée compte:write.",
+      "sensitive": true,
       "required": false
     }
   },

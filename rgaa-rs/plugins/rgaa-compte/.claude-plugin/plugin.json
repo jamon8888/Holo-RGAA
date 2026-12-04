@@ -1,0 +1,9 @@
+{
+  "name": "rgaa-compte",
+  "version": "0.1.0",
+  "description": "Portefeuille d'agence et brief de compte via le moteur MCP Holo partagé.",
+  "author": { "name": "Holo RGAA", "url": "https://github.com/jamon8888/Holo-RGAA" },
+  "license": "MIT",
+  "keywords": ["compte", "agence", "brief", "mcp"],
+  "repository": "https://github.com/jamon8888/Holo-RGAA"
+}

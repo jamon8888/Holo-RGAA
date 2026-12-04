@@ -164,8 +164,9 @@ rgaa-cli policy --baseline baseline.json --current current.json
 
 ### MCP Server (Claude Code)
 
-The MCP server provides twelve tools for Claude Code. These are the names the
-server actually registers — call them exactly as written:
+The MCP server provides twelve RGAA tools plus six Compte tools that require
+the agency API configuration. These are the names the server registers; call
+them exactly as written:
 
 - `analyze` - Per-criterion findings for one page, with evidence and justification
 - `audit_url` - Full site audit through the orchestrator; returns a summary (`taux_global`, `etat_conformite`) plus `sampled_page_urls`
@@ -178,6 +179,12 @@ server actually registers — call them exactly as written:
 - `run_analysis_plugin` - Run one analysis plugin and return proofs, never a status or verdict
 - `source_map` - Map a browser finding back to the template that produced it: `source_location` (file, line, column, snippet) per finding. Best-effort literal match over React JSX, Vue SFC, Angular and vanilla HTML; ambiguous findings return in `unmappable` rather than guessed
 - `verify_fix` - Re-verify corrected files against a reference audit (`fixed` / `remaining` / `new` / `unverified`)
+- `compte_list` - Paginated agency account list (requires the agency API)
+- `compte_get` - Read account status, follow-up date, and mandate presence
+- `compte_create` - Create an account as a prospect
+- `compte_add_asset` - Add a URL, domain, or repository
+- `compte_import` - Import a bounded URL list or one-column CSV
+- `compte_brief` - Assemble deterministic Markdown from structured account evidence and evaluated opportunities
 - `igt` - Guided keyboard test (**deprecated**: use `analyze` with `config.igt_tools: ["keyboard"]`)
 
 `audit_url` returns a summary only. For per-criterion detail, call `analyze`

@@ -115,6 +115,12 @@ async fn tools_list_returns_every_registered_tool() {
         vec![
             "analyze",
             "audit_url",
+            "compte_add_asset",
+            "compte_brief",
+            "compte_create",
+            "compte_get",
+            "compte_import",
+            "compte_list",
             "get_audit_result",
             "get_test_methodology",
             "igt",
@@ -172,6 +178,23 @@ async fn lint_static_rejects_a_request_with_no_sources() {
     )
     .await;
     assert!(resp["error"].is_object(), "{resp}");
+}
+
+#[tokio::test]
+async fn compte_tool_is_dispatched_over_http_and_rejects_unknown_input() {
+    let (addr, _h) = spawn(Duration::ZERO).await;
+    let resp = rpc(
+        addr,
+        serde_json::json!({
+            "jsonrpc":"2.0","id":9,"method":"tools/call",
+            "params":{"name":"compte_create","arguments":{"nom":"Agence","unexpected":true}}
+        }),
+    )
+    .await;
+    assert!(
+        resp["error"].is_object(),
+        "unknown field must fail before network access: {resp}"
+    );
 }
 
 #[tokio::test]

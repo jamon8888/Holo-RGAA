@@ -13,7 +13,7 @@ use schemars::schema_for;
 use std::sync::Arc;
 
 /// The tool surface is a contract with every agent already wired to this
-/// server, so growing it is a deliberate act: #166 adds `lint_static`.
+/// server, so growing it is a deliberate act.
 #[test]
 fn exposes_every_registered_agent_tool() {
     #[cfg_attr(not(feature = "dev-explore"), allow(unused_mut))]
@@ -30,6 +30,12 @@ fn exposes_every_registered_agent_tool() {
         "get_test_methodology",
         "list_analysis_plugins",
         "run_analysis_plugin",
+        "compte_list",
+        "compte_get",
+        "compte_create",
+        "compte_add_asset",
+        "compte_import",
+        "compte_brief",
     ];
     #[cfg(feature = "dev-explore")]
     expected.insert(0, "explore");

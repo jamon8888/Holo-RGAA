@@ -1,4 +1,4 @@
-//! Three-tool MCP facade for the local RGAA engine.
+//! MCP facade for the local RGAA engine and the configured agency account API.
 
 pub mod license;
 pub mod server;

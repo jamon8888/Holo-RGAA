@@ -993,7 +993,7 @@ pub struct ToolServer {
 
 impl ToolServer {
     #[cfg(not(feature = "dev-explore"))]
-    pub const fn tool_names() -> [&'static str; 12] {
+    pub const fn tool_names() -> [&'static str; 18] {
         [
             "analyze",
             "remediate",
@@ -1007,11 +1007,17 @@ impl ToolServer {
             "get_test_methodology",
             "list_analysis_plugins",
             "run_analysis_plugin",
+            "compte_list",
+            "compte_get",
+            "compte_create",
+            "compte_add_asset",
+            "compte_import",
+            "compte_brief",
         ]
     }
 
     #[cfg(feature = "dev-explore")]
-    pub const fn tool_names() -> [&'static str; 13] {
+    pub const fn tool_names() -> [&'static str; 19] {
         [
             "explore",
             "analyze",
@@ -1026,6 +1032,12 @@ impl ToolServer {
             "get_test_methodology",
             "list_analysis_plugins",
             "run_analysis_plugin",
+            "compte_list",
+            "compte_get",
+            "compte_create",
+            "compte_add_asset",
+            "compte_import",
+            "compte_brief",
         ]
     }
 
@@ -1173,6 +1185,47 @@ macro_rules! tool_router_impl {
         #[tool_router(vis = "pub")]
         impl ToolServer {
             $($extra_tool)*
+                #[tool(name = "compte_list", description = "List agency accounts with bounded pagination; includes status and follow-up end date.")]
+                pub async fn compte_list(&self, request: rmcp::handler::server::wrapper::Parameters<CompteListInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    let input = request.0;
+                    if input.limit.is_some_and(|n| n == 0 || n > 500) || input.offset.is_some_and(|n| n > 1_000_000) { return Err(McpFailure::invalid("pagination is outside the allowed bounds").into_error_data()); }
+                    let query = format!("?limit={}&offset={}", input.limit.unwrap_or(100), input.offset.unwrap_or(0));
+                    let value = compte_request(reqwest::Method::GET, &format!("/v1/comptes{query}"), None).await.map_err(McpFailure::into_error_data)?;
+                    Ok(rmcp::handler::server::wrapper::Json(value))
+                }
+                #[tool(name = "compte_get", description = "Read one agency account, including its status and whether a mandate is recorded.")]
+                pub async fn compte_get(&self, request: rmcp::handler::server::wrapper::Parameters<CompteGetInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    validate_account_id(&request.0.id).map_err(McpFailure::into_error_data)?;
+                    let value = compte_request(reqwest::Method::GET, &format!("/v1/comptes/{}", request.0.id), None).await.map_err(McpFailure::into_error_data)?;
+                    Ok(rmcp::handler::server::wrapper::Json(value))
+                }
+                #[tool(name = "compte_create", description = "Create an account as a prospect. Conversion to client remains a human action.")]
+                pub async fn compte_create(&self, request: rmcp::handler::server::wrapper::Parameters<CompteCreateInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    let nom = request.0.nom.trim();
+                    if nom.is_empty() || nom.chars().count() > 200 { return Err(McpFailure::invalid("account name must contain 1 to 200 characters").into_error_data()); }
+                    let value = compte_request(reqwest::Method::POST, "/v1/comptes", Some(serde_json::json!({"nom": nom}))).await.map_err(McpFailure::into_error_data)?;
+                    Ok(rmcp::handler::server::wrapper::Json(value))
+                }
+                #[tool(name = "compte_add_asset", description = "Add a URL, domain or repository asset to an account.")]
+                pub async fn compte_add_asset(&self, request: rmcp::handler::server::wrapper::Parameters<CompteAddAssetInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    let input = request.0;
+                    validate_account_id(&input.compte_id).map_err(McpFailure::into_error_data)?;
+                    if !matches!(input.type_actif.as_str(), "url" | "domaine" | "depot") || input.valeur.trim().is_empty() || input.valeur.chars().count() > 2048 { return Err(McpFailure::invalid("invalid account asset").into_error_data()); }
+                    if input.type_actif == "url" { validate_account_url(&input.valeur).map_err(McpFailure::into_error_data)?; }
+                    let value = compte_request(reqwest::Method::POST, &format!("/v1/comptes/{}/actifs", input.compte_id), Some(serde_json::json!({"type_actif": input.type_actif, "valeur": input.valeur}))).await.map_err(McpFailure::into_error_data)?;
+                    Ok(rmcp::handler::server::wrapper::Json(value))
+                }
+                #[tool(name = "compte_import", description = "Import up to 1000 accounts from a URL list or one-column CSV.")]
+                pub async fn compte_import(&self, request: rmcp::handler::server::wrapper::Parameters<CompteImportInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    let input = request.0;
+                    validate_compte_import(&input).map_err(McpFailure::into_error_data)?;
+                    let value = compte_request(reqwest::Method::POST, "/v1/comptes/import", Some(serde_json::to_value(input).map_err(|_| McpFailure::invalid("invalid import input").into_error_data())?)).await.map_err(McpFailure::into_error_data)?;
+                    Ok(rmcp::handler::server::wrapper::Json(value))
+                }
+                #[tool(name = "compte_brief", description = "Assemble the deterministic Markdown account brief from structured current and previous observations and already evaluated opportunities. No price or opportunity calculation occurs here.")]
+                pub fn compte_brief(&self, request: rmcp::handler::server::wrapper::Parameters<CompteBriefInput>) -> Result<String, ErrorData> {
+                    build_compte_brief(request.0).map_err(McpFailure::into_error_data)
+                }
                 #[tool(
                     name = "analyze",
                     description = "Analyze a URL for RGAA accessibility findings. Returns detailed per-criterion findings with criterion_id, status (Pass/Fail/NeedsReview/NotTested/NotApplicable/Error), source (axe-core/gap-fix/agent/manual), evidence, and justification. Note: Both Manuel and PartiellementAutomatable criteria map to NeedsReview status — watch this single status for human-review items."

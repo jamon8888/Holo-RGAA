@@ -85,6 +85,7 @@ pub struct Compte {
     pub statut: String,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub suivi_termine_at: Option<NaiveDate>,
+    pub mandat_present: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -224,7 +225,7 @@ pub async fn purge(
         .begin()
         .await
         .map_err(|error| internal_error("begin account purge", error))?;
-    let rows = sqlx::query("SELECT id, nom, statut, created_at, suivi_termine_at FROM comptes_clients WHERE org_id = $1 ORDER BY id FOR UPDATE")
+    let rows = sqlx::query("SELECT id, nom, statut, created_at, suivi_termine_at, mandat_date IS NOT NULL AS mandat_present FROM comptes_clients WHERE org_id = $1 ORDER BY id FOR UPDATE")
         .bind(input.org_id).fetch_all(&mut *tx).await
         .map_err(|error| internal_error("list accounts for purge", error))?;
     let accounts = rows
@@ -276,7 +277,7 @@ pub async fn create(
     if !valid_compte_name(nom) || !valid_initial_status(input.statut.as_deref()) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let row = sqlx::query("INSERT INTO comptes_clients (org_id, nom, statut) VALUES ($1, $2, 'prospect') RETURNING id, nom, statut, created_at, suivi_termine_at")
+    let row = sqlx::query("INSERT INTO comptes_clients (org_id, nom, statut) VALUES ($1, $2, 'prospect') RETURNING id, nom, statut, created_at, suivi_termine_at, FALSE AS mandat_present")
         .bind(auth.org_id)
         .bind(nom)
         .fetch_one(state.storage.pool())
@@ -313,6 +314,9 @@ fn account_from_row(row: &PgRow) -> Result<Compte, StatusCode> {
         suivi_termine_at: row
             .try_get("suivi_termine_at")
             .map_err(|error| internal_error("decode account follow-up end date", error))?,
+        mandat_present: row
+            .try_get("mandat_present")
+            .map_err(|error| internal_error("decode account mandate presence", error))?,
     })
 }
 
@@ -322,7 +326,7 @@ pub async fn get(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Compte>, StatusCode> {
     let row = sqlx::query(
-        "SELECT id, nom, statut, created_at, suivi_termine_at FROM comptes_clients WHERE org_id = $1 AND id = $2",
+        "SELECT id, nom, statut, created_at, suivi_termine_at, mandat_date IS NOT NULL AS mandat_present FROM comptes_clients WHERE org_id = $1 AND id = $2",
     )
     .bind(auth.org_id)
     .bind(id)
@@ -338,7 +342,7 @@ pub async fn list(
     Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Vec<Compte>>, StatusCode> {
-    let rows = sqlx::query("SELECT id, nom, statut, created_at, suivi_termine_at FROM comptes_clients WHERE org_id = $1 ORDER BY created_at DESC, id LIMIT $2 OFFSET $3")
+    let rows = sqlx::query("SELECT id, nom, statut, created_at, suivi_termine_at, mandat_date IS NOT NULL AS mandat_present FROM comptes_clients WHERE org_id = $1 ORDER BY created_at DESC, id LIMIT $2 OFFSET $3")
         .bind(auth.org_id)
         .bind(page_limit(query.limit))
         .bind(i64::from(query.offset.unwrap_or_default()))
@@ -735,6 +739,22 @@ fn sqlstate_status(code: Option<&str>) -> StatusCode {
 mod tests {
     use super::*;
 
+    #[test]
+    fn account_response_exposes_mandate_presence_without_mandate_details() {
+        let account = Compte {
+            id: Uuid::nil(),
+            nom: "Agence".into(),
+            statut: "prospect".into(),
+            created_at: Utc::now(),
+            suivi_termine_at: None,
+            mandat_present: true,
+        };
+        let value = serde_json::to_value(account).expect("account JSON");
+        assert_eq!(value["mandat_present"], true);
+        assert!(value.get("mandat_portees").is_none());
+        assert!(value.get("mandat_signataire").is_none());
+    }
+
     fn mandate<'a>(date: NaiveDate, scopes: &'a [String]) -> Mandate<'a> {
         Mandate {
             scopes,
@@ -922,6 +942,7 @@ mod tests {
             statut: "prospect".into(),
             created_at,
             suivi_termine_at: None,
+            mandat_present: false,
         };
         let cases = [
             (

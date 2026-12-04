@@ -19,11 +19,14 @@ import json, sys
 m = json.load(open(sys.argv[1], encoding="utf-8"))
 assert m["manifest_version"] == "0.1"
 assert m["server"]["type"] == "binary"
-assert set(m["user_config"]) == {"import_dir", "output_dir", "provider", "api_key", "model", "base_url"}
+assert set(m["user_config"]) == {"import_dir", "output_dir", "provider", "api_key", "model", "base_url", "compte_base_url", "compte_api_key"}
 assert m["user_config"]["api_key"]["sensitive"] is True
+assert m["user_config"]["compte_api_key"]["sensitive"] is True
 assert m["user_config"]["provider"]["default"] == "ollama"
 assert "RGAA_LLM_MODEL" in m["server"]["mcp_config"]["env"]
 assert "RGAA_LLM_BASE_URL" in m["server"]["mcp_config"]["env"]
+assert "RGAA_COMPTE_BASE_URL" in m["server"]["mcp_config"]["env"]
+assert "RGAA_COMPTE_API_KEY" in m["server"]["mcp_config"]["env"]
 assert "${user_config.import_dir}" in m["server"]["mcp_config"]["env"]["RGAA_SOURCE_MAP_ROOTS"]
 import importlib.util
 spec = importlib.util.spec_from_file_location("pack_mcpb", sys.argv[1].replace("manifest.json", "scripts/pack-mcpb.py"))

@@ -570,6 +570,48 @@ async fn call_tool(server: &ToolServer, params: CallToolRequestParams) -> Result
                 )
             })?
         }
+        "compte_list" => {
+            let req: rgaa_mcp::CompteListInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.compte_list(Parameters(req)).await?;
+            serde_json::to_value(resp).map_err(|e| {
+                ErrorData::internal_error(format!("serialize compte_list response: {e}"), None)
+            })?
+        }
+        "compte_get" => {
+            let req: rgaa_mcp::CompteGetInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.compte_get(Parameters(req)).await?;
+            serde_json::to_value(resp).map_err(|e| {
+                ErrorData::internal_error(format!("serialize compte_get response: {e}"), None)
+            })?
+        }
+        "compte_create" => {
+            let req: rgaa_mcp::CompteCreateInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.compte_create(Parameters(req)).await?;
+            serde_json::to_value(resp).map_err(|e| {
+                ErrorData::internal_error(format!("serialize compte_create response: {e}"), None)
+            })?
+        }
+        "compte_add_asset" => {
+            let req: rgaa_mcp::CompteAddAssetInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.compte_add_asset(Parameters(req)).await?;
+            serde_json::to_value(resp).map_err(|e| {
+                ErrorData::internal_error(format!("serialize compte_add_asset response: {e}"), None)
+            })?
+        }
+        "compte_import" => {
+            let req: rgaa_mcp::CompteImportInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.compte_import(Parameters(req)).await?;
+            serde_json::to_value(resp).map_err(|e| {
+                ErrorData::internal_error(format!("serialize compte_import response: {e}"), None)
+            })?
+        }
+        "compte_brief" => {
+            let req: rgaa_mcp::CompteBriefInput = parse_args(name, arguments)?;
+            let resp = server.compte_brief(Parameters(req))?;
+            serde_json::to_value(resp).map_err(|e| {
+                ErrorData::internal_error(format!("serialize compte_brief response: {e}"), None)
+            })?
+        }
         other => {
             return Err(ErrorData::invalid_params(
                 format!("unknown tool: {other}"),

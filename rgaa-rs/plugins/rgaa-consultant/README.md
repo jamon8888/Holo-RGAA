@@ -119,9 +119,10 @@ skill warns about photosensitive content before any replay. See `SPEC.md` and
 
 ## MCP Server
 
-The plugin bundles `rgaa-mcp` (stdio transport) exposing **twelve** tools. Every
-skill reaches for these first; the `rgaa` CLI is a fallback for when no MCP
-session is available, not the primary path.
+The plugin bundles `rgaa-mcp` (stdio transport) exposing **twelve RGAA tools**.
+The shared engine also exposes the six `compte_*` tools when the Compte plugin
+is used. Every accessibility skill reaches for the RGAA tools first; the `rgaa`
+CLI is a fallback for when no MCP session is available, not the primary path.
 
 | Tool | Signature | Use it for |
 |------|-----------|------------|
@@ -154,7 +155,7 @@ Both `Manuel` and `PartiellementAutomatable` criteria surface as the single
 
 ### HTTP transport
 
-`rgaa-mcp-http` — equivalently `rgaa mcp-server` — serves the same twelve tools
+`rgaa-mcp-http` — equivalently `rgaa mcp-server` — serves the same tool groups
 as JSON-RPC over `POST /mcp`, with audit progress on `GET /mcp/events` (SSE).
 
 Both are authorized **before** a tool runs. Cross-origin access is **denied

@@ -23,6 +23,8 @@ python3 scripts/pack-mcpb.py --version latest --release-dir ./dist --output-dir 
 
 Le manifeste suit le schéma MCPB 0.1 publié par le projet MCPB. Aucun modèle local ni secret n’est versionné.
 
+Le manifeste propose aussi `compte_base_url` et `compte_api_key` facultatifs pour activer le portefeuille Compte de l'agence ; renseigner une URL HTTP(S) et une clé d'API de portée `compte:write`. Ces paramètres sont distincts de `base_url` et `api_key`, qui restent ceux du fournisseur LLM.
+
 ## Installer
 
 Ouvrir le `.mcpb` correspondant à la plateforme dans Claude Desktop, choisir explicitement le répertoire des sources et celui de sortie, puis choisir le fournisseur LLM. Le fournisseur local `ollama` est présélectionné ; renseigner un modèle, et une URL pour `custom`. La clé est sensible et reste vide pour les fournisseurs locaux. Réinstaller manuellement le paquet pour une mise à jour. Le plugin Claude Code et `install.sh` restent les replis pour les clients qui n’acceptent pas les extensions.

@@ -10,6 +10,14 @@
   },
   "plugins": [
     {
+      "name": "rgaa-compte",
+      "source": "./rgaa-rs/plugins/rgaa-compte",
+      "description": "Portefeuille de l'agence, import et brief de compte sur le moteur MCP partagé ; mandat et clôture restent humains.",
+      "version": "0.1.0",
+      "category": "business",
+      "keywords": ["compte", "agence", "brief", "mcp"]
+    },
+    {
       "name": "rgaa-accessibility",
       "source": "./rgaa-rs/plugins/rgaa-consultant",
       "description": "RGAA 4.1.2 accessibility auditing for French compliance: audits, triage, approval-gated remediation, keyboard IGT, fix verification and compliance reports over all 106 criteria.",

@@ -8170,6 +8170,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rgaa-catalogue"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
 name = "rgaa-cli"
 version = "0.1.0"
 dependencies = [

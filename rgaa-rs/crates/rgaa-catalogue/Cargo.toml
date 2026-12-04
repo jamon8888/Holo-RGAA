@@ -1,0 +1,13 @@
+[package]
+name = "rgaa-catalogue"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Validation du catalogue d'offres d'une agence"
+rust-version.workspace = true
+
+[dependencies]
+chrono = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+toml = { workspace = true }

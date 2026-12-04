@@ -607,7 +607,7 @@ async fn call_tool(server: &ToolServer, params: CallToolRequestParams) -> Result
         }
         "compte_brief" => {
             let req: rgaa_mcp::CompteBriefInput = parse_args(name, arguments)?;
-            let resp = server.compte_brief(Parameters(req))?;
+            let resp = server.compte_brief(Parameters(req)).await?;
             serde_json::to_value(resp).map_err(|e| {
                 ErrorData::internal_error(format!("serialize compte_brief response: {e}"), None)
             })?

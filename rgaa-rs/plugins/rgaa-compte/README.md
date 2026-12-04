@@ -8,6 +8,6 @@ Installation depuis le marketplace :
 /plugin install rgaa-compte --marketplace jamon8888/Holo-RGAA
 ```
 
-Les outils de cette première tranche couvrent la lecture paginée, la création prospect, l'ajout d'actif, l'import CSV/URL et l'assemblage déterministe d'un brief à partir de données structurées. Les passages et constats doivent être fournis par l'appelant : le branchement aux bundles d'audit n'est pas encore livré.
+Les outils de cette première tranche couvrent la lecture paginée, la création prospect, l'ajout d'actif, l'import CSV/URL et l'assemblage déterministe d'un brief. Pour `compte_brief`, l'appelant fournit le `compte_id`, les actifs concernés, les passages et constats, ainsi que les opportunités déjà évaluées ; le nom, le statut et `mandat_present` sont lus depuis l'API de l'instance. Les passages et constats doivent être fournis par l'appelant : le branchement aux bundles d'audit n'est pas encore livré.
 
 Un mandat et une clôture de suivi sont des actions humaines. Le modèle peut lire le statut et la présence du mandat, mais ne peut ni créer ni modifier un mandat, ni clôturer le suivi. Aucune action active ni aucun e-mail n'est envoyé.

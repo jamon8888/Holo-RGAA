@@ -5,7 +5,7 @@ description: Préparer un brief de compte avant un rendez-vous à partir des inf
 
 # Brief de compte
 
-Avant un rendez-vous, lire le compte avec `compte_get`, puis appeler `compte_brief` avec les observations prouvées du passage courant, le passage précédent disponible et les opportunités déjà évaluées par le moteur. Le brief ne calcule ni prix ni opportunité.
+Avant un rendez-vous, appeler `compte_brief` avec le `compte_id`, les actifs concernés, les observations prouvées du passage courant, le passage précédent disponible et les opportunités déjà évaluées par le moteur. L'outil lit lui-même le nom, le statut et `mandat_present` dans l'API de l'instance ; ne fournissez pas de champ `mandat`. Le brief ne calcule ni prix ni opportunité.
 
 Pour intégrer un portefeuille, utiliser `compte_import` avec un CSV à en-tête `url` ou une liste d'URL. Les nouveaux comptes sont des prospects.
 

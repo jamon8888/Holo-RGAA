@@ -37,19 +37,12 @@ pub struct CompteImportInput {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CompteBriefInput {
-    pub compte: BriefCompteInput,
+    pub compte_id: String,
+    pub actifs: Vec<String>,
     pub passage_courant: BriefPassageInput,
     pub passage_precedent: Option<BriefPassageInput>,
     pub opportunites: Vec<BriefOpportunityInput>,
     pub date: String,
-}
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct BriefCompteInput {
-    pub nom: String,
-    pub prospect: bool,
-    pub mandat: bool,
-    pub actifs: Vec<String>,
 }
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -130,16 +123,53 @@ fn brief_price(input: BriefPriceInput) -> Result<rgaa_catalogue::FourchettePrix,
     })
 }
 
-pub(crate) fn build_compte_brief(input: CompteBriefInput) -> Result<String, McpFailure> {
+#[derive(Debug, Clone, Deserialize)]
+struct CompteBriefAccount {
+    nom: String,
+    statut: String,
+    mandat_present: bool,
+}
+
+pub(crate) async fn compte_brief(input: CompteBriefInput) -> Result<String, McpFailure> {
+    let base = std::env::var("RGAA_COMPTE_BASE_URL")
+        .map_err(|_| McpFailure::invalid("Compte instance is not configured"))?;
+    let key = std::env::var("RGAA_COMPTE_API_KEY")
+        .map_err(|_| McpFailure::invalid("Compte instance is not configured"))?;
+    compte_brief_to(input, &base, &key).await
+}
+
+async fn compte_brief_to(
+    input: CompteBriefInput,
+    base: &str,
+    key: &str,
+) -> Result<String, McpFailure> {
+    validate_account_id(&input.compte_id)?;
+    let account = compte_request_to(
+        base,
+        key,
+        reqwest::Method::GET,
+        &format!("/v1/comptes/{}", input.compte_id),
+        None,
+    )
+    .await?;
+    let account: CompteBriefAccount = serde_json::from_value(account)
+        .map_err(|_| McpFailure::execution("Compte API returned an invalid account"))?;
+    build_compte_brief(input, account)
+}
+
+fn build_compte_brief(
+    input: CompteBriefInput,
+    account: CompteBriefAccount,
+) -> Result<String, McpFailure> {
     let parse_date = |value: &str| {
         chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
             .map_err(|_| McpFailure::invalid("brief dates must use YYYY-MM-DD"))
     };
     let compte = rgaa_brief::Compte {
-        nom: input.compte.nom,
-        prospect: input.compte.prospect,
-        mandat: input.compte.mandat,
-        actifs: input.compte.actifs,
+        nom: account.nom,
+        prospect: account.statut == "prospect",
+        mandat: account.mandat_present,
+        actifs: input.actifs,
     };
     let passage = |p: BriefPassageInput| -> Result<rgaa_brief::Passage, McpFailure> {
         Ok(rgaa_brief::Passage {
@@ -233,6 +263,9 @@ async fn compte_request_to(
         .send()
         .await
         .map_err(|_| McpFailure::execution("Compte API request failed"))?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err(McpFailure::execution("Compte inconnu"));
+    }
     if !response.status().is_success() {
         return Err(McpFailure::execution("Compte API rejected the request"));
     }
@@ -365,16 +398,97 @@ mod tests {
     fn brief_is_stable_for_identical_structured_input() {
         let input: CompteBriefInput = serde_json::from_str(
             r#"{
-            "compte":{"nom":"Agence","prospect":true,"mandat":false,"actifs":[]},
+            "compte_id":"00000000-0000-0000-0000-000000000001","actifs":[],
             "passage_courant":{"date":"2026-12-01","constats":[]},
             "passage_precedent":null,"opportunites":[],"date":"2026-12-04"
         }"#,
         )
         .expect("valid brief input");
+        let account = CompteBriefAccount {
+            nom: "Agence".into(),
+            statut: "prospect".into(),
+            mandat_present: false,
+        };
         assert_eq!(
-            build_compte_brief(input.clone()).expect("brief"),
-            build_compte_brief(input).expect("brief")
+            build_compte_brief(input.clone(), account.clone()).expect("brief"),
+            build_compte_brief(input, account).expect("brief")
         );
+    }
+
+    #[test]
+    fn brief_input_rejects_caller_supplied_mandate() {
+        let input = r#"{"compte_id":"00000000-0000-0000-0000-000000000001","mandat":true,"actifs":[],"passage_courant":{"date":"2026-12-01","constats":[]},"passage_precedent":null,"opportunites":[],"date":"2026-12-04"}"#;
+        assert!(serde_json::from_str::<CompteBriefInput>(input).is_err());
+    }
+
+    #[tokio::test]
+    async fn brief_uses_instance_account_and_handles_missing_key_and_unknown_account() {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("local listener");
+        let address = listener.local_addr().expect("listener address");
+        let server = std::thread::spawn(move || {
+            for (status, body) in [
+                (
+                    "200 OK",
+                    r#"{"nom":"Prospect API","statut":"prospect","mandat_present":true}"#,
+                ),
+                (
+                    "200 OK",
+                    r#"{"nom":"Prospect API","statut":"prospect","mandat_present":false}"#,
+                ),
+                ("404 Not Found", r#"{"message":"secret-key"}"#),
+            ] {
+                let (mut stream, _) = listener.accept().expect("local client connection");
+                let mut request = Vec::new();
+                let mut buffer = [0; 4096];
+                loop {
+                    let count = stream.read(&mut buffer).expect("request bytes");
+                    request.extend_from_slice(&buffer[..count]);
+                    if String::from_utf8_lossy(&request).contains("\r\n\r\n") {
+                        break;
+                    }
+                }
+                let request = String::from_utf8_lossy(&request);
+                assert!(request.starts_with("GET /v1/comptes/00000000-0000-0000-0000-000000000001"));
+                assert!(request
+                    .to_ascii_lowercase()
+                    .contains("authorization: bearer secret-key"));
+                write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).expect("local response");
+            }
+        });
+        let base = format!("http://{address}");
+        let input = || {
+            serde_json::from_str::<CompteBriefInput>(
+                r#"{"compte_id":"00000000-0000-0000-0000-000000000001","actifs":[],"passage_courant":{"date":"2026-12-01","constats":[]},"passage_precedent":null,"opportunites":[],"date":"2026-12-04"}"#,
+            )
+            .expect("valid brief input")
+        };
+        let avec_mandat = compte_brief_to(input(), &base, "secret-key")
+            .await
+            .expect("brief with mandate");
+        assert!(avec_mandat.contains("Prospect API"));
+        assert!(!avec_mandat.contains("Prérequis avant toute action active"));
+        let sans_mandat = compte_brief_to(input(), &base, "secret-key")
+            .await
+            .expect("brief without mandate");
+        assert!(sans_mandat.contains("Prérequis avant toute action active"));
+        let unknown = compte_brief_to(input(), &base, "secret-key")
+            .await
+            .expect_err("unknown account");
+        assert!(format!("{unknown:?}").contains("Compte inconnu"));
+        assert!(!format!("{unknown:?}").contains("secret-key"));
+        let no_key = compte_request_to(
+            &base,
+            "",
+            reqwest::Method::GET,
+            "/v1/comptes/00000000-0000-0000-0000-000000000001",
+            None,
+        )
+        .await
+        .expect_err("missing API key");
+        assert!(!format!("{no_key:?}").contains("secret-key"));
+        server.join().expect("fake API server");
     }
 
     #[tokio::test]

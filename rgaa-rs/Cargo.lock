@@ -8153,6 +8153,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rgaa-brief"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rgaa-catalogue",
+ "rgaa-opportunites",
+]
+
+[[package]]
 name = "rgaa-browser-tools"
 version = "0.1.0"
 dependencies = [

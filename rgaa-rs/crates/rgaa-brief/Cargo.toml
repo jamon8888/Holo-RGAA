@@ -1,0 +1,12 @@
+[package]
+name = "rgaa-brief"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+
+[dependencies]
+chrono = { workspace = true }
+rgaa-opportunites = { path = "../rgaa-opportunites" }
+
+[dev-dependencies]
+rgaa-catalogue = { path = "../rgaa-catalogue" }

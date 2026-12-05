@@ -16,7 +16,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-const PAGE: &str = "https://example.test/contact";
+const PAGE: &str = "https://93.184.216.34/contact";
 
 struct StubAnalyze {
     findings: Vec<Finding>,
@@ -52,6 +52,7 @@ impl AnalyzeService for StubAnalyze {
                 .collect();
             Ok(rgaa_obscura::AnalyzePageResult {
                 url: request.url,
+                final_url: None,
                 findings,
                 evidence: rescan_evidence(),
                 errors: Vec::new(),

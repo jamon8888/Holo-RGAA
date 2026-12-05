@@ -927,7 +927,7 @@ impl ObscuraBridge {
             }
         };
         let mut attempt = 0;
-        let (raw, evidence, igt) = loop {
+        let (raw, evidence, igt, final_url) = loop {
             let result = timeout(
                 Duration::from_millis(request.config.timeout_ms),
                 self.run_configured_axe(request, &axe_source, screenshot_writer),
@@ -1000,6 +1000,7 @@ impl ObscuraBridge {
         let completed = !evidence.is_empty();
         Ok(AnalyzePageResult {
             url: request.url.clone(),
+            final_url: Some(final_url),
             findings,
             evidence,
             errors: Vec::new(),
@@ -1060,7 +1061,7 @@ impl ObscuraBridge {
         request: &AnalyzeRequest,
         axe_source: &str,
         screenshot_writer: Option<&ScreenshotWriter>,
-    ) -> Result<(String, Vec<rgaa_core::EvidenceRef>, Option<IgtResults>), ObscuraError> {
+    ) -> Result<(String, Vec<rgaa_core::EvidenceRef>, Option<IgtResults>, String), ObscuraError> {
         let ws_url = self
             .get_browser_ws_url()
             .await
@@ -1109,7 +1110,7 @@ impl ObscuraBridge {
         request: &AnalyzeRequest,
         axe_source: &str,
         screenshot_writer: Option<&ScreenshotWriter>,
-    ) -> Result<(String, Vec<rgaa_core::EvidenceRef>, Option<IgtResults>), String> {
+    ) -> Result<(String, Vec<rgaa_core::EvidenceRef>, Option<IgtResults>, String), String> {
         Self::cdp_send_session(
             ws,
             session_id,
@@ -1171,7 +1172,18 @@ impl ObscuraBridge {
             .capture_evidence(ws, session_id, request, &violations, screenshot_writer)
             .await?;
         let igt = self.run_igt_keyboard(ws, session_id, request).await;
-        Ok((raw, evidence, igt))
+        let current_url = Self::cdp_send_session(
+            ws,
+            session_id,
+            "Runtime.evaluate",
+            serde_json::json!({"expression": "location.href", "returnByValue": true}),
+        )
+        .await?
+        .pointer("/result/value")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("CDP returned no current page URL")?
+        .to_owned();
+        Ok((raw, evidence, igt, current_url))
     }
 
     async fn apply_cookies(

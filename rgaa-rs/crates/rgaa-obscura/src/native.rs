@@ -364,6 +364,7 @@ impl BrowserWorker {
 
             Ok::<_, ObscuraError>(AnalyzePageResult {
                 url: request.url.clone(),
+                final_url: None,
                 findings,
                 evidence: Vec::new(),
                 errors: Vec::new(),

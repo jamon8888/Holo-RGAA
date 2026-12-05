@@ -1175,13 +1175,15 @@ impl ToolServer {
         if let Err(failure) = validate_analyze_egress(&domain.url).await {
             return Err(FileFailure::Failed(failure.message));
         }
-        match tokio::time::timeout(
-            budget,
-            self.analyze_service
-                .analyze_with_screenshot_writer(domain, screenshot_writer),
-        )
-        .await
-        {
+        let analysis = async {
+            let result = self
+                .analyze_service
+                .analyze_with_screenshot_writer(domain, screenshot_writer)
+                .await?;
+            validate_analyze_egress(result.final_url.as_deref().unwrap_or(&result.url)).await?;
+            Ok::<_, McpFailure>(result)
+        };
+        match tokio::time::timeout(budget, analysis).await {
             Err(_) => Err(FileFailure::TimedOut),
             Ok(Err(failure)) => Err(FileFailure::Failed(failure.message)),
             Ok(Ok(result)) => Ok(result.findings),
@@ -1256,6 +1258,11 @@ macro_rules! tool_router_impl {
                         .analyze_with_screenshot_writer(domain, screenshot_writer)
                         .await
                         .map_err(McpFailure::into_error_data)?;
+                    validate_analyze_egress(
+                        result.final_url.as_deref().unwrap_or(&result.url),
+                    )
+                    .await
+                    .map_err(McpFailure::into_error_data)?;
                     if !result.completed && result.errors.is_empty() {
                         return Err(
                             McpFailure::incomplete("analysis returned incomplete empty result")

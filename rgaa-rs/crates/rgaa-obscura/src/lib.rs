@@ -3823,23 +3823,32 @@ mod tests {
         run_keyboard_with_initial_focus(serde_json::Value::Null, focuses).await
     }
 
+    async fn run_keyboard_with_focuses_and_read_count(
+        focuses: Vec<serde_json::Value>,
+    ) -> (IgtResult, usize) {
+        run_keyboard_with_key_up_failure(serde_json::Value::Null, focuses, false).await
+    }
+
     async fn run_keyboard_with_initial_focus(
         initial: serde_json::Value,
         focuses: Vec<serde_json::Value>,
     ) -> IgtResult {
-        run_keyboard_with_key_up_failure(initial, focuses, false).await
+        run_keyboard_with_key_up_failure(initial, focuses, false)
+            .await
+            .0
     }
 
     async fn run_keyboard_with_key_up_failure(
         initial: serde_json::Value,
         focuses: Vec<serde_json::Value>,
         fail_key_up: bool,
-    ) -> IgtResult {
+    ) -> (IgtResult, usize) {
         use futures_util::SinkExt;
         use tokio_tungstenite::tungstenite::Message;
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
+        let (focus_reads_tx, focus_reads_rx) = tokio::sync::oneshot::channel();
         let server = tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
             let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
@@ -3892,7 +3901,7 @@ mod tests {
                         let focus = focuses
                             .get(focus_index)
                             .cloned()
-                            .unwrap_or(serde_json::Value::Null);
+                            .expect("focus mock must provide every requested observation");
                         focus_index += 1;
                         if focus == "__CDP_ERROR__" {
                             serde_json::json!({"error":{"message":"focus read failed"}})
@@ -3921,6 +3930,7 @@ mod tests {
                 };
                 ws.send(Message::Text(response.to_string())).await.unwrap();
             }
+            let _ = focus_reads_tx.send(focus_index);
         });
         let (mut ws, _) = connect_async(format!("ws://{address}")).await.unwrap();
         let mut config = AnalyzeConfig::default();
@@ -3936,15 +3946,17 @@ mod tests {
             .keyboard;
         drop(ws);
         server.await.unwrap();
-        result
+        let focus_reads = focus_reads_rx.await.expect("focus mock reports reads");
+        (result, focus_reads)
     }
 
     #[tokio::test]
     async fn keyboard_igt_reports_three_links_when_focus_moves() {
         let focuses = ["A", "B", "C", "A"].map(|name| serde_json::json!({"tag":"a","role":"link","name":name,"id":name,"path":name})).into();
-        let result = run_keyboard_with_focuses(focuses).await;
+        let (result, focus_reads) = run_keyboard_with_focuses_and_read_count(focuses).await;
         assert_eq!(result.status, "complete");
         assert_eq!(result.igt_elements.len(), 3);
+        assert_eq!(focus_reads, 4);
         assert!(!result
             .issues
             .iter()
@@ -3978,7 +3990,7 @@ mod tests {
     async fn keyboard_igt_reports_key_up_errors_as_incomplete() {
         let focus =
             serde_json::json!({"tag":"button","role":"button","name":"Submit","identity":"same"});
-        let result = run_keyboard_with_key_up_failure(focus.clone(), vec![focus], true).await;
+        let (result, _) = run_keyboard_with_key_up_failure(focus.clone(), vec![focus], true).await;
         assert_eq!(result.status, "incomplete");
         assert_eq!(
             result.terminated_reason,

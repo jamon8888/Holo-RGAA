@@ -5,9 +5,10 @@
 //! the browser ended on (`page.url`); a capture that ended somewhere private is dropped before
 //! its content can reach a result.
 //!
-//! shortcut: Obscura exposes no pre-request CDP interception hook here, so a public URL that
-//! redirects or loads subresources from private addresses can reach them before this final-URL
-//! check drops the capture. Add browser-side interception when Obscura exposes a safe hook.
+//! shortcut: Obscura's audit path does not wire a pre-request CDP interception hook, so a public
+//! URL that redirects or loads subresources from private addresses can reach them before this
+//! final-URL check drops the capture. DNS can also change between validation and browser connect.
+//! Add browser-side interception or connection pinning when the substrate exposes a safe hook.
 
 use std::collections::HashMap;
 use std::net::IpAddr;

@@ -50,24 +50,21 @@ pub fn run(args: DeliverArgs, trusted_key_file: Option<PathBuf>) -> Result<i32, 
         )
     })?;
     let key = super::approve::load_key(&key_path)?;
+    let registry = approval_registry_path(&key_path)?;
+    let trace_dir = Path::new("logs/deliveries");
+    let legacy_registry_dir = trace_dir.join(".used-approvals");
+    let paths = DeliveryPaths {
+        trace_dir,
+        registry_dir: &registry,
+        legacy_registry_dir: &legacy_registry_dir,
+    };
     if args.send {
         let to = validate_recipient(args.to.as_deref().unwrap_or_default())?;
         let config = SmtpConfig::from_process()?;
-        return send_email(
-            &args,
-            &key,
-            Path::new("logs/deliveries"),
-            &config,
-            &SmtpMailer,
-            &to,
-        );
+        return send_email_with_registry(&args, &key, paths, &config, &SmtpMailer, &to);
     }
-    let (spool, reservation, _) = validate_and_record(
-        &args.file,
-        &args.approval,
-        &key,
-        Path::new("logs/deliveries"),
-    )?;
+    let (spool, reservation, _) =
+        validate_and_record_with_registry(&args.file, &args.approval, &key, paths)?;
     let mut content = spool
         .reopen()
         .map_err(|e| CliError::execution(format!("failed to read approved spool: {e}")))?;
@@ -269,6 +266,7 @@ fn validate_recipient(value: &str) -> Result<String, CliError> {
     Ok(mailbox.email.to_string())
 }
 
+#[cfg(test)]
 fn send_email(
     args: &DeliverArgs,
     key: &ApprovalKey,
@@ -277,8 +275,31 @@ fn send_email(
     mailer: &impl Mailer,
     to: &str,
 ) -> Result<i32, CliError> {
+    let registry = trace_dir.join(".used-approvals");
+    send_email_with_registry(
+        args,
+        key,
+        DeliveryPaths {
+            trace_dir,
+            registry_dir: &registry,
+            legacy_registry_dir: &registry,
+        },
+        config,
+        mailer,
+        to,
+    )
+}
+
+fn send_email_with_registry(
+    args: &DeliverArgs,
+    key: &ApprovalKey,
+    paths: DeliveryPaths<'_>,
+    config: &SmtpConfig,
+    mailer: &impl Mailer,
+    to: &str,
+) -> Result<i32, CliError> {
     let (spool, reservation, approval) =
-        validate_and_record(&args.file, &args.approval, key, trace_dir)?;
+        validate_and_record_with_registry(&args.file, &args.approval, key, paths)?;
     if !args.confirm {
         println!(
             "Simulation : envoi de {} à {} via {}:{}",
@@ -287,7 +308,7 @@ fn send_email(
             config.host,
             config.port
         );
-        record_send_status(trace_dir, "simulation", to, &args.file)?;
+        record_send_status(paths.trace_dir, "simulation", to, &args.file)?;
         return Ok(0);
     }
 
@@ -308,14 +329,34 @@ fn send_email(
     })?;
 
     if mailer.send(config, to, id, &bytes).is_err() {
-        record_send_status(trace_dir, "échec", to, &args.file)?;
+        record_send_status(paths.trace_dir, "échec", to, &args.file)?;
         return Err(CliError::execution(
             "SMTP delivery failed; approval was not consumed",
         ));
     }
     reservation.commit();
-    record_send_status(trace_dir, "envoyé", to, &args.file)?;
+    record_send_status(paths.trace_dir, "envoyé", to, &args.file)?;
     Ok(0)
+}
+
+fn approval_registry_path(key_path: &Path) -> Result<PathBuf, CliError> {
+    let key_path = std::fs::canonicalize(key_path)
+        .map_err(|e| CliError::execution(format!("failed to resolve approval key path: {e}")))?;
+    let name = key_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| CliError::execution("approval key path must have a valid UTF-8 filename"))?;
+    Ok(key_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(format!(".{name}.used-approvals")))
+}
+
+#[derive(Clone, Copy)]
+struct DeliveryPaths<'a> {
+    trace_dir: &'a Path,
+    registry_dir: &'a Path,
+    legacy_registry_dir: &'a Path,
 }
 
 fn record_send_status(
@@ -360,6 +401,7 @@ fn write_handoff(output: &mut impl Write, content: &mut impl Read) -> std::io::R
     output.flush()
 }
 
+#[cfg(test)]
 fn validate_and_record(
     file: &Path,
     approval_file: &Path,
@@ -373,6 +415,37 @@ fn validate_and_record(
     ),
     CliError,
 > {
+    let registry = trace_dir.join(".used-approvals");
+    validate_and_record_with_registry(
+        file,
+        approval_file,
+        key,
+        DeliveryPaths {
+            trace_dir,
+            registry_dir: &registry,
+            legacy_registry_dir: &registry,
+        },
+    )
+}
+
+fn validate_and_record_with_registry(
+    file: &Path,
+    approval_file: &Path,
+    key: &ApprovalKey,
+    paths: DeliveryPaths<'_>,
+) -> Result<
+    (
+        tempfile::NamedTempFile,
+        ApprovalReservation,
+        DeliverableApproval,
+    ),
+    CliError,
+> {
+    let DeliveryPaths {
+        trace_dir,
+        registry_dir,
+        legacy_registry_dir,
+    } = paths;
     let mut source = std::fs::File::open(file).map_err(|e| {
         CliError::execution(format!("deliverable unreadable {}: {e}", file.display()))
     })?;
@@ -416,8 +489,8 @@ fn validate_and_record(
             "failed to create private delivery trace directory: {e}"
         ))
     })?;
-    let consumed_dir = trace_dir.join(".used-approvals");
-    ensure_private_directory(&consumed_dir).map_err(|e| {
+    let consumed_dir = registry_dir;
+    ensure_private_directory(consumed_dir).map_err(|e| {
         CliError::execution(format!("failed to create private approval registry: {e}"))
     })?;
     let mut marker_options = std::fs::OpenOptions::new();
@@ -428,6 +501,16 @@ fn validate_and_record(
         marker_options.mode(0o600);
     }
     let marker_path = consumed_dir.join(&approval_ref);
+    if legacy_registry_dir != registry_dir {
+        let legacy_marker = legacy_registry_dir.join(&approval_ref);
+        if legacy_marker.try_exists().map_err(|e| {
+            CliError::execution(format!("failed to inspect legacy approval registry: {e}"))
+        })? {
+            return Err(CliError::execution(
+                "approval already used: no delivery performed",
+            ));
+        }
+    }
     marker_options.open(&marker_path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::AlreadyExists {
             CliError::execution("approval already used: no delivery performed")
@@ -667,6 +750,80 @@ mod tests {
                 0o600
             );
         }
+    }
+
+    #[test]
+    fn stable_registry_rejects_replay_from_another_working_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = ApprovalKey::new(vec![7; 32]);
+        let file = dir.path().join("rapport.html");
+        let approval = dir.path().join("approval.json");
+        let bytes = b"version approuvee";
+        std::fs::write(&file, bytes).unwrap();
+        let signed_approval = signed("rapport.html", bytes, &key);
+        std::fs::write(&approval, &signed_approval).unwrap();
+        let registry = dir.path().join("key.used-approvals");
+        let trace_a = dir.path().join("cwd-a/logs/deliveries");
+        let trace_b = dir.path().join("cwd-b/logs/deliveries");
+
+        let (_, reservation, _) = validate_and_record_with_registry(
+            &file,
+            &approval,
+            &key,
+            DeliveryPaths {
+                trace_dir: &trace_a,
+                registry_dir: &registry,
+                legacy_registry_dir: &trace_a.join(".used-approvals"),
+            },
+        )
+        .unwrap();
+        reservation.commit();
+        let error = validate_and_record_with_registry(
+            &file,
+            &approval,
+            &key,
+            DeliveryPaths {
+                trace_dir: &trace_b,
+                registry_dir: &registry,
+                legacy_registry_dir: &trace_b.join(".used-approvals"),
+            },
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("already used"));
+    }
+
+    #[test]
+    fn stable_registry_honors_a_consumed_approval_at_the_legacy_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = ApprovalKey::new(vec![7; 32]);
+        let file = dir.path().join("rapport.html");
+        let approval = dir.path().join("approval.json");
+        let bytes = b"version approuvee";
+        std::fs::write(&file, bytes).unwrap();
+        let approval_bytes = signed("rapport.html", bytes, &key);
+        let parsed: DeliverableApproval = serde_json::from_slice(&approval_bytes).unwrap();
+        std::fs::write(&approval, approval_bytes).unwrap();
+        let trace_dir = dir.path().join("cwd/logs/deliveries");
+        let legacy_registry = trace_dir.join(".used-approvals");
+        ensure_private_directory(&legacy_registry).unwrap();
+        std::fs::write(
+            legacy_registry.join(deliverable_hash(parsed.signature.as_bytes())),
+            [],
+        )
+        .unwrap();
+
+        let error = validate_and_record_with_registry(
+            &file,
+            &approval,
+            &key,
+            DeliveryPaths {
+                trace_dir: &trace_dir,
+                registry_dir: &dir.path().join("stable-registry"),
+                legacy_registry_dir: &legacy_registry,
+            },
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("already used"));
     }
 
     #[test]

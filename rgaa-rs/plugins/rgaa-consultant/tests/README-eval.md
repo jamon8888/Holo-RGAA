@@ -1,7 +1,9 @@
 # Évaluation des skills d'analyse (spec P-09 §4.1)
 
-Le dépôt n'a **pas de moteur d'évaluation de prompts** (pas de runner, pas de
-harness de fixtures agentiques). Deux niveaux de test sont donc fournis.
+Le dépôt fournit un contrôle déterministe des skills et un rejeu agentique des
+comptes dorés RGAA. Le rejeu utilise exclusivement les cassettes de
+`rgaa-holo` : une entrée absente est une erreur `CASSETTE_MISS`, jamais un
+appel réseau de secours.
 
 ## 1. Contrôle déterministe — sans modèle
 
@@ -24,7 +26,26 @@ Ce script vérifie, pour les huit skills (`contraste`, `daltonisme`, `images`,
 Il s'exécute en moins d'une seconde, sans réseau et sans LLM. C'est ce contrôle
 qui est branché dans `tests/plugin-contract.sh` en CI.
 
-## 2. Évaluation agentique — avec un agent et la fixture locale
+## 2. Rejeu agentique — hors réseau et sans clé de modèle
+
+Le lanceur et ses comptes dorés sont dans `rgaa-test-corpus`. Pour les rejouer
+localement :
+
+```bash
+cargo nextest run -p rgaa-test-corpus
+```
+
+Le test `golden_replay` exige cinq comptes positifs, lit chaque réponse depuis
+sa cassette, vérifie que le verdict attendu correspond à l'étiquette de la
+fixture et bloque si une preuve citée n'est pas disponible dans le catalogue
+RGAA (seuil : 100 %). Un test négatif vérifie qu'une preuve absente fait échouer
+le lanceur. Le job `Build & Test` exécute ce test dans `cargo nextest run
+--workspace` après avoir retiré `MYIA_API_KEY`.
+
+Ces comptes couvrent les défauts réellement présents dans leurs fixtures. Ils
+ne mesurent pas encore les faux verdicts d'un agent navigateur complet.
+
+## 3. Évaluation interactive — avec un agent et la fixture locale
 
 La fixture `tests/fixtures/preuves-analyse.json` contient deux preuves
 d'exemple conformes au schéma `Preuve` : une preuve `contrast` `Mesuree`
@@ -58,9 +79,17 @@ Codex for Chrome et `claude plugin install` par l'installation depuis
 
 ## Critères d'acceptation couverts
 
-- **§4.1.1** — les trois points sont vérifiés par le contrôle déterministe et
-  rejoués sur la fixture par la procédure agentique.
+- **§4.1.1** — le contrôle déterministe et le rejeu des comptes dorés sont
+  vérifiés en CI ; la procédure interactive permet d'observer un agent réel.
 - **§4.1.2 / §4.1.3** — la page de revue (`docs/wayfinder/prototype/page-revue.PROTOTYPE.html`)
   est un prototype statique ; ses composants `PreuveContraste` et `PreuveImage`
   sont alimentés par les mêmes preuves d'exemple et ne sont pas pilotés par un
   contrôle CI dans ce ticket. Voir le corps de la PR pour ce qui reste ouvert.
+
+## Limites F-EVAL-3
+
+Le seuil de preuves à 100 % est bloquant dans le lanceur. Le dépôt contient le
+crate `rgaa-catalogue` et ses gabarits, mais ceux-ci ne contiennent pas de prix
+validés ni de catalogue de prix associé aux comptes dorés. Le contrôle de
+couverture des prix catalogue reste à faire quand un tel catalogue est fourni ;
+aucun prix n'est ajouté aux fixtures d'évaluation.

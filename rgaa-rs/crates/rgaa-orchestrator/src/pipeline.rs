@@ -1937,6 +1937,10 @@ async fn audit_one(
     } else {
         HashMap::new()
     };
+    let keyboard_results: HashMap<_, _> = keyboard_results
+        .into_iter()
+        .filter(|(id, _)| audit_type.contains(id))
+        .collect();
 
     // 13.1 redirects by script (#265): a hook installed before the page's scripts, then ~6 s
     // of observation without interaction. Only runs when the plan routes it.

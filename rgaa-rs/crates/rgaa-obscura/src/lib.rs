@@ -3450,7 +3450,7 @@ impl ObscuraBridge {
             session_id,
             "Runtime.evaluate",
             serde_json::json!({
-                "expression": "(function() { var el = document.activeElement; if (!el || el === document.body) return null; var identities = window.__obscuraIgtFocusIdentities || (window.__obscuraIgtFocusIdentities = new WeakMap()); var nextIdentity = window.__obscuraIgtNextFocusIdentity || 0; if (!identities.has(el)) { nextIdentity++; identities.set(el, nextIdentity); window.__obscuraIgtNextFocusIdentity = nextIdentity; } return String(identities.get(el)); })()",
+                "expression": "(function() { var el = document.activeElement; while (el) { var nested = el.shadowRoot && el.shadowRoot.activeElement; if (!nested && el.tagName === 'IFRAME') { try { nested = el.contentDocument && el.contentDocument.activeElement; } catch (_) {} } if (!nested || nested === el || nested === el.ownerDocument.body) break; el = nested; } if (!el || el === el.ownerDocument.body) return null; var identities = window.__obscuraIgtFocusIdentities || (window.__obscuraIgtFocusIdentities = new WeakMap()); var nextIdentity = window.__obscuraIgtNextFocusIdentity || 0; if (!identities.has(el)) { nextIdentity++; identities.set(el, nextIdentity); window.__obscuraIgtNextFocusIdentity = nextIdentity; } return String(identities.get(el)); })()",
                 "returnByValue": true
             }),
         )
@@ -3523,7 +3523,7 @@ impl ObscuraBridge {
                 session_id,
                 "Runtime.evaluate",
                 serde_json::json!({
-                    "expression": "(function() { var el = document.activeElement; if (!el || el === document.body) return null; var path = []; var current = el; while (current && current.nodeType === Node.ELEMENT_NODE) { var idx = 0; var sibling = current.previousElementSibling; while (sibling) { idx++; sibling = sibling.previousElementSibling; } path.unshift(current.tagName.toLowerCase() + '[' + idx + ']'); current = current.parentElement; } var identities = window.__obscuraIgtFocusIdentities || (window.__obscuraIgtFocusIdentities = new WeakMap()); var nextIdentity = window.__obscuraIgtNextFocusIdentity || 0; if (!identities.has(el)) { nextIdentity++; identities.set(el, nextIdentity); window.__obscuraIgtNextFocusIdentity = nextIdentity; } return { tag: el.tagName.toLowerCase(), role: el.getAttribute('role') || el.tagName.toLowerCase(), name: (el.textContent || el.value || '').trim().substring(0, 100), id: el.id, identity: String(identities.get(el)), path: path.join('/') }; })()",
+                    "expression": "(function() { var el = document.activeElement; while (el) { var nested = el.shadowRoot && el.shadowRoot.activeElement; if (!nested && el.tagName === 'IFRAME') { try { nested = el.contentDocument && el.contentDocument.activeElement; } catch (_) {} } if (!nested || nested === el || nested === el.ownerDocument.body) break; el = nested; } if (!el || el === el.ownerDocument.body) return null; var path = []; var current = el; while (current && current.nodeType === Node.ELEMENT_NODE) { var idx = 0; var sibling = current.previousElementSibling; while (sibling) { idx++; sibling = sibling.previousElementSibling; } path.unshift(current.tagName.toLowerCase() + '[' + idx + ']'); current = current.parentElement; } var identities = window.__obscuraIgtFocusIdentities || (window.__obscuraIgtFocusIdentities = new WeakMap()); var nextIdentity = window.__obscuraIgtNextFocusIdentity || 0; if (!identities.has(el)) { nextIdentity++; identities.set(el, nextIdentity); window.__obscuraIgtNextFocusIdentity = nextIdentity; } return { tag: el.tagName.toLowerCase(), role: el.getAttribute('role') || el.tagName.toLowerCase(), name: (el.textContent || el.value || '').trim().substring(0, 100), id: el.id, identity: String(identities.get(el)), path: path.join('/') }; })()",
                     "returnByValue": true
                 }),
             )
@@ -3833,6 +3833,8 @@ mod tests {
                         assert!(expression.contains("window.__obscuraIgtFocusIdentities"));
                         assert!(expression.contains("new WeakMap()"));
                         assert!(expression.contains("String(identities.get(el))"));
+                        assert!(expression.contains("shadowRoot.activeElement"));
+                        assert!(expression.contains("contentDocument.activeElement"));
                         stage = 1;
                         if initial == "__CDP_ERROR__" {
                             serde_json::json!({"error":{"message":"initial focus read failed"}})
@@ -3859,6 +3861,8 @@ mod tests {
                         assert!(expression.contains("window.__obscuraIgtFocusIdentities"));
                         assert!(expression.contains("new WeakMap()"));
                         assert!(expression.contains("identity: String(identities.get(el))"));
+                        assert!(expression.contains("shadowRoot.activeElement"));
+                        assert!(expression.contains("contentDocument.activeElement"));
                         stage = 3;
                         let focus = focuses
                             .get(focus_index)
@@ -3937,6 +3941,17 @@ mod tests {
             .issues
             .iter()
             .any(|issue| issue.rule == "keyboard-trap"));
+    }
+
+    #[tokio::test]
+    async fn keyboard_igt_tracks_deep_focus_within_a_nested_context() {
+        let initial = serde_json::json!({"tag":"a","role":"link","name":"Host","identity":"host"});
+        let focuses = ["one", "two", "one"]
+            .map(|identity| serde_json::json!({"tag":"button","role":"button","name":identity,"identity":identity}))
+            .into();
+        let result = run_keyboard_with_initial_focus(initial, focuses).await;
+        assert_eq!(result.status, "complete");
+        assert_eq!(result.igt_elements.len(), 2);
     }
 
     #[tokio::test]

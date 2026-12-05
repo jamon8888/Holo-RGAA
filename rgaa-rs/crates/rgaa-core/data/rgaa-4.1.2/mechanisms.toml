@@ -1294,7 +1294,7 @@ kind      = "js-behavioural"
 engine    = "obscura"
 coverage  = "partial"
 tests     = ["1"]
-outcomes  = ["review"]
+outcomes  = ["review", "fail"]
 fixtures  = ["12.9-keyboard-trap-pass", "12.9-keyboard-trap-fail"]
 legacy    = false
 

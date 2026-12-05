@@ -155,6 +155,11 @@ impl From<rgaa_obscura::GuidedRunResult> for GuidedTestResponse {
     }
 }
 
+/// Public IGT status exposed by the MCP transport.
+///
+/// This enum is `#[non_exhaustive]`: downstream exhaustive matches need a
+/// wildcard arm. `NotExecutable` is a new variant, so this is a breaking Rust
+/// API change recorded as version 0.2.0 in `SPEC.md`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]

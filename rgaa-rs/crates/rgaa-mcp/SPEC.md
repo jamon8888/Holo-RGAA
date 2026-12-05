@@ -368,6 +368,7 @@ pub enum IgtStatus {
 1. **Without `igtTools`**: `data` is the axe issues array (current behavior)
 2. **With `igtTools`**: `data` contains `axe` and `igt` as coequal keys
 3. **Deprecated `igt` tool**: Still works, returns flat structure, logs deprecation warning
+4. **Rust API (breaking, `rgaa-mcp` 0.2.0)**: `IgtStatus` gains `not_executable` and is `#[non_exhaustive]`. Downstream exhaustive matches must add a wildcard arm; the JSON shape stays additive. The historical infallible `From` conversions are kept, with strict validation only in the dedicated `try_from_*` methods.
 
 ### Domain Mapping
 

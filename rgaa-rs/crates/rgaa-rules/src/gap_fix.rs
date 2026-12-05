@@ -705,6 +705,9 @@ impl GapFixRules {
         elements_observed: usize,
     ) -> HashMap<String, CriterionResult> {
         let not_executable = status == "not_executable";
+        let focus_unobserved = issue_rules
+            .iter()
+            .any(|rule| rule == "keyboard-focus-observation-failed");
         let trapped = issue_rules.iter().any(|rule| rule == "keyboard-trap");
         let complete = status == "complete";
         let reason = if trapped {
@@ -727,13 +730,16 @@ impl GapFixRules {
         [
             (
                 "12.8",
-                if not_executable {
+                if not_executable || focus_unobserved {
                     CriterionStatus::NotTested
                 } else {
                     CriterionStatus::NeedsReview
                 },
                 if not_executable {
                     "Keyboard testing is not executable under Obscura; see #29".to_string()
+                } else if focus_unobserved {
+                    "Obscura could not read the focused element; no keyboard observation was made"
+                        .to_string()
                 } else {
                     format!("Obscura observed {elements_observed} keyboard-focusable element(s); compare the actual focus sequence with visual/reading order")
                 },
@@ -889,6 +895,23 @@ mod tests {
             .as_deref()
             .unwrap_or_default()
             .contains("not executable under Obscura; see #29"));
+    }
+
+    #[test]
+    fn failed_initial_focus_read_is_not_reported_as_zero_observed_elements() {
+        let failed = GapFixRules::parse_keyboard_observation(
+            "incomplete",
+            &["keyboard-focus-observation-failed".to_string()],
+            0,
+        );
+
+        assert_eq!(failed["12.8"].status, CriterionStatus::NotTested);
+        assert_eq!(failed["12.9"].status, CriterionStatus::NotTested);
+        assert!(failed["12.8"]
+            .justification
+            .as_deref()
+            .unwrap_or_default()
+            .contains("no keyboard observation was made"));
     }
 
     /// A snapshot inventory must not restore the old reflow verdict based on

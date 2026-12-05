@@ -429,7 +429,7 @@ impl RgaaAgent {
             base_url = %config.base_url,
             model_tactical = %config.model_tactical(),
             model_reasoning = %config.model_reasoning(),
-            temperature = params.temperature,
+            temperature = ?params.top_p.is_none().then_some(params.temperature),
             max_tokens = params.max_tokens,
             enable_thinking = ?params.enable_thinking,
             tactical_rpm = config.tactical_rpm,

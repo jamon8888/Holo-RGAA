@@ -251,7 +251,7 @@ impl ChatTransport {
             backend = label,
             model = %self.model,
             endpoint = %self.endpoint,
-            temperature = self.params.temperature,
+            temperature = ?self.params.top_p.is_none().then_some(self.params.temperature),
             max_tokens = self.params.max_tokens,
             enable_thinking = ?self.params.enable_thinking,
             response_format = self.params.response_format.as_str(),

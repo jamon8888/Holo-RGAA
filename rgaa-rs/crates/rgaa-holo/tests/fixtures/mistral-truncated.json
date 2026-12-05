@@ -1,0 +1,1 @@
+{"id":"fake-truncated","choices":[{"index":0,"message":{"role":"assistant","content":[{"type":"thinking","thinking":[{"type":"text","text":"raisonnement factice"}]},{"type":"text","text":"{\"verdict\":\"fail\",\"confidence\":0.9,"}]},"finish_reason":"length"}]}

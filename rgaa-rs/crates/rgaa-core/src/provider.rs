@@ -1591,7 +1591,7 @@ mod tests {
         assert_eq!(p.provider, "ollama");
         assert_eq!(p.model, "qwen3:8b");
         assert_eq!(p.endpoint, "http://gpu-box:11434/v1/chat/completions");
-        assert_eq!(p.temperature, crate::completion::DEFAULT_TEMPERATURE);
+        assert_eq!(p.temperature, Some(crate::completion::DEFAULT_TEMPERATURE));
         assert_eq!(p.max_tokens, crate::completion::DEFAULT_MAX_TOKENS);
         assert_eq!(p.enable_thinking, Some(false));
         assert_eq!(p.response_format, "none");

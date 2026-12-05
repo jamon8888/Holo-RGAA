@@ -545,6 +545,8 @@ mod substrate_version {
 
     #[test]
     fn legacy_conversion_remains_infallible_while_transport_conversion_is_strict() {
+        assert!(AnalyzeResponse::try_from_result(result(None, true)).is_ok());
+
         let mut unknown = result(None, true);
         unknown.igt.as_mut().unwrap().keyboard.status = "future_status".into();
         let legacy = AnalyzeResponse::from_result(unknown.clone());
@@ -553,7 +555,11 @@ mod substrate_version {
                 ["keyboard"]["status"],
             "incomplete"
         );
-        assert!(AnalyzeResponse::try_from_result(unknown).is_err());
+        assert!(matches!(
+            AnalyzeResponse::try_from_result(unknown),
+            Err(rgaa_core::RgaaError::InvalidStatus(message))
+                if message == "unknown IGT status: future_status"
+        ));
     }
 
     #[test]

@@ -394,12 +394,13 @@ impl Default for ObscuraBridge {
 }
 
 /// Resolves the `--workers` count for `obscura serve`: `env_val` parsed as a
-/// positive integer if present, else one worker per CPU.
+/// positive integer if present, else one worker per CPU (minimum two so a
+/// single-CPU process can run both its MCP and audit bridges).
 fn resolve_workers(env_val: Option<&str>, cpu_count: usize) -> usize {
     env_val
         .and_then(|v| v.parse::<usize>().ok())
         .filter(|w| *w > 0)
-        .unwrap_or(cpu_count)
+        .unwrap_or(cpu_count.max(2))
 }
 
 /// True when `OBSCURA_VERBOSE=1` was requested — drops `--quiet` and stops
@@ -3899,6 +3900,11 @@ mod tests {
     #[test]
     fn resolve_workers_defaults_to_cpu_count() {
         assert_eq!(resolve_workers(None, 8), 8);
+    }
+
+    #[test]
+    fn resolve_workers_defaults_to_two_for_a_single_cpu() {
+        assert_eq!(resolve_workers(None, 1), 2);
     }
 
     #[test]

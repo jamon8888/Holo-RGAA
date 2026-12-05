@@ -256,6 +256,8 @@ async fn foreign_account_is_hidden_as_not_found() {
     .await
     .expect("test account");
     let id: Uuid = sqlx::Row::try_get(&row, "id").expect("account id");
+    sqlx::query("INSERT INTO actifs (org_id, compte_id, type, valeur) VALUES ($1, $2, 'domaine', 'fixture.invalid')")
+        .bind(ORG_A).bind(id).execute(storage.pool()).await.expect("test account asset");
     let app = app_with_storage(storage);
     assert_eq!(
         send(
@@ -274,6 +276,30 @@ async fn foreign_account_is_hidden_as_not_found() {
             &app,
             Method::GET,
             &format!("/v1/comptes/{id}"),
+            Some("key-b-compte"),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        send(
+            &app,
+            Method::GET,
+            &format!("/v1/comptes/{id}/actifs"),
+            Some("key-a-compte"),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(
+            &app,
+            Method::GET,
+            &format!("/v1/comptes/{id}/actifs"),
             Some("key-b-compte"),
             None
         )

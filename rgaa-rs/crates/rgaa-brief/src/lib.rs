@@ -166,7 +166,7 @@ impl Brief {
         }
         for opportunite in &self.opportunites {
             out.push_str(&format!(
-                "\n- **{}** — {} ({}) ; actif : {}; levier : {}; preuves : {}",
+                "\n- **{}** — {} ({}) ; actif : {}; levier : {}; preuves fournies par l’appelant, non vérifiées par le moteur : {}",
                 markdown_text(&opportunite.offre.intitule),
                 markdown_text(&opportunite.offre.description),
                 markdown_text(&opportunite.offre.unite),

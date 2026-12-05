@@ -157,6 +157,7 @@ impl From<rgaa_obscura::GuidedRunResult> for GuidedTestResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum IgtStatus {
     Complete,
     Incomplete,

@@ -84,12 +84,17 @@ async fn main() {
     // the real environment always win, so a container or systemd unit keeps
     // precedence over a stray `.env`. Deliberately in the binary only: a
     // library must never reach for the filesystem behind its caller.
-    let _ = dotenvy::dotenv();
+    let is_mcp_server = std::env::args().any(|argument| argument == "mcp-server");
+    if !is_mcp_server {
+        let _ = dotenvy::dotenv();
+    }
     // Then the user-wide file `install.sh` creates, for runs started outside a
     // project (Claude Desktop spawns rgaa-mcp with no useful cwd). Never
     // overrides a variable already set.
-    if let Some(dir) = rgaa_license::LicenseCache::default_dir() {
-        let _ = dotenvy::from_path(dir.join(".env"));
+    if !is_mcp_server {
+        if let Some(dir) = rgaa_license::LicenseCache::default_dir() {
+            let _ = dotenvy::from_path(dir.join(".env"));
+        }
     }
 
     let cli = Cli::parse();

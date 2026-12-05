@@ -27,20 +27,6 @@ const API_KEY_ENVS: &[&str] = &[
     "VLLM_API_KEY",
 ];
 
-fn first_available_key(
-    process_has_key: bool,
-    credential: impl FnOnce() -> Result<Option<String>>,
-    keyring: impl FnOnce() -> Option<String>,
-) -> Result<Option<String>> {
-    if process_has_key {
-        return Ok(None);
-    }
-    if let Some(key) = credential()?.filter(|key| !key.trim().is_empty()) {
-        return Ok(Some(key));
-    }
-    Ok(keyring().filter(|key| !key.trim().is_empty()))
-}
-
 /// Loads API key sources for the MCP binaries in priority order.
 ///
 /// # Errors
@@ -49,29 +35,15 @@ fn first_available_key(
 /// cannot be read. An unavailable system keyring is treated as a fallback.
 pub fn load_mcp_secrets(use_systemd_credential: bool) -> Result<()> {
     (|| -> Result<()> {
-        let key = first_available_key(
-            process_has_api_key(),
-            || {
-                if use_systemd_credential {
-                    load_systemd_api_key()
-                } else {
-                    Ok(None)
-                }
-            },
-            || {
-                read_keyring_api_key().or_else(|| {
-                    tracing::info!(
-                        source = "system keyring",
-                        "no API key found or keyring unavailable; trying secret files"
-                    );
-                    None
-                })
-            },
-        )?;
-        if let Some(key) = key {
-            std::env::set_var(API_KEY_ENV, key);
-        }
-
+        let process_keys: Vec<_> = API_KEY_ENVS
+            .iter()
+            .filter_map(|name| {
+                std::env::var(name)
+                    .ok()
+                    .filter(|value| usable_key(value))
+                    .map(|value| (*name, value))
+            })
+            .collect();
         load_project_env()?;
         if let Some(dir) = rgaa_license::LicenseCache::default_dir() {
             load_secret_files([
@@ -80,14 +52,98 @@ pub fn load_mcp_secrets(use_systemd_credential: bool) -> Result<()> {
                 dir.join(".env"),
             ])?;
         }
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            load_secret_files([home.join(".rgaa/env")])?;
+        }
+
+        let provider_name = std::env::var("RGAA_LLM_PROVIDER")
+            .ok()
+            .filter(|value| usable_key(value))
+            .or_else(|| {
+                if std::env::var("MYIA_API_KEY").is_ok_and(|value| usable_key(&value)) {
+                    None
+                } else if ["HOLO3_API_KEY", "HOLO3_BASE_URL", "HOLO3_MODEL"]
+                    .iter()
+                    .any(|name| std::env::var(name).is_ok_and(|v| usable_key(&v)))
+                {
+                    Some("holo3".to_owned())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| "myia".to_owned())
+            .to_ascii_lowercase();
+        let native_key_var = rgaa_core::provider::provider(&provider_name)
+            .map(|provider| provider.key_var)
+            .unwrap_or("MYIA_API_KEY");
+        let process_generic = process_keys
+            .iter()
+            .find(|(name, _)| *name == API_KEY_ENV)
+            .map(|(_, value)| value.clone());
+        let process_native = process_keys
+            .iter()
+            .find(|(name, _)| *name == native_key_var)
+            .map(|(_, value)| value.clone());
+        let process_key = process_generic.or(process_native);
+        let file_key = std::env::var(API_KEY_ENV)
+            .ok()
+            .filter(|value| usable_key(value))
+            .or_else(|| {
+                std::env::var(native_key_var)
+                    .ok()
+                    .filter(|value| usable_key(value))
+            });
+        let key = resolve_key(
+            process_key,
+            || {
+                if use_systemd_credential {
+                    load_systemd_api_key()
+                } else {
+                    Ok(None)
+                }
+            },
+            || {
+                if provider_name == "myia" {
+                    read_keyring_api_key().or_else(|| {
+                        tracing::info!(
+                            source = "system keyring",
+                            "no API key found or keyring unavailable; trying secret files"
+                        );
+                        None
+                    })
+                } else {
+                    None
+                }
+            },
+            file_key,
+        )?;
+        if let Some(key) = key {
+            std::env::set_var(API_KEY_ENV, key);
+        }
         Ok(())
     })()
 }
 
-fn process_has_api_key() -> bool {
-    API_KEY_ENVS
-        .iter()
-        .any(|name| std::env::var(name).is_ok_and(|value| !value.trim().is_empty()))
+fn usable_key(value: &str) -> bool {
+    let value = value.trim();
+    !value.is_empty() && !(value.starts_with("${") && value.ends_with('}'))
+}
+
+fn resolve_key(
+    process_key: Option<String>,
+    credential: impl FnOnce() -> Result<Option<String>>,
+    keyring: impl FnOnce() -> Option<String>,
+    file_key: Option<String>,
+) -> Result<Option<String>> {
+    if process_key.as_deref().is_some_and(usable_key) {
+        return Ok(process_key);
+    }
+    if let Some(key) = credential()?.filter(|key| usable_key(key)) {
+        return Ok(Some(key));
+    }
+    Ok(keyring()
+        .filter(|key| usable_key(key))
+        .or_else(|| file_key.filter(|key| usable_key(key))))
 }
 
 fn load_systemd_api_key() -> Result<Option<String>> {
@@ -260,11 +316,7 @@ pub(super) fn load_secret_files(paths: impl IntoIterator<Item = PathBuf>) -> Res
             if value.trim().is_empty() {
                 continue;
             }
-            if std::env::var_os(&key).is_some_and(|existing| {
-                existing
-                    .to_str()
-                    .is_some_and(|value| !value.trim().is_empty())
-            }) {
+            if std::env::var(&key).is_ok_and(|existing| usable_key(&existing)) {
                 continue;
             }
             std::env::set_var(key, value);
@@ -339,47 +391,46 @@ mod tests {
     }
 
     #[test]
-    fn process_credential_and_fake_keyring_follow_priority_order() {
-        let mut keyring_was_read = false;
-        let mut credential_was_read = false;
+    fn placeholder_values_are_not_credentials() {
+        assert!(!usable_key("${user_config.llm_api_key}"));
+        assert!(!usable_key("  "));
+        assert!(usable_key("synthetic-fake-key"));
+    }
+
+    #[test]
+    fn resolves_process_systemd_keyring_and_file_priority_without_backend() {
         assert_eq!(
-            first_available_key(
-                true,
-                || {
-                    credential_was_read = true;
-                    Ok(Some("credential-fake".to_owned()))
-                },
-                || {
-                    keyring_was_read = true;
-                    Some("keyring-fake".to_owned())
-                }
+            resolve_key(
+                Some("process-fake".into()),
+                || panic!("process key must win"),
+                || panic!("process key must win"),
+                Some("file-fake".into())
             )
-            .expect("resolve process key"),
-            None
+            .expect("resolve process key")
+            .as_deref(),
+            Some("process-fake")
         );
-        assert!(
-            !credential_was_read,
-            "process key must skip credential lookup"
-        );
-        assert!(!keyring_was_read, "process key must skip keyring lookup");
         assert_eq!(
-            first_available_key(
-                false,
-                || Ok(Some("credential-fake".to_owned())),
-                || Some("keyring-fake".to_owned())
+            resolve_key(
+                None,
+                || Ok(Some("systemd-fake".into())),
+                || panic!("systemd key must win"),
+                Some("file-fake".into())
             )
-            .expect("resolve systemd credential"),
-            Some("credential-fake".to_owned())
+            .expect("resolve systemd key")
+            .as_deref(),
+            Some("systemd-fake")
         );
         assert_eq!(
-            first_available_key(false, || Ok(None), || Some("keyring-fake".to_owned()))
-                .expect("resolve fake keyring backend"),
-            Some("keyring-fake".to_owned())
-        );
-        assert_eq!(
-            first_available_key(false, || Ok(None), || None)
-                .expect("unavailable keyring is optional"),
-            None
+            resolve_key(
+                None,
+                || Ok(None),
+                || Some("keyring-fake".into()),
+                Some("file-fake".into())
+            )
+            .expect("resolve fake keyring")
+            .as_deref(),
+            Some("keyring-fake")
         );
     }
 

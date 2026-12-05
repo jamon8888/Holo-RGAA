@@ -35,8 +35,14 @@ async fn wait_for_health(port: u16) -> serde_json::Value {
 #[tokio::test]
 async fn mcp_server_serves_health_and_tools_then_exits_zero_on_sigterm() {
     let port = free_port();
+    let isolated_home = tempfile::tempdir().expect("create isolated test home");
     let mut child = Command::new(env!("CARGO_BIN_EXE_rgaa"))
         .args(["mcp-server", "--port", &port.to_string()])
+        .current_dir(isolated_home.path())
+        .env_clear()
+        .env("HOME", isolated_home.path())
+        .env("XDG_CONFIG_HOME", isolated_home.path().join(".config"))
+        .env("MYIA_API_KEY", "synthetic-integration-test-key")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()

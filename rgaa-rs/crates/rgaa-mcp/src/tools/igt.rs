@@ -161,6 +161,7 @@ impl From<rgaa_obscura::GuidedRunResult> for GuidedTestResponse {
 pub enum IgtStatus {
     Complete,
     Incomplete,
+    /// Focus did not move after Tab, so the keyboard test could not run.
     NotExecutable,
 }
 

@@ -309,8 +309,15 @@ async fn a_page_that_outruns_its_budget_is_unverified_rather_than_fixed() {
 #[tokio::test]
 async fn a_private_page_is_not_reanalysed_by_verify_fix() {
     let server = server(Vec::new(), Duration::ZERO);
-    let mut input = request(reference(Vec::new()), None);
-    input.files[0].url = "http://127.0.0.1:8080/".into();
+    let private_url = "http://127.0.0.1:8080/";
+    let mut audit = reference(Vec::new());
+    audit["url"] = private_url.into();
+    for finding in audit["findings"].as_array_mut().unwrap() {
+        finding["url"] = private_url.into();
+    }
+    audit["pages"][0]["url"] = private_url.into();
+    let mut input = request(audit, None);
+    input.files[0].url = private_url.into();
 
     let response = call(&server, input).await;
 

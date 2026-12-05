@@ -79,6 +79,8 @@ impl AppState {
 
 /// Build the router with the CORS allowlist and bearer token taken from the
 /// environment (`RGAA_CORS_ORIGINS` and `RGAA_MCP_TOKEN`).
+///
+/// If no non-blank token is configured, only serve this router on loopback.
 pub fn app(state: AppState) -> Router {
     app_with_auth(
         state,
@@ -91,6 +93,8 @@ pub fn app(state: AppState) -> Router {
 /// origins from a command-line flag does not have to write them back into the
 /// environment to be heard. The bearer token still comes from
 /// `RGAA_MCP_TOKEN`.
+///
+/// If no non-blank token is configured, only serve this router on loopback.
 pub fn app_with_cors(state: AppState, cors_origins: Option<&str>) -> Router {
     app_with_auth(
         state,
@@ -106,6 +110,8 @@ pub fn app_with_cors(state: AppState, cors_origins: Option<&str>) -> Router {
 /// clock and counter.  The gate is installed on the [`ToolServer`] before
 /// the state is shared by the router, so every transport path makes exactly
 /// one licence decision per tool call.
+///
+/// If `token` is absent or blank, only serve the returned router on loopback.
 pub fn app_with_license(
     server: ToolServer,
     gate: Arc<LicenseGate>,
@@ -116,7 +122,7 @@ pub fn app_with_license(
 }
 
 /// Build the router for `/health`, `/mcp` (JSON-RPC) and `/mcp/events` (SSE)
-/// with an explicit CORS allowlist and an explicit bearer token.
+/// with an explicit CORS allowlist and an optional bearer token.
 ///
 /// The CORS layer alone does not protect this endpoint: it governs what a
 /// browser is allowed to *read*, not what the server is willing to *run*. A
@@ -124,6 +130,11 @@ pub fn app_with_license(
 /// guard below the browser fires it, `tools/call` dispatches, `analyze`
 /// fetches a caller-chosen URL, and only the *response* is withheld from the
 /// attacking page. [`guard`] therefore rejects the request before dispatch.
+///
+/// # Security
+///
+/// This function does not bind a listener or know its address. A non-loopback
+/// listener must be configured with a non-blank token.
 pub fn app_with_auth(state: AppState, cors_origins: Option<&str>, token: Option<&str>) -> Router {
     let policy = Arc::new(AuthPolicy::new(cors_origins, token));
 
@@ -709,8 +720,12 @@ pub struct McpServerArgs {
 /// failure is not.
 #[derive(Debug, thiserror::Error)]
 pub enum ServeError {
+    /// HTTP startup was refused because no non-blank token was configured.
     #[error("refusing to serve MCP on non-loopback address {host} without --auth-token (set RGAA_MCP_TOKEN)")]
-    AuthRequired { host: String },
+    AuthRequired {
+        /// Host configured for the refused listener.
+        host: String,
+    },
     #[error("cannot bind {addr}: {source}")]
     Bind {
         addr: String,
@@ -792,13 +807,14 @@ pub async fn run(args: McpServerArgs) -> Result<(), ServeError> {
 
 /// Whether `host` keeps the listener on this machine.
 ///
-/// A hostname that is not an IP literal is treated as *not* loopback: the
-/// warning it triggers is cheap, and guessing the other way would silence the
-/// one case that matters.
+/// Non-IP hostnames other than `localhost` are not resolved, avoiding DNS
+/// lookups when deciding whether an unauthenticated listener is safe.
 fn is_loopback(host: &str) -> bool {
-    host.trim_matches(['[', ']'])
-        .parse::<std::net::IpAddr>()
-        .is_ok_and(|ip| ip.is_loopback())
+    let host = host.trim_matches(['[', ']']);
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 async fn run_stdio() -> Result<(), ServeError> {
@@ -819,6 +835,13 @@ async fn run_stdio() -> Result<(), ServeError> {
 ///
 /// Split out from [`run`] so the drain can be driven by something other than
 /// a real signal in tests.
+///
+/// Serve a router on a pre-bound TCP listener until `shutdown` completes.
+///
+/// # Security
+///
+/// The router's authentication policy cannot be inferred from the listener;
+/// callers must configure a non-blank token before serving on non-loopback.
 pub async fn serve_until<F>(
     listener: tokio::net::TcpListener,
     app: Router,
@@ -1177,7 +1200,7 @@ mod auth_tests {
         assert!(is_loopback("[::1]"));
         assert!(!is_loopback("0.0.0.0"));
         assert!(!is_loopback("192.168.1.10"));
-        // Not an IP literal: warn rather than assume.
-        assert!(!is_loopback("localhost"));
+        assert!(is_loopback("localhost"));
+        assert!(is_loopback("LOCALHOST"));
     }
 }

@@ -42,6 +42,45 @@ fn exposes_every_registered_agent_tool() {
     assert_eq!(ToolServer::tool_names().to_vec(), expected);
 }
 
+#[test]
+fn tools_list_exposes_no_review_decision_writer() {
+    let tools = ToolServer::tool_router().list_all();
+    let tools = serde_json::to_value(tools).expect("serialize tools/list");
+    let wire = tools.to_string().to_lowercase();
+
+    for tool in tools.as_array().expect("tools/list array") {
+        let name = tool
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .expect("tool name");
+        assert!(
+            !name.to_lowercase().contains("review") && !name.to_lowercase().contains("decision"),
+            "tools/list must not expose a review-decision writer: {name}"
+        );
+    }
+
+    for forbidden in [
+        "review decision",
+        "review event",
+        "review_decision",
+        "review_event",
+        "reviewdecision",
+        "reviewevent",
+        "reviewed_at",
+        "review_target",
+        "evidence_digest",
+        "control_version",
+        "carried_from",
+        "decision de revue",
+        "décision de revue",
+    ] {
+        assert!(
+            !wire.contains(forbidden),
+            "tools/list must not expose a review-decision writer ({forbidden}): {wire}"
+        );
+    }
+}
+
 /// The dev exploration tool must be registered only when compiled in.
 #[test]
 fn explore_is_advertised_only_with_the_dev_feature() {

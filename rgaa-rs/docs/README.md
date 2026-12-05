@@ -204,6 +204,7 @@ rgaa audit analyze --url https://example.test
 ```dockerfile
 FROM ghcr.io/jamon8888/rgaa-api:latest
 ENV DATABASE_URL=postgres://user:pass@db:5432/rgaa
+ENV LISTEN_ADDR=0.0.0.0:3000
 EXPOSE 3000
 CMD ["rgaa-api"]
 ```

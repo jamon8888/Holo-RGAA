@@ -3444,6 +3444,18 @@ impl ObscuraBridge {
         let mut igt_elements = Vec::new();
         let mut first_focused: Option<String> = None;
         let mut previous_focused: Option<String> = None;
+        let initial_focus = Self::cdp_send_session(
+            ws,
+            session_id,
+            "Runtime.evaluate",
+            serde_json::json!({
+                "expression": "(function() { var el = document.activeElement; if (!el || el === document.body) return null; var identities = window.__obscuraIgtFocusIdentities || (window.__obscuraIgtFocusIdentities = new WeakMap()); var nextIdentity = window.__obscuraIgtNextFocusIdentity || 0; if (!identities.has(el)) { nextIdentity++; identities.set(el, nextIdentity); window.__obscuraIgtNextFocusIdentity = nextIdentity; } return String(identities.get(el)); })()",
+                "returnByValue": true
+            }),
+        )
+        .await
+        .ok()
+        .and_then(|response| response.pointer("/result/value").and_then(serde_json::Value::as_str).map(str::to_owned));
         let mut seen_identities = std::collections::HashSet::new();
         let mut trap_counter = 0;
         let mut terminated_reason: Option<TerminationReason> = None;
@@ -3552,6 +3564,10 @@ impl ObscuraBridge {
             }
 
             if !tag.is_empty() {
+                if first_focused.is_none() && initial_focus.as_deref() == Some(identity.as_str()) {
+                    focus_did_not_move = true;
+                    completed_cycle = true;
+                }
                 if !seen_identities.contains(&identity)
                     && (interactive_roles.contains(&role.as_str())
                         || tag == "a"
@@ -3757,6 +3773,13 @@ mod tests {
     const MISSING_BINARY: &str = "/nonexistent/rgaa-test/obscura";
 
     async fn run_keyboard_with_focuses(focuses: Vec<serde_json::Value>) -> IgtResult {
+        run_keyboard_with_initial_focus(serde_json::Value::Null, focuses).await
+    }
+
+    async fn run_keyboard_with_initial_focus(
+        initial: serde_json::Value,
+        focuses: Vec<serde_json::Value>,
+    ) -> IgtResult {
         use futures_util::SinkExt;
         use tokio_tungstenite::tungstenite::Message;
 
@@ -3771,15 +3794,24 @@ mod tests {
                 let command: serde_json::Value = serde_json::from_str(&text).unwrap();
                 let result = match stage {
                     0 => {
+                        assert_eq!(command["method"], "Runtime.evaluate");
+                        stage = 1;
+                        let identity = initial
+                            .get("identity")
+                            .cloned()
+                            .unwrap_or_else(|| initial.clone());
+                        serde_json::json!({"result": {"type": "string", "value": identity}})
+                    }
+                    1 => {
                         assert_eq!(command["method"], "Input.dispatchKeyEvent");
                         assert_eq!(command["params"]["type"], "keyDown");
                         assert_eq!(command["params"]["key"], "Tab");
-                        stage = 1;
+                        stage = 2;
                         serde_json::json!({})
                     }
-                    1 => {
+                    2 => {
                         assert_eq!(command["method"], "Runtime.evaluate");
-                        stage = 2;
+                        stage = 3;
                         let focus = focuses
                             .get(focus_index)
                             .cloned()

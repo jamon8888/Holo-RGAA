@@ -3824,6 +3824,12 @@ mod tests {
                 let result = match stage {
                     0 => {
                         assert_eq!(command["method"], "Runtime.evaluate");
+                        let expression = command["params"]["expression"]
+                            .as_str()
+                            .expect("initial focus identity expression");
+                        assert!(expression.contains("window.__obscuraIgtFocusIdentities"));
+                        assert!(expression.contains("new WeakMap()"));
+                        assert!(expression.contains("String(identities.get(el))"));
                         stage = 1;
                         if initial == "__CDP_ERROR__" {
                             serde_json::json!({"error":{"message":"initial focus read failed"}})
@@ -3844,6 +3850,12 @@ mod tests {
                     }
                     2 => {
                         assert_eq!(command["method"], "Runtime.evaluate");
+                        let expression = command["params"]["expression"]
+                            .as_str()
+                            .expect("post-Tab focus identity expression");
+                        assert!(expression.contains("window.__obscuraIgtFocusIdentities"));
+                        assert!(expression.contains("new WeakMap()"));
+                        assert!(expression.contains("identity: String(identities.get(el))"));
                         stage = 3;
                         let focus = focuses
                             .get(focus_index)

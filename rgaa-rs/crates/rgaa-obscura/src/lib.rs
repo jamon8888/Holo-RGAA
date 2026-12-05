@@ -1061,7 +1061,15 @@ impl ObscuraBridge {
         request: &AnalyzeRequest,
         axe_source: &str,
         screenshot_writer: Option<&ScreenshotWriter>,
-    ) -> Result<(String, Vec<rgaa_core::EvidenceRef>, Option<IgtResults>, String), ObscuraError> {
+    ) -> Result<
+        (
+            String,
+            Vec<rgaa_core::EvidenceRef>,
+            Option<IgtResults>,
+            String,
+        ),
+        ObscuraError,
+    > {
         let ws_url = self
             .get_browser_ws_url()
             .await
@@ -1110,7 +1118,15 @@ impl ObscuraBridge {
         request: &AnalyzeRequest,
         axe_source: &str,
         screenshot_writer: Option<&ScreenshotWriter>,
-    ) -> Result<(String, Vec<rgaa_core::EvidenceRef>, Option<IgtResults>, String), String> {
+    ) -> Result<
+        (
+            String,
+            Vec<rgaa_core::EvidenceRef>,
+            Option<IgtResults>,
+            String,
+        ),
+        String,
+    > {
         Self::cdp_send_session(
             ws,
             session_id,

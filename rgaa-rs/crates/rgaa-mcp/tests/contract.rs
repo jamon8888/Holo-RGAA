@@ -334,7 +334,7 @@ async fn analyze_handler_discards_results_from_a_private_final_url() {
                 dyn std::future::Future<
                         Output = Result<rgaa_obscura::AnalyzePageResult, McpFailure>,
                     > + Send
-                    + '_
+                    + '_,
             >,
         > {
             Box::pin(async move {

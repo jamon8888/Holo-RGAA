@@ -165,20 +165,22 @@ async fn compte_brief_to(
     .await?;
     let account: CompteBriefAccount = serde_json::from_value(account)
         .map_err(|_| McpFailure::execution("Compte API returned an invalid account"))?;
-    let assets = compte_request_to(
-        base,
-        key,
-        reqwest::Method::GET,
-        &format!("/v1/comptes/{}/actifs", input.compte_id),
-        None,
-    )
-    .await?;
-    let assets: Vec<CompteBriefAsset> = serde_json::from_value(assets)
-        .map_err(|_| McpFailure::execution("Compte API returned invalid account assets"))?;
-    let assets: HashSet<String> = assets.into_iter().map(|asset| asset.valeur).collect();
-    validate_brief_assets(&input, &assets)?;
     let date = parse_brief_date(&input.date)?;
     let catalogue_paths = CataloguePaths::from_env()?;
+    if !input.actifs.is_empty() || !input.opportunites.is_empty() || catalogue_paths.is_some() {
+        let assets = compte_request_to(
+            base,
+            key,
+            reqwest::Method::GET,
+            &format!("/v1/comptes/{}/actifs", input.compte_id),
+            None,
+        )
+        .await?;
+        let assets: Vec<CompteBriefAsset> = serde_json::from_value(assets)
+            .map_err(|_| McpFailure::execution("Compte API returned invalid account assets"))?;
+        let assets: HashSet<String> = assets.into_iter().map(|asset| asset.valeur).collect();
+        validate_brief_assets(&input, &assets)?;
+    }
     let opportunites = match catalogue_paths.as_ref() {
         Some(paths) => Some(evaluate_brief_opportunities(&input.opportunites, date, paths).await?),
         None => None,
@@ -347,9 +349,24 @@ async fn evaluate_brief_opportunities(
     rgaa_opportunites::validate(&regles, &catalogue)
         .map_err(|_| McpFailure::execution("configured opportunity rules are invalid"))?;
 
-    rgaa_leviers::validate(&leviers)
-        .map_err(|_| McpFailure::execution("configured opportunity levers are invalid"))?;
     let now = chrono::Utc::now().date_naive();
+    let leviers_a_valider = rgaa_leviers::Registre {
+        schema_version: leviers.schema_version,
+        leviers: leviers
+            .leviers
+            .iter()
+            .filter(|levier| {
+                !levier
+                    .date_revue_humaine
+                    .as_deref()
+                    .and_then(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok())
+                    .is_some_and(|date| date > now)
+            })
+            .cloned()
+            .collect(),
+    };
+    rgaa_leviers::validate(&leviers_a_valider)
+        .map_err(|_| McpFailure::execution("configured opportunity levers are invalid"))?;
     let known_levers: HashSet<_> = leviers
         .leviers
         .iter()
@@ -458,7 +475,11 @@ async fn compte_request_to(
         .await
         .map_err(|_| McpFailure::execution("Compte API request failed"))?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
-        return Err(McpFailure::execution("Compte inconnu"));
+        return Err(McpFailure::execution(if path.ends_with("/actifs") {
+            "Compte API assets route is unavailable"
+        } else {
+            "Compte inconnu"
+        }));
     }
     if !response.status().is_success() {
         return Err(McpFailure::execution("Compte API rejected the request"));
@@ -859,10 +880,18 @@ origine = "verdict_automatique"
             1
         );
         fs::write(&regles_path, regles).expect("restore rules fixture");
-        fs::write(&leviers_path, levier("\"2099-12-01\"")).expect("future review fixture");
-        assert!(evaluate_brief_opportunities(&[reference], date, &paths)
-            .await
-            .is_err());
+        let future_review = format!(
+            "{}\n[[leviers]]\nid = \"levier-revue-future-fixture\"\ntexte = \"Levier factice\"\netat = \"fixture\"\ndate = \"2026-12-01\"\nsource = \"fixture://levier-futur\"\ndate_revue_humaine = \"2099-12-01\"\n",
+            levier("\"2026-12-01\"")
+        );
+        fs::write(&leviers_path, future_review).expect("future review fixture");
+        assert_eq!(
+            evaluate_brief_opportunities(&[reference], date, &paths)
+                .await
+                .expect("future review excludes only its lever")
+                .len(),
+            1
+        );
         fs::remove_dir_all(directory).expect("remove fixture directory");
     }
 
@@ -910,12 +939,10 @@ origine = "verdict_automatique"
                     "200 OK",
                     r#"{"nom":"Prospect API","statut":"prospect","mandat_present":true}"#,
                 ),
-                ("200 OK", "[]"),
                 (
                     "200 OK",
                     r#"{"nom":"Prospect API","statut":"prospect","mandat_present":false}"#,
                 ),
-                ("200 OK", "[]"),
                 ("404 Not Found", r#"{"message":"secret-key"}"#),
             ] {
                 let (mut stream, _) = listener.accept().expect("local client connection");
@@ -967,6 +994,46 @@ origine = "verdict_automatique"
         .await
         .expect_err("missing API key");
         assert!(!format!("{no_key:?}").contains("secret-key"));
+        server.join().expect("fake API server");
+    }
+
+    #[tokio::test]
+    async fn missing_assets_route_has_an_explicit_error() {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("local listener");
+        let address = listener.local_addr().expect("listener address");
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("local client connection");
+            let mut request = Vec::new();
+            let mut buffer = [0; 1024];
+            loop {
+                let count = stream.read(&mut buffer).expect("request bytes");
+                request.extend_from_slice(&buffer[..count]);
+                if String::from_utf8_lossy(&request).contains("\r\n\r\n") {
+                    break;
+                }
+            }
+            let body = r#"{"message":"not found"}"#;
+            write!(
+                stream,
+                "HTTP/1.1 404 Not Found\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .expect("local response");
+        });
+        let error = compte_request_to(
+            &format!("http://{address}"),
+            "secret-key",
+            reqwest::Method::GET,
+            "/v1/comptes/00000000-0000-0000-0000-000000000001/actifs",
+            None,
+        )
+        .await
+        .expect_err("missing assets route");
+        let message = error.into_error_data().message;
+        assert!(message.contains("assets route is unavailable"), "{message}");
+        assert!(!message.contains("Compte inconnu"));
         server.join().expect("fake API server");
     }
 

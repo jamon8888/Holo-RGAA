@@ -638,6 +638,18 @@ async fn legacy_audit_routes_are_not_anonymous() {
             .status(),
         StatusCode::NOT_FOUND
     );
+    assert_eq!(
+        send(
+            &app,
+            Method::POST,
+            "/audit",
+            Some("key-a"),
+            Some(json!({ "url": "http://127.0.0.1:8080/" }))
+        )
+        .await
+        .status(),
+        StatusCode::BAD_REQUEST
+    );
 }
 
 #[tokio::test]

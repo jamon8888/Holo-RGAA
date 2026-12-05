@@ -40,7 +40,9 @@ pub fn run(args: PolicyArgs) -> Result<i32, CliError> {
 
     let passed = bundle.summary.passed;
     let failed = bundle.summary.failed;
-    let evaluated = passed + failed;
+    let evaluated = passed
+        .checked_add(failed)
+        .ok_or_else(|| CliError::invalid_input("summary passed + failed overflows usize"))?;
     let compliance = if evaluated == 0 {
         100.0
     } else {

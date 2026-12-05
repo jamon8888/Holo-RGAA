@@ -28,24 +28,33 @@ qui est branché dans `tests/plugin-contract.sh` en CI.
 
 ## 2. Rejeu des réponses LLM — hors réseau et sans clé de modèle
 
-Le lanceur et ses comptes dorés sont dans `rgaa-test-corpus`. Pour les rejouer
-localement :
+Les comptes dorés et leurs cassettes sont dans `rgaa-test-corpus`. Le test
+`rgaa-agent/tests/golden_replay.rs` les passe aussi dans le mapping de verdicts
+de l'agent et mesure la matrice de confusion, sans réseau ni clé de modèle.
+Pour exécuter les contrôles depuis la racine :
 
 ```bash
 cargo nextest run --manifest-path rgaa-rs/Cargo.toml -p rgaa-test-corpus
+cargo nextest run --manifest-path rgaa-rs/Cargo.toml -p rgaa-agent --test golden_replay
 ```
 
-Le test `golden_replay` exige cinq comptes positifs, lit chaque réponse depuis
-sa cassette, vérifie que le verdict attendu du compte correspond à l'étiquette
-de la fixture et bloque si une preuve citée n'est pas disponible dans le
-catalogue RGAA (seuil : 100 %). Un test négatif vérifie qu'une preuve absente
-fait échouer le lanceur. Le job `Build & Test` exécute ce test dans
+Le test corpus exige cinq comptes positifs, lit chaque réponse depuis sa
+cassette, vérifie que le verdict attendu correspond à l'étiquette de la fixture
+et bloque si une preuve citée n'est pas disponible dans le catalogue RGAA
+(seuil : 100 %). Un test négatif vérifie qu'une preuve absente fait échouer le
+lanceur. Le test agent mesure ensuite le mapping des cinq sorties LLM ; le
+baseline actuel est de quatre verdicts corrects, un faux pass et aucune autre
+erreur. Le job `Build & Test` exécute ces tests dans
 `cargo nextest run --workspace` après avoir retiré `MYIA_API_KEY`.
 
-Ce lanceur ne compare pas la réponse LLM au verdict attendu et n'exécute pas
-l'orchestrateur navigateur. Les cassettes peuvent contenir des réponses
-volontairement erronées ; le test hors réseau vérifie le rejeu, les étiquettes
-de fixture et les invariants, pas la qualité du verdict final de l'agent.
+Le test agent compare les verdicts issus du mapping seul et suit les écarts
+comme métrique de baseline ; il ne bloque que sur les invariants déterministes
+du corpus. Il n'exécute pas l'orchestrateur navigateur ni la fusion avec les
+résultats axe/Obscura. La cassette `atelier-accessible` contient donc
+volontairement un `pass` brut pour une fixture `Fail` : le test de fusion
+existant dans `rgaa-orchestrator/tests/fixture_classification.rs` vérifie le
+verdict final `Fail`, mais ce test dépend du navigateur et n'est pas le rejeu
+hors réseau de cette évaluation.
 
 ## 3. Évaluation interactive — avec un agent et la fixture locale
 

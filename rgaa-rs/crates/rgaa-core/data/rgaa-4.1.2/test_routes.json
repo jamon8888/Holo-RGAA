@@ -1785,21 +1785,21 @@
   {
     "criterion_id": "12.8",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": ["probe-12-8-tab-order"],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "12.8",
     "test_key": "2",
-    "mechanisms": [],
+    "mechanisms": ["probe-12-8-tab-order"],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },
   {
     "criterion_id": "12.9",
     "test_key": "1",
-    "mechanisms": [],
+    "mechanisms": ["probe-12-9-keyboard-trap"],
     "coverage": "partial",
     "fallback": "holo_estimate"
   },

@@ -2605,8 +2605,14 @@ mod routing_tests {
             "10.1 est routé depuis gapfix-10-1"
         );
         assert!(!snippets.contains_key("1.9"));
-        assert!(criterion_has_routed_mechanism("12.8", "probe-12-8-tab-order"));
-        assert!(criterion_has_routed_mechanism("12.9", "probe-12-9-keyboard-trap"));
+        assert!(criterion_has_routed_mechanism(
+            "12.8",
+            "probe-12-8-tab-order"
+        ));
+        assert!(criterion_has_routed_mechanism(
+            "12.9",
+            "probe-12-9-keyboard-trap"
+        ));
     }
 
     #[test]

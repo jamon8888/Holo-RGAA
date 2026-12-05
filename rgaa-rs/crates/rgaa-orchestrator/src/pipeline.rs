@@ -1902,12 +1902,13 @@ async fn audit_one(
     // Obscura keyboard actions are limited to Tab key-down/up events. The
     // observation is shared by criteria 12.8 and 12.9; no activation key or
     // pointer click is sent.
-    let keyboard_is_routed = ["12.8", "12.9"].iter().any(|criterion_id| {
-        mechanism_is_routed_for_audit(
-            audit_type,
-            criterion_id,
-            &mechanism_id("keyboard", criterion_id),
-        )
+    let keyboard_is_routed = [
+        ("12.8", "probe-12-8-tab-order"),
+        ("12.9", "probe-12-9-keyboard-trap"),
+    ]
+    .iter()
+    .any(|(criterion_id, mechanism)| {
+        mechanism_is_routed_for_audit(audit_type, criterion_id, mechanism)
     });
     let keyboard_results = if keyboard_is_routed {
         match bridge.observe_keyboard(&url).await {
@@ -2604,7 +2605,8 @@ mod routing_tests {
             "10.1 est routé depuis gapfix-10-1"
         );
         assert!(!snippets.contains_key("1.9"));
-        assert!(!criterion_has_routed_mechanism("12.8", "keyboard-12-8"));
+        assert!(criterion_has_routed_mechanism("12.8", "probe-12-8-tab-order"));
+        assert!(criterion_has_routed_mechanism("12.9", "probe-12-9-keyboard-trap"));
     }
 
     #[test]

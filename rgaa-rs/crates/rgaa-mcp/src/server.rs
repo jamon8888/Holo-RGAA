@@ -1172,6 +1172,9 @@ impl ToolServer {
             Ok(domain) => domain,
             Err(failure) => return Err(FileFailure::Failed(failure.message)),
         };
+        if let Err(failure) = validate_analyze_egress(&domain.url).await {
+            return Err(FileFailure::Failed(failure.message));
+        }
         match tokio::time::timeout(
             budget,
             self.analyze_service
@@ -1599,14 +1602,6 @@ impl ServerHandler for ToolServer {}
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn analyze_rejects_loopback_targets_with_the_shared_egress_policy() {
-        let error = validate_analyze_egress("http://127.0.0.1:8080/")
-            .await
-            .expect_err("loopback must be refused before browser navigation");
-        assert_eq!(error.code(), "POLICY_DENIED");
-    }
 
     struct CaptureProbe;
 

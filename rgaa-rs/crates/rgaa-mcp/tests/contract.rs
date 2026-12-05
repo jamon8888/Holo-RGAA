@@ -309,6 +309,20 @@ async fn analyze_handler_preserves_invalid_input_code() {
 }
 
 #[tokio::test]
+async fn analyze_handler_rejects_loopback_before_calling_the_service() {
+    let result = test_server()
+        .analyze(Parameters(AnalyzeRequest {
+            url: "http://127.0.0.1:8080/".into(),
+            config: Default::default(),
+            viewport_width: None,
+            viewport_height: None,
+        }))
+        .await;
+    let err = unwrap_err(result, "loopback must be refused");
+    assert_eq!(err.data.as_ref().unwrap()["code"], "POLICY_DENIED");
+}
+
+#[tokio::test]
 async fn analyze_handler_distinguishes_execution_failure_and_redacts_secrets() {
     struct Failing;
     impl AnalyzeService for Failing {

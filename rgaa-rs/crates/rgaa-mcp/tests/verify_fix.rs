@@ -306,6 +306,19 @@ async fn a_page_that_outruns_its_budget_is_unverified_rather_than_fixed() {
 }
 
 #[tokio::test]
+async fn a_private_page_is_not_reanalysed_by_verify_fix() {
+    let server = server(Vec::new(), Duration::ZERO);
+    let mut input = request(reference(Vec::new()), None);
+    input.files[0].url = "http://127.0.0.1:8080/".into();
+
+    let response = call(&server, input).await;
+
+    assert_eq!(response.files[0].status, FileVerificationStatus::Failed);
+    assert_eq!(ids(&response.unverified), vec!["f-alt", "f-label"]);
+    assert!(response.fixed.is_empty());
+}
+
+#[tokio::test]
 async fn the_per_file_budget_cannot_be_raised_above_thirty_seconds() {
     // Clamped, not honoured: the ceiling protects the server, so a caller
     // asking for ten minutes still gets cut off at thirty seconds.

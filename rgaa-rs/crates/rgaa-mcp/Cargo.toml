@@ -37,7 +37,7 @@ anyhow = { workspace = true }
 async-trait = "0.1"
 dotenvy = { workspace = true }
 futures-util = "0.3"
-keyring = "3"
+keyring = { version = "3", features = ["apple-native", "windows-native", "linux-native"] }
 rgaa-analysis = { path = "../rgaa-analysis", default-features = false }
 rgaa-brief = { path = "../rgaa-brief" }
 rgaa-catalogue = { path = "../rgaa-catalogue" }

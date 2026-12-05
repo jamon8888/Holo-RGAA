@@ -29,12 +29,10 @@ need_json() {
 
 echo "— files"
 need_file ".claude-plugin/plugin.json"
-need_file ".mcp.json"
 need_file "README.md"
 
 echo "— JSON"
 need_json ".claude-plugin/plugin.json"
-need_json ".mcp.json"
 
 echo "— manifest"
 MANIFEST="$PLUGIN_ROOT/.claude-plugin/plugin.json"
@@ -48,10 +46,21 @@ name=$(jq -r '.name // empty' "$MANIFEST" 2>/dev/null)
   || fail "manifest.name ($name) must equal the directory name ($PLUGIN_NAME)"
 
 echo "— MCP server"
-if jq -e '.mcpServers["rgaa-mcp"].command == "rgaa-mcp"' "$PLUGIN_ROOT/.mcp.json" >/dev/null 2>&1; then
-  ok "declares the rgaa-mcp stdio server"
+MKT="$REPO_ROOT/.claude-plugin/marketplace.json"
+engine_source=$(jq -r '.plugins[] | select(.name == "rgaa-accessibility") | .source // empty' "$MKT")
+engine_root="$REPO_ROOT/${engine_source#./}"
+engine_name=$(jq -r '.name // empty' "$engine_root/.claude-plugin/plugin.json" 2>/dev/null)
+if [[ -e "$PLUGIN_ROOT/.mcp.json" ]]; then
+  fail "must not declare a second rgaa-mcp server in .mcp.json"
 else
-  fail ".mcp.json must declare mcpServers['rgaa-mcp'] with command 'rgaa-mcp'"
+  ok "does not declare a duplicate rgaa-mcp server"
+fi
+if [[ -n "$engine_name" ]] && jq -e --arg name "$engine_name" \
+  '(.dependencies // []) | any(if type == "string" then . == $name else .name == $name end)' \
+  "$MANIFEST" >/dev/null 2>&1; then
+  ok "depends on the engine plugin $engine_name"
+else
+  fail "must depend on the engine plugin $engine_name"
 fi
 
 echo "— skills"
@@ -89,7 +98,6 @@ for dir in "${skill_dirs[@]}"; do
 done
 
 echo "— marketplace"
-MKT="$REPO_ROOT/.claude-plugin/marketplace.json"
 if [[ -f "$MKT" ]]; then
   src=$(jq -r --arg n "$PLUGIN_NAME" '.plugins[] | select(.name==$n) | .source // empty' "$MKT" 2>/dev/null)
   if [[ -z "$src" ]]; then

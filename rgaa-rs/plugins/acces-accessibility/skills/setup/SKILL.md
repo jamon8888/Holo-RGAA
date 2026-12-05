@@ -1,6 +1,6 @@
 ---
 name: setup
-description: This skill should be used when the user asks to "set up rgaa-mcp", "install the RGAA accessibility tooling", "configure the RGAA MCP server", "connect rgaa-mcp", "why is analyze failing", "obscura not found", or runs /acces-accessibility:setup. It installs the rgaa-mcp server and the pinned obscura browser binary, wires them into the user's MCP client (Claude Code, opencode, Cursor, VS Code, Claude Desktop), and verifies the installation in four stages that each isolate one failure.
+description: This skill should be used when the user asks to "set up rgaa-mcp", "install the RGAA accessibility tooling", "configure the RGAA MCP server", "connect rgaa-mcp", "why is analyze failing", "obscura not found", or runs /acces-accessibility:setup. It verifies the shared rgaa-mcp server and pinned obscura browser binary, and wires them into non-Claude MCP clients (opencode, Cursor, VS Code, Claude Desktop) in four stages that each isolate one failure.
 argument-hint: "[client] (optional: claude-code | opencode | cursor | vscode | claude-desktop)"
 allowed-tools: AskUserQuestion, Bash, Read, Edit, Write, Glob, Grep
 ---
@@ -308,9 +308,10 @@ a config file — needs no permission. Writing does.
 
 ## Clients
 
-Inside **Claude Code** there is almost nothing to do: this plugin's own
-`.mcp.json` wires the server when the plugin is installed. Verify with stage 1
-and move on.
+Inside **Claude Code**, the required `rgaa-accessibility` dependency declares
+the shared server; this plugin does not declare a second `.mcp.json`. Verify
+that the dependency is enabled, then use stage 1. Its engine options
+(`llm_api_key`, `license_key`, `obscura_bin`) are configured on that plugin.
 
 The skill's real work is the other clients. For each, the server is a stdio
 process invoking `rgaa-mcp` with no arguments; what differs is the file and the
@@ -338,17 +339,15 @@ in that server's own `env` block:
 Omitting the last two is the common cause of "it works in my terminal but not in
 the app".
 
-## If the sibling plugin is also installed
+## Shared engine and sibling plugin
 
-`rgaa-accessibility` declares its own `rgaa-mcp`, so with both plugins installed
-two namespaced servers run (`plugin_acces-accessibility_rgaa-mcp` and
-`plugin_rgaa-accessibility_rgaa-mcp`).
-
-**Report it; do not act on it.** Disabling another plugin's server is not this
-skill's business, and the duplicate is harmless — the same binary, started
-lazily. Tell the user it is expected, and that the two plugins divide the work:
-this one drives the remediation loop, the sibling owns the 106-criteria audit
-and compliance reports.
+`rgaa-accessibility` is a required dependency and declares the one
+`rgaa-mcp` server used by both plugins. It also provides its audit skills, so
+installing this plugin brings those skills into the session. A dedicated
+engine-only base plugin could avoid them, but this integration reuses the
+existing engine plugin to avoid adding another package. The two plugins still
+divide their workflows: this one drives the remediation loop, while the
+sibling owns the 106-criteria audit and compliance reports.
 
 ## What to tell the user when you are done
 

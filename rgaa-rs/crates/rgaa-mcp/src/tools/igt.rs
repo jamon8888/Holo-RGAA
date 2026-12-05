@@ -233,6 +233,10 @@ impl IgtResultDto {
         }
     }
 
+    /// Converts an Obscura keyboard result while validating its public status.
+    ///
+    /// # Errors
+    /// Returns `RgaaError::InvalidStatus` when the result contains an unknown status.
     #[must_use = "handle unknown IGT statuses before using the DTO"]
     pub fn try_from_result(result: rgaa_obscura::IgtResult) -> rgaa_core::Result<Self> {
         let status = match result.status.as_str() {
@@ -262,6 +266,10 @@ impl IgtResultsDto {
         results.into()
     }
 
+    /// Converts an Obscura IGT result while validating each public status.
+    ///
+    /// # Errors
+    /// Returns `RgaaError::InvalidStatus` when any result contains an unknown status.
     #[must_use = "handle unknown IGT statuses before using the DTO"]
     pub fn try_from_results(results: rgaa_obscura::IgtResults) -> rgaa_core::Result<Self> {
         Ok(Self {

@@ -196,6 +196,7 @@ pub struct IgtResultsDto {
 impl TryFrom<rgaa_obscura::IgtResult> for IgtResultDto {
     type Error = String;
 
+    #[must_use]
     fn try_from(result: rgaa_obscura::IgtResult) -> Result<Self, Self::Error> {
         let status = match result.status.as_str() {
             "complete" => IgtStatus::Complete,
@@ -204,7 +205,22 @@ impl TryFrom<rgaa_obscura::IgtResult> for IgtResultDto {
             unknown => return Err(format!("unknown IGT status: {unknown}")),
         };
 
-        Ok(Self {
+        Ok(Self::from_status(result, status))
+    }
+}
+
+impl IgtResultDto {
+    fn from_legacy(result: rgaa_obscura::IgtResult) -> Self {
+        let status = match result.status.as_str() {
+            "complete" => IgtStatus::Complete,
+            "not_executable" => IgtStatus::NotExecutable,
+            _ => IgtStatus::Incomplete,
+        };
+        Self::from_status(result, status)
+    }
+
+    fn from_status(result: rgaa_obscura::IgtResult, status: IgtStatus) -> Self {
+        Self {
             status,
             issues: result
                 .issues
@@ -226,17 +242,26 @@ impl TryFrom<rgaa_obscura::IgtResult> for IgtResultDto {
                 })
                 .collect(),
             terminated_reason: result.terminated_reason.map(Into::into),
-        })
+        }
     }
 }
 
 impl TryFrom<rgaa_obscura::IgtResults> for IgtResultsDto {
     type Error = String;
 
+    #[must_use]
     fn try_from(results: rgaa_obscura::IgtResults) -> Result<Self, Self::Error> {
         Ok(Self {
             keyboard: results.keyboard.try_into()?,
         })
+    }
+}
+
+impl IgtResultsDto {
+    pub(crate) fn from_legacy(results: rgaa_obscura::IgtResults) -> Self {
+        Self {
+            keyboard: IgtResultDto::from_legacy(results.keyboard),
+        }
     }
 }
 

@@ -482,19 +482,35 @@ impl AnalyzeResponse {
     /// Convert an analysis result using the original infallible public API.
     ///
     /// Unknown IGT statuses retain the historical incomplete fallback.
-    pub fn from_result(mut result: rgaa_obscura::AnalyzePageResult) -> Self {
-        if let Some(igt) = &mut result.igt {
-            if !matches!(
-                igt.keyboard.status.as_str(),
-                "complete" | "incomplete" | "not_executable"
-            ) {
-                igt.keyboard.status = "incomplete".to_string();
-            }
+    pub fn from_result(result: rgaa_obscura::AnalyzePageResult) -> Self {
+        let flat = AnalyzeResponseFlat {
+            url: result.url.clone(),
+            findings: result.findings.into_iter().map(Into::into).collect(),
+            evidence: result.evidence.into_iter().map(Into::into).collect(),
+            errors: result.errors.into_iter().map(Into::into).collect(),
+            completed: result.completed,
+            duration_ms: result.duration_ms,
+            obscura_version: result.obscura_version,
+        };
+        match result.igt {
+            Some(igt) => Self::Nested(NestedAnalyzeResponse {
+                url: result.url,
+                data: NestedData {
+                    axe: flat.findings,
+                    igt: IgtResultsDto::from_legacy(igt),
+                },
+                evidence: flat.evidence,
+                errors: flat.errors,
+                completed: flat.completed,
+                duration_ms: flat.duration_ms,
+                obscura_version: flat.obscura_version,
+            }),
+            None => Self::Flat(flat),
         }
-        Self::try_from_result(result).expect("known IGT statuses convert to MCP responses")
     }
 
     /// Fallible conversion for transports that must reject unknown IGT statuses.
+    #[must_use]
     pub fn try_from_result(result: rgaa_obscura::AnalyzePageResult) -> Result<Self, String> {
         let flat = AnalyzeResponseFlat {
             url: result.url.clone(),

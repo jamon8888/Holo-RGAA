@@ -548,7 +548,11 @@ mod substrate_version {
         let mut unknown = result(None, true);
         unknown.igt.as_mut().unwrap().keyboard.status = "future_status".into();
         let legacy = AnalyzeResponse::from_result(unknown.clone());
-        assert!(matches!(legacy, AnalyzeResponse::Nested(_)));
+        assert_eq!(
+            serde_json::to_value(legacy).expect("legacy response serializes")["data"]["igt"]
+                ["keyboard"]["status"],
+            "incomplete"
+        );
         assert!(AnalyzeResponse::try_from_result(unknown).is_err());
     }
 

@@ -6,8 +6,9 @@
 ## Contexte
 
 Holo devient une suite d'une douzaine de plugins agents (un par domaine, plus le plugin Compte), et le J3 prévoit des
-plugins écrits par les agences. Le dépôt n'a aucun outil pour juger un plugin agent : `plugins/rgaa-consultant/tests/README-eval.md`
-constate l'absence de harnais agentique. La revue v3.1 du PRD citait déjà SkillEvaluator (Tier 3 reporté en M2).
+plugins écrits par les agences. Le dépôt a un contrôle déterministe des skills et un rejeu cassette-only des réponses
+LLM dans `rgaa-test-corpus`, mais aucun runner complet qui vérifie les verdicts finaux d'un agent. La revue v3.1 du PRD
+citait déjà SkillEvaluator (Tier 3 reporté en M2).
 
 [NVIDIA SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator) (Apache-2.0, v1.4.0 sur GitHub et 1.3.1 sur PyPI au
 2026-12-02, support « Experimental ») évalue les skills et plugins en trois niveaux indépendants :

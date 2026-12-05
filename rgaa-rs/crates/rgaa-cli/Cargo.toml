@@ -56,6 +56,7 @@ tracing-appender = "0.2"
 reqwest = { workspace = true, features = ["stream"] }
 futures = { workspace = true }
 getrandom = { workspace = true }
+libc = "0.2"
 tempfile = "3"
 lettre = { version = "0.11.25", default-features = false, features = ["smtp-transport", "builder", "rustls-tls"] }
 

@@ -721,7 +721,7 @@ pub struct McpServerArgs {
 #[derive(Debug, thiserror::Error)]
 pub enum ServeError {
     /// HTTP startup was refused because no non-blank token was configured.
-    #[error("refusing to serve MCP on non-loopback address {host} without --auth-token (set RGAA_MCP_TOKEN)")]
+    #[error("refusing to serve MCP on non-loopback address {host}: set --auth-token or RGAA_MCP_TOKEN")]
     AuthRequired {
         /// Host configured for the refused listener.
         host: String,
@@ -950,6 +950,10 @@ mod startup_auth_tests {
         .await
         .unwrap_err();
         assert!(matches!(error, ServeError::AuthRequired { .. }));
+        assert_eq!(
+            error.to_string(),
+            "refusing to serve MCP on non-loopback address 0.0.0.0: set --auth-token or RGAA_MCP_TOKEN"
+        );
     }
 
     #[tokio::test]

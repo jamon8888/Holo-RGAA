@@ -25,7 +25,7 @@ pub const MAX_AUDIT_URL_LEN: usize = 2048;
 /// # Errors
 /// Returns [`RgaaError::Egress`] when the URL is malformed, too long, contains credentials,
 /// uses a non-HTTP(S) scheme, or resolves to a non-public address.
-#[must_use]
+#[must_use = "validate the URL before navigating the browser"]
 pub async fn validate_audit_url(raw: &str) -> rgaa_core::Result<()> {
     if raw.is_empty() || raw.len() > MAX_AUDIT_URL_LEN {
         return Err(RgaaError::Egress("audit URL is not public".into()));

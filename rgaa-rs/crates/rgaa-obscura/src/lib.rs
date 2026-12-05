@@ -3450,12 +3450,20 @@ impl ObscuraBridge {
             session_id,
             "Runtime.evaluate",
             serde_json::json!({
-                "expression": "(function() { var el = document.activeElement; while (el) { var nested = el.shadowRoot && el.shadowRoot.activeElement; if (!nested && el.tagName === 'IFRAME') { try { nested = el.contentDocument && el.contentDocument.activeElement; } catch (_) {} } if (!nested || nested === el || nested === el.ownerDocument.body) break; el = nested; } if (!el || el === el.ownerDocument.body) return null; var identities = window.__obscuraIgtFocusIdentities || (window.__obscuraIgtFocusIdentities = new WeakMap()); var nextIdentity = window.__obscuraIgtNextFocusIdentity || 0; if (!identities.has(el)) { nextIdentity++; identities.set(el, nextIdentity); window.__obscuraIgtNextFocusIdentity = nextIdentity; } return String(identities.get(el)); })()",
+                "expression": "(function() { var el = document.activeElement; var unobservableFrame = false; while (el) { var nested = el.shadowRoot && el.shadowRoot.activeElement; if (!nested && el.tagName === 'IFRAME') { try { nested = el.contentDocument && el.contentDocument.activeElement; } catch (_) { unobservableFrame = true; } } if (!nested || nested === el || nested === el.ownerDocument.body) break; el = nested; } if (unobservableFrame) return { unobservable: true }; if (!el || el === el.ownerDocument.body) return null; var identities = window.__obscuraIgtFocusIdentities; if (!(identities instanceof WeakMap)) { identities = new WeakMap(); window.__obscuraIgtFocusIdentities = identities; } var nextIdentity = typeof window.__obscuraIgtNextFocusIdentity === 'number' ? window.__obscuraIgtNextFocusIdentity : 0; if (!identities.has(el)) { nextIdentity++; identities.set(el, nextIdentity); window.__obscuraIgtNextFocusIdentity = nextIdentity; } return String(identities.get(el)); })()",
                 "returnByValue": true
             }),
         )
         .await;
         let initial_focus = match initial_focus_result {
+            Ok(response)
+                if response
+                    .pointer("/result/value/unobservable")
+                    .is_some_and(|flag| flag == &serde_json::Value::Bool(true)) =>
+            {
+                terminated_reason = Some(TerminationReason::ExecutionError);
+                None
+            }
             Ok(response)
                 if response
                     .pointer("/result/subtype")
@@ -3531,7 +3539,7 @@ impl ObscuraBridge {
                 session_id,
                 "Runtime.evaluate",
                 serde_json::json!({
-                    "expression": "(function() { var el = document.activeElement; while (el) { var nested = el.shadowRoot && el.shadowRoot.activeElement; if (!nested && el.tagName === 'IFRAME') { try { nested = el.contentDocument && el.contentDocument.activeElement; } catch (_) {} } if (!nested || nested === el || nested === el.ownerDocument.body) break; el = nested; } if (!el || el === el.ownerDocument.body) return null; var path = []; var current = el; while (current && current.nodeType === Node.ELEMENT_NODE) { var idx = 0; var sibling = current.previousElementSibling; while (sibling) { idx++; sibling = sibling.previousElementSibling; } path.unshift(current.tagName.toLowerCase() + '[' + idx + ']'); current = current.parentElement; } var identities = window.__obscuraIgtFocusIdentities || (window.__obscuraIgtFocusIdentities = new WeakMap()); var nextIdentity = window.__obscuraIgtNextFocusIdentity || 0; if (!identities.has(el)) { nextIdentity++; identities.set(el, nextIdentity); window.__obscuraIgtNextFocusIdentity = nextIdentity; } return { tag: el.tagName.toLowerCase(), role: el.getAttribute('role') || el.tagName.toLowerCase(), name: (el.textContent || el.value || '').trim().substring(0, 100), id: el.id, identity: String(identities.get(el)), path: path.join('/') }; })()",
+                    "expression": "(function() { var el = document.activeElement; var unobservableFrame = false; while (el) { var nested = el.shadowRoot && el.shadowRoot.activeElement; if (!nested && el.tagName === 'IFRAME') { try { nested = el.contentDocument && el.contentDocument.activeElement; } catch (_) { unobservableFrame = true; } } if (!nested || nested === el || nested === el.ownerDocument.body) break; el = nested; } if (unobservableFrame) return { unobservable: true }; if (!el || el === el.ownerDocument.body) return null; var path = []; var current = el; while (current && current.nodeType === Node.ELEMENT_NODE) { var idx = 0; var sibling = current.previousElementSibling; while (sibling) { idx++; sibling = sibling.previousElementSibling; } path.unshift(current.tagName.toLowerCase() + '[' + idx + ']'); current = current.parentElement; } var identities = window.__obscuraIgtFocusIdentities; if (!(identities instanceof WeakMap)) { identities = new WeakMap(); window.__obscuraIgtFocusIdentities = identities; } var nextIdentity = typeof window.__obscuraIgtNextFocusIdentity === 'number' ? window.__obscuraIgtNextFocusIdentity : 0; if (!identities.has(el)) { nextIdentity++; identities.set(el, nextIdentity); window.__obscuraIgtNextFocusIdentity = nextIdentity; } return { tag: el.tagName.toLowerCase(), role: el.getAttribute('role') || el.tagName.toLowerCase(), name: (el.textContent || el.value || '').trim().substring(0, 100), id: el.id, identity: String(identities.get(el)), path: path.join('/') }; })()",
                     "returnByValue": true
                 }),
             )
@@ -3559,6 +3567,13 @@ impl ObscuraBridge {
                     None
                 }
             };
+            if focused.as_ref().is_some_and(|value| {
+                value
+                    .get("unobservable")
+                    .is_some_and(|flag| flag == &serde_json::Value::Bool(true))
+            }) {
+                terminated_reason = Some(TerminationReason::ExecutionError);
+            }
             let focus_observation_failed = terminated_reason.is_some();
             let (role, name, tag, identity) = if let Some(fv) = &focused {
                 let role = fv.get("role").and_then(|r| r.as_str()).unwrap_or("unknown");
@@ -3617,7 +3632,9 @@ impl ObscuraBridge {
                     && (interactive_roles.contains(&role.as_str())
                         || tag == "a"
                         || tag == "button"
-                        || tag == "input")
+                        || tag == "input"
+                        || tag == "textarea"
+                        || tag == "select")
                 {
                     igt_elements.push(IgtElement {
                         role: role.clone(),
@@ -3700,7 +3717,7 @@ impl ObscuraBridge {
                 element: "document".to_string(),
                 description: "Keyboard IGT is not executable under Obscura because focus did not move after Tab".to_string(),
             });
-        } else if igt_elements.is_empty()
+        } else if seen_identities.is_empty()
             && terminated_reason.is_none()
             && !issues
                 .iter()
@@ -3865,6 +3882,7 @@ mod tests {
                         assert!(expression.contains("window.__obscuraIgtFocusIdentities"));
                         assert!(expression.contains("new WeakMap()"));
                         assert!(expression.contains("String(identities.get(el))"));
+                        assert!(expression.contains("identities instanceof WeakMap"));
                         assert!(expression.contains("shadowRoot.activeElement"));
                         assert!(expression.contains("contentDocument.activeElement"));
                         stage = 1;
@@ -3895,6 +3913,7 @@ mod tests {
                         assert!(expression.contains("window.__obscuraIgtFocusIdentities"));
                         assert!(expression.contains("new WeakMap()"));
                         assert!(expression.contains("identity: String(identities.get(el))"));
+                        assert!(expression.contains("identities instanceof WeakMap"));
                         assert!(expression.contains("shadowRoot.activeElement"));
                         assert!(expression.contains("contentDocument.activeElement"));
                         stage = 3;
@@ -3957,6 +3976,49 @@ mod tests {
         assert_eq!(result.status, "complete");
         assert_eq!(result.igt_elements.len(), 3);
         assert_eq!(focus_reads, 4);
+        assert!(!result
+            .issues
+            .iter()
+            .any(|issue| issue.rule == "no-interactive-elements"));
+    }
+
+    #[tokio::test]
+    async fn keyboard_igt_reports_an_inaccessible_frame_as_incomplete() {
+        let result =
+            run_keyboard_with_focuses(vec![serde_json::json!({"unobservable": true})]).await;
+        assert_eq!(result.status, "incomplete");
+        assert!(result
+            .issues
+            .iter()
+            .any(|issue| issue.rule == "keyboard-focus-observation-failed"));
+        assert!(!result
+            .issues
+            .iter()
+            .any(|issue| issue.rule == "keyboard-focus-did-not-move"));
+    }
+
+    #[tokio::test]
+    async fn keyboard_igt_reports_an_inaccessible_initial_frame_as_incomplete() {
+        let result =
+            run_keyboard_with_initial_focus(serde_json::json!({"unobservable": true}), vec![])
+                .await;
+        assert_eq!(result.status, "incomplete");
+        assert!(result
+            .issues
+            .iter()
+            .any(|issue| issue.rule == "keyboard-focus-observation-failed"));
+    }
+
+    #[tokio::test]
+    async fn keyboard_igt_counts_native_focusable_controls_without_an_interactive_role() {
+        let focuses = ["A", "B", "A"]
+            .map(|name| {
+                serde_json::json!({"tag":"textarea","role":"textarea","name":name,"path":name})
+            })
+            .into();
+        let (result, _) = run_keyboard_with_focuses_and_read_count(focuses).await;
+        assert_eq!(result.status, "complete");
+        assert_eq!(result.igt_elements.len(), 2);
         assert!(!result
             .issues
             .iter()

@@ -708,7 +708,9 @@ impl GapFixRules {
         let focus_unobserved = issue_rules.iter().any(|rule| {
             matches!(
                 rule.as_str(),
-                "keyboard-focus-observation-failed" | "keyboard-tab-dispatch-failed"
+                "keyboard-focus-observation-failed"
+                    | "keyboard-tab-dispatch-failed"
+                    | "keyboard-focus-lost"
             )
         });
         let trapped = issue_rules.iter().any(|rule| rule == "keyboard-trap");
@@ -931,6 +933,29 @@ mod tests {
         );
         assert_eq!(result["12.8"].status, CriterionStatus::NotTested);
         assert_eq!(result["12.9"].status, CriterionStatus::NotTested);
+    }
+
+    #[test]
+    fn focus_loss_before_any_observation_is_not_reported_as_review() {
+        let result = GapFixRules::parse_keyboard_observation(
+            "incomplete",
+            &["keyboard-focus-lost".to_string()],
+            0,
+        );
+        assert_eq!(result["12.8"].status, CriterionStatus::NotTested);
+        assert_eq!(result["12.9"].status, CriterionStatus::NotTested);
+        assert!(result["12.8"]
+            .justification
+            .as_deref()
+            .unwrap_or_default()
+            .contains("no keyboard observation was made"));
+
+        let partial = GapFixRules::parse_keyboard_observation(
+            "incomplete",
+            &["keyboard-focus-lost".to_string()],
+            2,
+        );
+        assert_eq!(partial["12.8"].status, CriterionStatus::NeedsReview);
     }
 
     #[test]

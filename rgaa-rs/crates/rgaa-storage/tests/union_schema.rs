@@ -49,7 +49,7 @@ async fn union_schema_supports_every_live_api_path() {
         .expect("save_audit_log");
 
     // /v1 path: put_bundle (audits + findings + checkpoints + versions).
-    let mut bundle = AuditBundle::from(sample_audit_result(&audit_id));
+    let mut bundle = AuditBundle::try_from(sample_audit_result(&audit_id)).unwrap();
     bundle.checkpoints.push(CheckpointResult {
         checkpoint_id: "cp-1".into(),
         criterion_id: "1.1".into(),

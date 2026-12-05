@@ -12,7 +12,7 @@ fn bundle(id: &str) -> AuditBundle {
 
     let mut first = Finding::new("f-1");
     first.rule = "image-alt".to_string();
-    first.criterion_id = Some("1.1".to_string());
+    first.criterion_id = Some("1.1".parse().unwrap());
     first.url = "https://example.test".to_string();
     first.target = "img".to_string();
     first.status = CriterionStatus::Fail;

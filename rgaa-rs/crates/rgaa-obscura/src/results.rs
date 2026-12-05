@@ -79,6 +79,9 @@ pub struct IgtElement {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AnalyzePageResult {
     pub url: String,
+    /// Browser-reported URL after navigation and configured page actions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_url: Option<String>,
     pub findings: Vec<Finding>,
     pub evidence: Vec<EvidenceRef>,
     pub errors: Vec<PageError>,
@@ -95,6 +98,7 @@ impl AnalyzePageResult {
     pub fn failed(url: impl Into<String>, error: ObscuraError, duration_ms: u64) -> Self {
         Self {
             url: url.into(),
+            final_url: None,
             findings: Vec::new(),
             evidence: Vec::new(),
             errors: vec![error.page_error()],
@@ -153,6 +157,7 @@ mod tests {
     fn clean_result_requires_evidence() {
         let result = AnalyzePageResult {
             url: "https://example.test".into(),
+            final_url: None,
             findings: Vec::new(),
             evidence: Vec::new(),
             errors: Vec::new(),

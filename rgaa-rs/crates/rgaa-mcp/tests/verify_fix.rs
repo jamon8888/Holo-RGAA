@@ -16,7 +16,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-const PAGE: &str = "https://example.test/contact";
+const PAGE: &str = "https://93.184.216.34/contact";
 
 struct StubAnalyze {
     findings: Vec<Finding>,
@@ -51,7 +51,8 @@ impl AnalyzeService for StubAnalyze {
                 })
                 .collect();
             Ok(rgaa_obscura::AnalyzePageResult {
-                url: request.url,
+                url: request.url.clone(),
+                final_url: Some(request.url),
                 findings,
                 evidence: rescan_evidence(),
                 errors: Vec::new(),
@@ -303,6 +304,26 @@ async fn a_page_that_outruns_its_budget_is_unverified_rather_than_fixed() {
     assert!(response.remaining.is_empty());
     assert!(response.new_findings.is_empty());
     assert_eq!(ids(&response.unverified), vec!["f-alt", "f-label"]);
+}
+
+#[tokio::test]
+async fn a_private_page_is_not_reanalysed_by_verify_fix() {
+    let server = server(Vec::new(), Duration::ZERO);
+    let private_url = "http://127.0.0.1:8080/";
+    let mut audit = reference(Vec::new());
+    audit["url"] = private_url.into();
+    for finding in audit["findings"].as_array_mut().unwrap() {
+        finding["url"] = private_url.into();
+    }
+    audit["pages"][0]["url"] = private_url.into();
+    let mut input = request(audit, None);
+    input.files[0].url = private_url.into();
+
+    let response = call(&server, input).await;
+
+    assert_eq!(response.files[0].status, FileVerificationStatus::Failed);
+    assert_eq!(ids(&response.unverified), vec!["f-alt", "f-label"]);
+    assert!(response.fixed.is_empty());
 }
 
 #[tokio::test]

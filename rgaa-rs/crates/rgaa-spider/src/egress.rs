@@ -63,6 +63,7 @@ pub fn is_forbidden_ip(ip: IpAddr) -> bool {
                 || ip.is_multicast()
                 || ip.segments()[0] & 0xfe00 == 0xfc00
                 || ip.segments()[0] & 0xffc0 == 0xfe80
+                || ip.segments()[0] & 0xffc0 == 0xfec0
             {
                 return true;
             }
@@ -125,6 +126,7 @@ mod tests {
         assert!(is_forbidden_ip("::ffff:127.0.0.1".parse().unwrap()));
         assert!(is_forbidden_ip("2002:7f00:1::".parse().unwrap()));
         assert!(is_forbidden_ip("64:ff9b::7f00:1".parse().unwrap()));
+        assert!(is_forbidden_ip("fec0::1".parse().unwrap()));
         assert!(!is_forbidden_ip("2606:4700:4700::1111".parse().unwrap()));
     }
 

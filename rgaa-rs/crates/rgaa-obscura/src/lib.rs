@@ -39,6 +39,28 @@ pub struct AnalysisPageCapture {
     pub lang_declared: Option<String>,
 }
 
+/// One request observed through CDP Network events.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct NetworkRequest {
+    /// CDP `requestId`; an unfinished document may use the `Page.navigate` command ID if Obscura
+    /// has not emitted its network event by the capture deadline.
+    pub id: String,
+    /// Request URL (final URL when a response was observed).
+    pub url: String,
+    /// HTTP status when a response was received.
+    pub status: Option<u16>,
+    /// CDP resource type, such as `Document`, `Image` or `Fetch`.
+    pub resource_type: Option<String>,
+    /// On-wire bytes transferred, unavailable from Obscura 0.2.4.
+    pub transferred_bytes: Option<u64>,
+    /// Decoded body bytes reported as `encodedDataLength` by `loadingFinished`.
+    pub decoded_bytes: Option<u64>,
+    /// Whether the URL host differs from the document host.
+    pub third_party: bool,
+    /// Selected response headers (`content-type`, `content-length`, `cache-control`, `server`).
+    pub response_headers: HashMap<String, String>,
+}
+
 pub use config::{
     AdvancedRulePolicy, AnalyzeConfig, AnalyzeRequest, CookieReference, CookieSameSite,
     NeedsReviewPolicy, PreScanAction, ScreenshotConfig, ScreenshotFormat, ScreenshotPolicy,
@@ -368,6 +390,287 @@ pub struct ObscuraBridge {
 }
 
 impl ObscuraBridge {
+    /// Capture a page's requests. A missing host predicate fails closed and returns no entries.
+    /// Only URLs accepted by the injected predicate are included. This method does not wire the
+    /// journal into normal audit results or navigation paths.
+    pub async fn capture_network(
+        &self,
+        url: &str,
+        host_is_public: Option<&dyn Fn(&str) -> bool>,
+    ) -> Result<Vec<NetworkRequest>, String> {
+        let Some(host_is_public) = host_is_public else {
+            return Ok(Vec::new());
+        };
+        let Some(page_host) = reqwest::Url::parse(url)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned))
+        else {
+            return Ok(Vec::new());
+        };
+        if !host_is_public(&page_host) {
+            return Ok(Vec::new());
+        }
+        let ws_url = self.get_browser_ws_url().await?;
+        let (mut ws, _) = connect_async(&ws_url).await.map_err(|e| e.to_string())?;
+        let target_id = Self::cdp_send(
+            &mut ws,
+            "Target.createTarget",
+            serde_json::json!({"url":"about:blank"}),
+        )
+        .await?
+        .get("targetId")
+        .and_then(|v| v.as_str())
+        .ok_or("missing target id")?
+        .to_owned();
+        let session_id = Self::cdp_send(
+            &mut ws,
+            "Target.attachToTarget",
+            serde_json::json!({"targetId":target_id,"flatten":true}),
+        )
+        .await?
+        .get("sessionId")
+        .and_then(|v| v.as_str())
+        .ok_or("missing session id")?
+        .to_owned();
+        let outcome = async {
+            Self::cdp_send_session(&mut ws, &session_id, "Page.enable", serde_json::json!({}))
+                .await?;
+            Self::cdp_send_session(
+                &mut ws,
+                &session_id,
+                "Network.enable",
+                serde_json::json!({}),
+            )
+            .await?;
+            let nav_id = Self::cdp_issue(
+                &mut ws,
+                "Page.navigate",
+                serde_json::json!({"url":url}),
+                Some(&session_id),
+            )
+            .await?;
+            let mut navigation_loader_id = None;
+            let mut requests = HashMap::<String, NetworkRequest>::new();
+            let mut request_hosts = HashMap::<String, String>::new();
+            let mut denied = std::collections::HashSet::new();
+            let mut pending = std::collections::HashSet::new();
+            let mut final_document_host = None;
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let mut deadline_reached = false;
+            let mut loaded = false;
+            let mut quiet_until = None;
+            loop {
+                if Instant::now() >= deadline {
+                    deadline_reached = true;
+                    break;
+                }
+                if loaded
+                    && pending.is_empty()
+                    && quiet_until.is_some_and(|until| Instant::now() >= until)
+                {
+                    break;
+                }
+                let wait = quiet_until
+                    .map(|until| {
+                        until
+                            .saturating_duration_since(Instant::now())
+                            .min(Duration::from_millis(500))
+                    })
+                    .unwrap_or(Duration::from_secs(1));
+                let message = match tokio::time::timeout(wait, ws.next()).await {
+                    Err(_) => continue,
+                    Ok(Some(Ok(Message::Text(text)))) => {
+                        serde_json::from_str::<serde_json::Value>(&text).ok()
+                    }
+                    Ok(Some(Ok(_))) => continue,
+                    Ok(Some(Err(error))) => return Err(error.to_string()),
+                    Ok(None) => return Err("CDP WebSocket closed during network capture".into()),
+                };
+                let Some(message) = message else { continue };
+                if message.get("id").and_then(|v| v.as_u64()) == Some(nav_id) {
+                    navigation_loader_id = message
+                        .pointer("/result/loaderId")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned);
+                    continue;
+                }
+                let method = message
+                    .get("method")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                let params = &message["params"];
+                if method == "Page.loadEventFired" {
+                    loaded = true;
+                    quiet_until = Some(Instant::now() + Duration::from_millis(500));
+                    continue;
+                }
+                let Some(id) = params.get("requestId").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                match method {
+                    "Network.requestWillBeSent" => {
+                        let Some(request_url) =
+                            params.pointer("/request/url").and_then(|v| v.as_str())
+                        else {
+                            continue;
+                        };
+                        let Some(host) = reqwest::Url::parse(request_url)
+                            .ok()
+                            .and_then(|parsed| parsed.host_str().map(str::to_owned))
+                        else {
+                            denied.insert(id.to_owned());
+                            requests.remove(id);
+                            pending.remove(id);
+                            continue;
+                        };
+                        if !host_is_public(&host) {
+                            denied.insert(id.to_owned());
+                            requests.remove(id);
+                            request_hosts.remove(id);
+                            pending.remove(id);
+                            continue;
+                        }
+                        let resource_type = params.get("type").and_then(|v| v.as_str());
+                        if resource_type == Some("Document") {
+                            final_document_host = Some(host.clone());
+                        }
+                        request_hosts.insert(id.to_owned(), host);
+                        requests
+                            .entry(id.to_owned())
+                            .and_modify(|r| r.url = request_url.to_owned())
+                            .or_insert(NetworkRequest {
+                                id: id.to_owned(),
+                                url: request_url.to_owned(),
+                                status: None,
+                                resource_type: resource_type.map(str::to_owned),
+                                transferred_bytes: None,
+                                decoded_bytes: None,
+                                third_party: false,
+                                response_headers: HashMap::new(),
+                            });
+                        pending.insert(id.to_owned());
+                        quiet_until = Some(Instant::now() + Duration::from_millis(500));
+                    }
+                    "Network.responseReceived" if !denied.contains(id) => {
+                        let Some(response) = params.get("response") else {
+                            continue;
+                        };
+                        let response_url = response
+                            .get("url")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default();
+                        let Some(response_host) = reqwest::Url::parse(response_url)
+                            .ok()
+                            .and_then(|parsed| parsed.host_str().map(str::to_owned))
+                        else {
+                            denied.insert(id.to_owned());
+                            requests.remove(id);
+                            request_hosts.remove(id);
+                            pending.remove(id);
+                            continue;
+                        };
+                        if !host_is_public(&response_host) {
+                            denied.insert(id.to_owned());
+                            requests.remove(id);
+                            request_hosts.remove(id);
+                            pending.remove(id);
+                            continue;
+                        }
+                        request_hosts.insert(id.to_owned(), response_host.clone());
+                        let Some(request) = requests.get_mut(id) else {
+                            continue;
+                        };
+                        request.url = response_url.to_owned();
+                        request.status = response
+                            .get("status")
+                            .and_then(|v| v.as_u64())
+                            .map(|n| n as u16);
+                        request.resource_type = params
+                            .get("type")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_owned);
+                        if request.resource_type.as_deref() == Some("Document") {
+                            final_document_host = Some(response_host);
+                        }
+                        if let Some(headers) = response.get("headers").and_then(|v| v.as_object()) {
+                            for key in ["content-type", "content-length", "cache-control", "server"]
+                            {
+                                if let Some((_, value)) = headers
+                                    .iter()
+                                    .find(|(name, _)| name.eq_ignore_ascii_case(key))
+                                {
+                                    request.response_headers.insert(
+                                        key.into(),
+                                        value
+                                            .as_str()
+                                            .map(str::to_owned)
+                                            .unwrap_or_else(|| value.to_string()),
+                                    );
+                                }
+                            }
+                        }
+                        quiet_until = Some(Instant::now() + Duration::from_millis(500));
+                    }
+                    "Network.loadingFinished" if !denied.contains(id) => {
+                        if let Some(request) = requests.get_mut(id) {
+                            request.decoded_bytes =
+                                params.get("encodedDataLength").and_then(|v| v.as_u64());
+                        }
+                        pending.remove(id);
+                        quiet_until = Some(Instant::now() + Duration::from_millis(500));
+                    }
+                    "Network.loadingFailed" if !denied.contains(id) => {
+                        pending.remove(id);
+                        quiet_until = Some(Instant::now() + Duration::from_millis(500))
+                    }
+                    _ => {}
+                }
+            }
+            if deadline_reached
+                && !requests
+                    .values()
+                    .any(|request| request.resource_type.as_deref() == Some("Document"))
+            {
+                let id = navigation_loader_id.unwrap_or_else(|| format!("navigation-{nav_id}"));
+                let host = reqwest::Url::parse(url)
+                    .ok()
+                    .and_then(|parsed| parsed.host_str().map(str::to_owned));
+                if let Some(host) = host.filter(|host| host_is_public(host)) {
+                    request_hosts.insert(id.clone(), host.clone());
+                    final_document_host.get_or_insert(host);
+                    requests.insert(
+                        id.clone(),
+                        NetworkRequest {
+                            id,
+                            url: url.to_owned(),
+                            status: None,
+                            resource_type: Some("Document".into()),
+                            transferred_bytes: None,
+                            decoded_bytes: None,
+                            third_party: false,
+                            response_headers: HashMap::new(),
+                        },
+                    );
+                }
+            }
+            let document_host = final_document_host.as_deref().unwrap_or(&page_host);
+            for request in requests.values_mut() {
+                request.third_party =
+                    request_hosts.get(&request.id).map(String::as_str) != Some(document_host);
+            }
+            let mut requests = requests.into_values().collect::<Vec<_>>();
+            requests.sort_by(|left, right| left.url.cmp(&right.url));
+            Ok::<_, String>(requests)
+        }
+        .await;
+        let cleanup = Self::cleanup_target(&mut ws, &session_id, &target_id).await;
+        match (outcome, cleanup) {
+            (Ok(result), Ok(())) => Ok(result),
+            (Ok(_), Err(e)) => Err(e),
+            (Err(e), _) => Err(e),
+        }
+    }
+
     /// Returns the binary path used for the obscura substrate.
     #[must_use]
     pub fn binary_path(&self) -> &str {

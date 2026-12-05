@@ -762,6 +762,10 @@ pub fn default_tool_server() -> ToolServer {
 /// Run the MCP server as configured by `args`, returning once it has shut
 /// down cleanly.
 pub async fn run(args: McpServerArgs) -> Result<(), ServeError> {
+    run_inner(args, || {}).await
+}
+
+async fn run_inner(args: McpServerArgs, on_ready: impl FnOnce()) -> Result<(), ServeError> {
     if args.stdio {
         return run_stdio().await;
     }
@@ -794,6 +798,7 @@ pub async fn run(args: McpServerArgs) -> Result<(), ServeError> {
             addr: addr.clone(),
             source,
         })?;
+    on_ready();
     tracing::info!("rgaa mcp-server listening on http://{addr}");
 
     serve_until(listener, app, async move {
@@ -926,16 +931,26 @@ mod startup_auth_tests {
     use super::*;
 
     async fn server_starts(host: &str, auth_token: Option<&str>) -> bool {
-        let run = run(McpServerArgs {
-            host: host.to_owned(),
-            port: 0,
-            cors_origin: None,
-            auth_token: auth_token.map(str::to_owned),
-            stdio: false,
-        });
-        tokio::time::timeout(Duration::from_millis(100), run)
-            .await
-            .is_err()
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(run_inner(
+            McpServerArgs {
+                host: host.to_owned(),
+                port: 0,
+                cors_origin: None,
+                auth_token: auth_token.map(str::to_owned),
+                stdio: false,
+            },
+            move || {
+                let _ = ready_tx.send(());
+            },
+        ));
+        let started = matches!(
+            tokio::time::timeout(Duration::from_secs(2), ready_rx).await,
+            Ok(Ok(()))
+        );
+        server.abort();
+        let _ = server.await;
+        started
     }
 
     #[tokio::test]

@@ -28,8 +28,8 @@ fn check_key_parent(path: &std::path::Path) -> Result<(), CliError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        // SAFETY: geteuid reads the effective user ID and has no pointer arguments or side effects.
-        if metadata.uid() != unsafe { libc::geteuid() } {
+        // SAFETY: getuid reads the real user ID and has no pointer arguments or side effects.
+        if metadata.uid() != unsafe { libc::getuid() } {
             return Err(CliError::execution(format!(
                 "{}: approval key directory must be owned by the current user",
                 parent.display()

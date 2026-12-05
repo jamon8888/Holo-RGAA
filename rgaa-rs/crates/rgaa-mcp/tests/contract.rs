@@ -540,10 +540,7 @@ mod substrate_version {
     /// The serialized analyze response for that result, which is what a
     /// client actually receives and therefore what these tests assert on.
     fn json(version: Option<&str>, igt: bool) -> serde_json::Value {
-        serde_json::to_value(
-            AnalyzeResponse::from_result(result(version, igt)),
-        )
-        .expect("serialize")
+        serde_json::to_value(AnalyzeResponse::from_result(result(version, igt))).expect("serialize")
     }
 
     #[test]

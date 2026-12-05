@@ -484,7 +484,10 @@ impl AnalyzeResponse {
     /// Unknown IGT statuses retain the historical incomplete fallback.
     pub fn from_result(mut result: rgaa_obscura::AnalyzePageResult) -> Self {
         if let Some(igt) = &mut result.igt {
-            if !matches!(igt.keyboard.status.as_str(), "complete" | "incomplete" | "not_executable") {
+            if !matches!(
+                igt.keyboard.status.as_str(),
+                "complete" | "incomplete" | "not_executable"
+            ) {
                 igt.keyboard.status = "incomplete".to_string();
             }
         }

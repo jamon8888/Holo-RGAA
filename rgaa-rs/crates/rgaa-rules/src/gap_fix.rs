@@ -705,14 +705,12 @@ impl GapFixRules {
         elements_observed: usize,
     ) -> HashMap<String, CriterionResult> {
         let not_executable = status == "not_executable";
-        let focus_unobserved = issue_rules
-            .iter()
-            .any(|rule| {
-                matches!(
-                    rule.as_str(),
-                    "keyboard-focus-observation-failed" | "keyboard-tab-dispatch-failed"
-                )
-            });
+        let focus_unobserved = issue_rules.iter().any(|rule| {
+            matches!(
+                rule.as_str(),
+                "keyboard-focus-observation-failed" | "keyboard-tab-dispatch-failed"
+            )
+        });
         let trapped = issue_rules.iter().any(|rule| rule == "keyboard-trap");
         let complete = status == "complete";
         let reason = if trapped {

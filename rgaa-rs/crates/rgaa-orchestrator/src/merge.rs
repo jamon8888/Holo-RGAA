@@ -382,8 +382,8 @@ mod tests {
             targets: vec![],
         });
 
-        let merged = merge_candidates(vec![unexecutable, observed])
-            .expect("both candidates merge to one");
+        let merged =
+            merge_candidates(vec![unexecutable, observed]).expect("both candidates merge to one");
         assert_eq!(merged.status, CriterionStatus::Fail);
         assert_eq!(merged.violations[0].rule_id, "axe-rule");
     }

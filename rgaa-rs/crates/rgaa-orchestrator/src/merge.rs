@@ -111,6 +111,10 @@ pub fn merge_candidates(candidates: Vec<CriterionResult>) -> Option<CriterionRes
         .iter()
         .flat_map(|candidate| candidate.tests.iter().cloned())
         .collect();
+    let all_violations = candidates
+        .iter()
+        .flat_map(|candidate| candidate.violations.iter().cloned())
+        .collect();
     let mut all_basis = Vec::new();
     let mut all_evidence = Vec::new();
     for candidate in &candidates {
@@ -129,6 +133,7 @@ pub fn merge_candidates(candidates: Vec<CriterionResult>) -> Option<CriterionRes
     let (_, mut winner) = candidates.into_iter().enumerate().reduce(|best, next| {
         let key = |(i, r): &(usize, CriterionResult)| {
             (
+                r.status == CriterionStatus::Fail,
                 is_unexecutable_keyboard_probe(r),
                 evidence_rank(r),
                 conservatism(&r.status),
@@ -156,6 +161,7 @@ pub fn merge_candidates(candidates: Vec<CriterionResult>) -> Option<CriterionRes
     }
 
     winner.considered_sources = considered;
+    winner.violations = all_violations;
     winner.tests = all_tests;
     winner.verdict_basis = all_basis;
     winner.evidence = all_evidence;
@@ -357,6 +363,29 @@ mod tests {
             .expect("two candidates merge to one");
         assert_eq!(merged.status, CriterionStatus::NotTested);
         assert_eq!(merged.justification, unexecutable.justification);
+    }
+
+    #[test]
+    fn observed_failure_and_violation_survive_unexecutable_keyboard_probe() {
+        let mut unexecutable = result("gap-fix", CriterionStatus::NotTested);
+        unexecutable.criterion_id = "12.8".into();
+        unexecutable.justification =
+            Some("Keyboard testing is not executable under Obscura; see #29".into());
+        let mut observed = result("axe-core", CriterionStatus::Fail);
+        observed.criterion_id = "12.8".into();
+        observed.violations.push(rgaa_core::Violation {
+            rule_id: "axe-rule".into(),
+            impact: "serious".into(),
+            description: "observed failure".into(),
+            nodes_affected: 1,
+            nodes: vec![],
+            targets: vec![],
+        });
+
+        let merged = merge_candidates(vec![unexecutable, observed])
+            .expect("both candidates merge to one");
+        assert_eq!(merged.status, CriterionStatus::Fail);
+        assert_eq!(merged.violations[0].rule_id, "axe-rule");
     }
 
     /// An LLM `Pass` must not erase an observed violation.

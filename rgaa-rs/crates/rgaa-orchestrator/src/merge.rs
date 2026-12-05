@@ -75,6 +75,17 @@ fn conservatism(status: &CriterionStatus) -> u8 {
     }
 }
 
+/// A non-executable keyboard probe means these criteria were not observed.
+fn is_unexecutable_keyboard_probe(result: &CriterionResult) -> bool {
+    matches!(result.criterion_id.as_str(), "12.8" | "12.9")
+        && result.source == "gap-fix"
+        && result.status == CriterionStatus::NotTested
+        && result
+            .justification
+            .as_deref()
+            .is_some_and(|reason| reason.contains("not executable under Obscura"))
+}
+
 /// Pick the verdict that stands for one criterion out of every candidate
 /// produced for it, in the order the sources were consulted.
 ///
@@ -118,6 +129,7 @@ pub fn merge_candidates(candidates: Vec<CriterionResult>) -> Option<CriterionRes
     let (_, mut winner) = candidates.into_iter().enumerate().reduce(|best, next| {
         let key = |(i, r): &(usize, CriterionResult)| {
             (
+                is_unexecutable_keyboard_probe(r),
                 evidence_rank(r),
                 conservatism(&r.status),
                 std::cmp::Reverse(*i),
@@ -325,6 +337,26 @@ mod tests {
         assert_eq!(merged.source, "axe-core");
         assert_eq!(merged.status, CriterionStatus::Pass);
         assert_eq!(merged.considered_sources, vec!["axe-core", "agent"]);
+    }
+
+    #[test]
+    fn unexecutable_keyboard_probe_survives_other_review_candidates() {
+        let mut unexecutable = result("gap-fix", CriterionStatus::NotTested);
+        unexecutable.criterion_id = "12.8".into();
+        unexecutable.justification =
+            Some("Keyboard testing is not executable under Obscura; see #29".into());
+        let mut review = result("gap-fix", CriterionStatus::NeedsReview);
+        review.criterion_id = "12.8".into();
+
+        let merged = merge_candidates(vec![unexecutable.clone(), review.clone()])
+            .expect("two candidates merge to one");
+        assert_eq!(merged.status, CriterionStatus::NotTested);
+        assert_eq!(merged.justification, unexecutable.justification);
+
+        let merged = merge_candidates(vec![review, unexecutable.clone()])
+            .expect("two candidates merge to one");
+        assert_eq!(merged.status, CriterionStatus::NotTested);
+        assert_eq!(merged.justification, unexecutable.justification);
     }
 
     /// An LLM `Pass` must not erase an observed violation.

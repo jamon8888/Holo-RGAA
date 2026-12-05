@@ -21,12 +21,16 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
-      - uses: alibaba/open-code-review@284ff013f0705ae6cac4c8dfbffa2f2551886d56 # v1.14.1
+      - uses: alibaba/open-code-review@22cfc246eec3436e19716c3f2af8a3d7a4bbbf38 # main au 2026-12-05
         with:
-          llm_url: https://integrate.api.nvidia.com/v1
-          llm_auth_token: ${{ secrets.NVIDIA_API_KEY }}
-          llm_model: nvidia/nemotron-3-ultra-550b-a55b
+          llm_url: ${{ secrets.OCR_LLM_URL }}
+          llm_auth_token: ${{ secrets.OCR_LLM_AUTH_TOKEN }}
+          llm_model: ${{ secrets.OCR_LLM_MODEL }}
+          llm_use_anthropic: ${{ secrets.OCR_LLM_USE_ANTHROPIC }}
           llm_protocol: openai
+          # Trois requêtes à la fois par revue : un compromis entre la durée de la revue
+          # et la limite de débit de la clé NVIDIA (HTTP 429 -> revue « partial »).
+          review_concurrency: '3'
           pr_number: ${{ inputs.pr_number }}
           base_ref: ${{ inputs.base_ref }}
           head_sha: ${{ inputs.head_sha }}

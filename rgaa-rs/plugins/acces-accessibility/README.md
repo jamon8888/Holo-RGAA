@@ -24,6 +24,15 @@ On Claude Code 2.1.275 or later this works in one step — it is the line
 /plugin install acces-accessibility --marketplace jamon8888/Holo-RGAA
 ```
 
+Claude Code installe automatiquement la dépendance `rgaa-accessibility`, qui
+déclare le moteur MCP partagé. Cela ajoute aussi ses skills d'audit RGAA à
+l'installation de ce plugin. Un plugin socle dédié au seul moteur éviterait ces
+skills supplémentaires, mais créerait un nouveau paquet et son cycle de
+publication ; ce correctif réutilise le socle existant. Configurez les options
+`llm_api_key`, `license_key` et `obscura_bin` dans le plugin
+`rgaa-accessibility` : les valeurs précédemment sauvegardées pour
+`acces-accessibility` ne sont pas transférées automatiquement.
+
 On an older client, register the marketplace first and install by qualified
 name:
 

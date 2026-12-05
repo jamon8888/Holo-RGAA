@@ -510,7 +510,7 @@ impl AnalyzeResponse {
     }
 
     /// Fallible conversion for transports that must reject unknown IGT statuses.
-    #[must_use]
+    #[must_use = "handle an unknown IGT status before returning the MCP response"]
     pub fn try_from_result(result: rgaa_obscura::AnalyzePageResult) -> Result<Self, String> {
         let flat = AnalyzeResponseFlat {
             url: result.url.clone(),

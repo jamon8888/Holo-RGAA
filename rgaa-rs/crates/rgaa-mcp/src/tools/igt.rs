@@ -196,7 +196,6 @@ pub struct IgtResultsDto {
 impl TryFrom<rgaa_obscura::IgtResult> for IgtResultDto {
     type Error = String;
 
-    #[must_use]
     fn try_from(result: rgaa_obscura::IgtResult) -> Result<Self, Self::Error> {
         let status = match result.status.as_str() {
             "complete" => IgtStatus::Complete,
@@ -249,7 +248,6 @@ impl IgtResultDto {
 impl TryFrom<rgaa_obscura::IgtResults> for IgtResultsDto {
     type Error = String;
 
-    #[must_use]
     fn try_from(results: rgaa_obscura::IgtResults) -> Result<Self, Self::Error> {
         Ok(Self {
             keyboard: results.keyboard.try_into()?,

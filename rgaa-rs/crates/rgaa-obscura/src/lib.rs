@@ -3444,7 +3444,8 @@ impl ObscuraBridge {
         let mut igt_elements = Vec::new();
         let mut first_focused: Option<String> = None;
         let mut previous_focused: Option<String> = None;
-        let initial_focus = Self::cdp_send_session(
+        let mut terminated_reason: Option<TerminationReason> = None;
+        let initial_focus_result = Self::cdp_send_session(
             ws,
             session_id,
             "Runtime.evaluate",
@@ -3453,12 +3454,30 @@ impl ObscuraBridge {
                 "returnByValue": true
             }),
         )
-        .await
-        .ok()
-        .and_then(|response| response.pointer("/result/value").and_then(serde_json::Value::as_str).map(str::to_owned));
+        .await;
+        let initial_focus = match initial_focus_result {
+            Ok(response) => match response.pointer("/result/value") {
+                Some(serde_json::Value::Null) => None,
+                Some(serde_json::Value::String(identity)) => Some(identity.clone()),
+                _ => {
+                    terminated_reason = Some(TerminationReason::ExecutionError);
+                    None
+                }
+            },
+            Err(_) => {
+                terminated_reason = Some(TerminationReason::ExecutionError);
+                None
+            }
+        };
+        if terminated_reason.is_some() {
+            issues.push(IgtIssue {
+                rule: "keyboard-focus-observation-failed".to_string(),
+                element: "document".to_string(),
+                description: "Obscura could not read the initially focused element".to_string(),
+            });
+        }
         let mut seen_identities = std::collections::HashSet::new();
         let mut trap_counter = 0;
-        let mut terminated_reason: Option<TerminationReason> = None;
         let mut completed_cycle = false;
         let mut focus_did_not_move = false;
 
@@ -3480,6 +3499,9 @@ impl ObscuraBridge {
         ];
 
         for _ in 0..max_tabs {
+            if terminated_reason.is_some() {
+                break;
+            }
             let tab_result = Self::cdp_send_session(
                 ws,
                 session_id,
@@ -3542,7 +3564,7 @@ impl ObscuraBridge {
                 (String::new(), String::new(), String::new(), String::new())
             };
             let focus_lost_after_movement = if focused.is_none() && !focus_observation_failed {
-                if first_focused.is_none() {
+                if initial_focus.is_none() && first_focused.is_none() {
                     focus_did_not_move = true;
                     completed_cycle = true;
                     false
@@ -3660,7 +3682,12 @@ impl ObscuraBridge {
                 element: "document".to_string(),
                 description: "Keyboard IGT is not executable under Obscura because focus did not move after Tab".to_string(),
             });
-        } else if igt_elements.is_empty() && terminated_reason.is_none() {
+        } else if igt_elements.is_empty()
+            && terminated_reason.is_none()
+            && !issues
+                .iter()
+                .any(|issue| issue.rule == "keyboard-focus-lost")
+        {
             issues.push(IgtIssue {
                 rule: "no-interactive-elements".to_string(),
                 element: "document".to_string(),
@@ -3798,11 +3825,15 @@ mod tests {
                     0 => {
                         assert_eq!(command["method"], "Runtime.evaluate");
                         stage = 1;
-                        let identity = initial
-                            .get("identity")
-                            .cloned()
-                            .unwrap_or_else(|| initial.clone());
-                        serde_json::json!({"result": {"type": "string", "value": identity}})
+                        if initial == "__CDP_ERROR__" {
+                            serde_json::json!({"error":{"message":"initial focus read failed"}})
+                        } else {
+                            let identity = initial
+                                .get("identity")
+                                .cloned()
+                                .unwrap_or_else(|| initial.clone());
+                            serde_json::json!({"result": {"type": "string", "value": identity}})
+                        }
                     }
                     1 => {
                         assert_eq!(command["method"], "Input.dispatchKeyEvent");
@@ -3893,6 +3924,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn keyboard_igt_keeps_an_initial_focus_read_error_incomplete() {
+        let result = run_keyboard_with_initial_focus(
+            serde_json::json!("__CDP_ERROR__"),
+            vec![serde_json::json!({"tag":"a","role":"link","name":"A","identity":"one"})],
+        )
+        .await;
+        assert_eq!(result.status, "incomplete");
+        assert_eq!(
+            result.terminated_reason,
+            Some(TerminationReason::ExecutionError)
+        );
+        assert!(result
+            .issues
+            .iter()
+            .any(|issue| issue.rule == "keyboard-focus-observation-failed"));
+    }
+
+    #[tokio::test]
+    async fn keyboard_igt_reports_focus_loss_after_initial_focus_as_incomplete() {
+        let initial = serde_json::json!({"tag":"a","role":"link","name":"A","identity":"one"});
+        let result = run_keyboard_with_initial_focus(initial, vec![serde_json::Value::Null]).await;
+        assert_eq!(result.status, "incomplete");
+        assert!(result
+            .issues
+            .iter()
+            .any(|issue| issue.rule == "keyboard-focus-lost"));
+        assert!(!result
+            .issues
+            .iter()
+            .any(|issue| issue.rule == "keyboard-focus-did-not-move"));
+    }
+
+    #[tokio::test]
     async fn keyboard_igt_reports_mid_traversal_focus_loss_as_incomplete() {
         let focuses = vec![
             serde_json::json!({"tag":"a","role":"link","name":"A","id":"same","path":"a[0]"}),
@@ -3902,6 +3966,24 @@ mod tests {
         assert_eq!(result.status, "incomplete");
         assert_eq!(result.igt_elements.len(), 1);
         assert_eq!(result.terminated_reason, None);
+        assert!(!result
+            .issues
+            .iter()
+            .any(|issue| issue.rule == "no-interactive-elements"));
+    }
+
+    #[tokio::test]
+    async fn keyboard_igt_does_not_claim_no_controls_after_focus_loss() {
+        let result = run_keyboard_with_focuses(vec![
+            serde_json::json!({"tag":"textarea","role":"textarea","name":"Message","identity":"textarea"}),
+            serde_json::Value::Null,
+        ])
+        .await;
+        assert_eq!(result.status, "incomplete");
+        assert!(result
+            .issues
+            .iter()
+            .any(|issue| issue.rule == "keyboard-focus-lost"));
         assert!(!result
             .issues
             .iter()

@@ -511,7 +511,7 @@ impl AnalyzeResponse {
 
     /// Fallible conversion for transports that must reject unknown IGT statuses.
     #[must_use = "handle an unknown IGT status before returning the MCP response"]
-    pub fn try_from_result(result: rgaa_obscura::AnalyzePageResult) -> Result<Self, String> {
+    pub fn try_from_result(result: rgaa_obscura::AnalyzePageResult) -> rgaa_core::Result<Self> {
         let flat = AnalyzeResponseFlat {
             url: result.url.clone(),
             findings: result.findings.into_iter().map(Into::into).collect(),
@@ -526,7 +526,7 @@ impl AnalyzeResponse {
                 url: result.url,
                 data: NestedData {
                     axe: flat.findings,
-                    igt: igt.try_into()?,
+                    igt: IgtResultsDto::try_from_results(igt)?,
                 },
                 evidence: flat.evidence,
                 errors: flat.errors,

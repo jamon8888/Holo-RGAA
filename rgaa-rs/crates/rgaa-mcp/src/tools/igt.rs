@@ -193,31 +193,20 @@ pub struct IgtResultsDto {
     pub keyboard: IgtResultDto,
 }
 
-impl TryFrom<rgaa_obscura::IgtResult> for IgtResultDto {
-    type Error = String;
-
-    fn try_from(result: rgaa_obscura::IgtResult) -> Result<Self, Self::Error> {
+impl From<rgaa_obscura::IgtResult> for IgtResultDto {
+    fn from(result: rgaa_obscura::IgtResult) -> Self {
         let status = match result.status.as_str() {
             "complete" => IgtStatus::Complete,
-            "incomplete" => IgtStatus::Incomplete,
             "not_executable" => IgtStatus::NotExecutable,
-            unknown => return Err(format!("unknown IGT status: {unknown}")),
+            "incomplete" => IgtStatus::Incomplete,
+            _ => IgtStatus::Incomplete,
         };
 
-        Ok(Self::from_status(result, status))
+        Self::from_status(result, status)
     }
 }
 
 impl IgtResultDto {
-    fn from_legacy(result: rgaa_obscura::IgtResult) -> Self {
-        let status = match result.status.as_str() {
-            "complete" => IgtStatus::Complete,
-            "not_executable" => IgtStatus::NotExecutable,
-            _ => IgtStatus::Incomplete,
-        };
-        Self::from_status(result, status)
-    }
-
     fn from_status(result: rgaa_obscura::IgtResult, status: IgtStatus) -> Self {
         Self {
             status,
@@ -243,23 +232,41 @@ impl IgtResultDto {
             terminated_reason: result.terminated_reason.map(Into::into),
         }
     }
+
+    #[must_use = "handle unknown IGT statuses before using the DTO"]
+    pub fn try_from_result(result: rgaa_obscura::IgtResult) -> rgaa_core::Result<Self> {
+        let status = match result.status.as_str() {
+            "complete" => IgtStatus::Complete,
+            "incomplete" => IgtStatus::Incomplete,
+            "not_executable" => IgtStatus::NotExecutable,
+            unknown => {
+                return Err(rgaa_core::RgaaError::InvalidStatus(format!(
+                    "unknown IGT status: {unknown}"
+                )))
+            }
+        };
+        Ok(Self::from_status(result, status))
+    }
 }
 
-impl TryFrom<rgaa_obscura::IgtResults> for IgtResultsDto {
-    type Error = String;
-
-    fn try_from(results: rgaa_obscura::IgtResults) -> Result<Self, Self::Error> {
-        Ok(Self {
-            keyboard: results.keyboard.try_into()?,
-        })
+impl From<rgaa_obscura::IgtResults> for IgtResultsDto {
+    fn from(results: rgaa_obscura::IgtResults) -> Self {
+        Self {
+            keyboard: results.keyboard.into(),
+        }
     }
 }
 
 impl IgtResultsDto {
     pub(crate) fn from_legacy(results: rgaa_obscura::IgtResults) -> Self {
-        Self {
-            keyboard: IgtResultDto::from_legacy(results.keyboard),
-        }
+        results.into()
+    }
+
+    #[must_use = "handle unknown IGT statuses before using the DTO"]
+    pub fn try_from_results(results: rgaa_obscura::IgtResults) -> rgaa_core::Result<Self> {
+        Ok(Self {
+            keyboard: IgtResultDto::try_from_result(results.keyboard)?,
+        })
     }
 }
 
@@ -269,7 +276,7 @@ mod tests {
 
     #[test]
     fn not_executable_status_survives_mcp_conversion() {
-        let result = IgtResultDto::try_from(rgaa_obscura::IgtResult {
+        let result = IgtResultDto::try_from_result(rgaa_obscura::IgtResult {
             status: "not_executable".into(),
             issues: vec![],
             igt_elements: vec![],
@@ -284,13 +291,28 @@ mod tests {
 
     #[test]
     fn unknown_status_is_rejected_during_mcp_conversion() {
-        let result = IgtResultDto::try_from(rgaa_obscura::IgtResult {
+        let result = IgtResultDto::try_from_result(rgaa_obscura::IgtResult {
             status: "future_status".into(),
             issues: vec![],
             igt_elements: vec![],
             terminated_reason: None,
         });
 
-        assert_eq!(result.unwrap_err(), "unknown IGT status: future_status");
+        assert!(matches!(
+            result.unwrap_err(),
+            rgaa_core::RgaaError::InvalidStatus(message) if message == "unknown IGT status: future_status"
+        ));
+    }
+
+    #[test]
+    fn historical_from_conversions_remain_available() {
+        let result = rgaa_obscura::IgtResult {
+            status: "future_status".into(),
+            issues: vec![],
+            igt_elements: vec![],
+            terminated_reason: None,
+        };
+        let dto: IgtResultDto = result.into();
+        assert_eq!(dto.status, IgtStatus::Incomplete);
     }
 }

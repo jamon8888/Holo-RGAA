@@ -3488,6 +3488,11 @@ impl ObscuraBridge {
             )
             .await;
             if tab_result.is_err() {
+                issues.push(IgtIssue {
+                    rule: "keyboard-tab-dispatch-failed".to_string(),
+                    element: "document".to_string(),
+                    description: "Obscura could not dispatch Tab through CDP".to_string(),
+                });
                 terminated_reason = Some(TerminationReason::ExecutionError);
                 break;
             }
@@ -3876,6 +3881,14 @@ mod tests {
             .issues
             .iter()
             .any(|issue| issue.rule == "no-interactive-elements"));
+    }
+
+    #[tokio::test]
+    async fn keyboard_igt_does_not_call_an_unchanged_initial_focus_a_trap() {
+        let focus = serde_json::json!({"tag":"button","role":"button","name":"Submit","identity":"same"});
+        let result = run_keyboard_with_initial_focus(focus.clone(), vec![focus]).await;
+        assert_eq!(result.status, "not_executable");
+        assert!(!result.issues.iter().any(|issue| issue.rule == "keyboard-trap"));
     }
 
     #[tokio::test]

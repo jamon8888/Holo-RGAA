@@ -707,7 +707,12 @@ impl GapFixRules {
         let not_executable = status == "not_executable";
         let focus_unobserved = issue_rules
             .iter()
-            .any(|rule| rule == "keyboard-focus-observation-failed");
+            .any(|rule| {
+                matches!(
+                    rule.as_str(),
+                    "keyboard-focus-observation-failed" | "keyboard-tab-dispatch-failed"
+                )
+            });
         let trapped = issue_rules.iter().any(|rule| rule == "keyboard-trap");
         let complete = status == "complete";
         let reason = if trapped {
@@ -912,6 +917,17 @@ mod tests {
             .as_deref()
             .unwrap_or_default()
             .contains("no keyboard observation was made"));
+    }
+
+    #[test]
+    fn rejected_tab_dispatch_is_not_reported_as_a_keyboard_observation() {
+        let result = GapFixRules::parse_keyboard_observation(
+            "incomplete",
+            &["keyboard-tab-dispatch-failed".to_string()],
+            0,
+        );
+        assert_eq!(result["12.8"].status, CriterionStatus::NotTested);
+        assert_eq!(result["12.9"].status, CriterionStatus::NotTested);
     }
 
     /// A snapshot inventory must not restore the old reflow verdict based on

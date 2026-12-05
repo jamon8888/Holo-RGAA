@@ -289,7 +289,7 @@ async fn sse_emits_progress_during_analyze() {
     let call = tokio::spawn({
         let body = serde_json::json!({
             "jsonrpc":"2.0","id":9,"method":"tools/call",
-            "params":{"name":"analyze","arguments":{"url":"https://example.test"}}
+            "params":{"name":"analyze","arguments":{"url":"https://1.1.1.1"}}
         });
         async move {
             let client = reqwest::Client::new();
@@ -326,7 +326,7 @@ async fn sse_emits_progress_during_analyze() {
     let resp = call.await.expect("join");
     assert_eq!(
         resp["result"]["structuredContent"]["url"],
-        serde_json::json!("https://example.test")
+        serde_json::json!("https://1.1.1.1")
     );
 }
 
@@ -386,14 +386,14 @@ async fn verify_fix_is_reachable_over_the_http_transport() {
     let reference = serde_json::json!({
         "schema_version": "1.0",
         "audit_id": "audit-ref",
-        "url": "https://example.test",
+        "url": "https://1.1.1.1",
         "config": {"max_pages": 50, "max_depth": 5, "respect_robots": true, "sample_mode": false},
         "pages": [],
         "findings": [{
             "id": "f-alt",
             "rule": "image-alt",
             "criterion_id": "1.1",
-            "url": "https://example.test",
+            "url": "https://1.1.1.1",
             "target": "#hero img",
             "component_path": null,
             "evidence": [],
@@ -412,7 +412,7 @@ async fn verify_fix_is_reachable_over_the_http_transport() {
             "jsonrpc":"2.0","id":9,"method":"tools/call",
             "params":{"name":"verify_fix","arguments":{
                 "reference_audit": reference,
-                "files": [{"path": "src/Hero.tsx", "url": "https://example.test"}]
+                "files": [{"path": "src/Hero.tsx", "url": "https://1.1.1.1"}]
             }}
         }),
     )
@@ -511,7 +511,7 @@ async fn shutdown_waits_for_an_in_flight_tool_call_to_answer() {
             addr,
             serde_json::json!({
                 "jsonrpc":"2.0","id":11,"method":"tools/call",
-                "params":{"name":"analyze","arguments":{"url":"https://inflight.test"}}
+                "params":{"name":"analyze","arguments":{"url":"https://8.8.8.8"}}
             }),
         )
         .await
@@ -529,7 +529,7 @@ async fn shutdown_waits_for_an_in_flight_tool_call_to_answer() {
     let resp = call.await.expect("join call");
     assert_eq!(
         resp["result"]["structuredContent"]["url"],
-        serde_json::json!("https://inflight.test"),
+        serde_json::json!("https://8.8.8.8"),
         "the in-flight call was cut off by shutdown"
     );
 

@@ -541,9 +541,18 @@ mod substrate_version {
     /// client actually receives and therefore what these tests assert on.
     fn json(version: Option<&str>, igt: bool) -> serde_json::Value {
         serde_json::to_value(
-            AnalyzeResponse::from_result(result(version, igt)).expect("response conversion"),
+            AnalyzeResponse::from_result(result(version, igt)),
         )
         .expect("serialize")
+    }
+
+    #[test]
+    fn legacy_conversion_remains_infallible_while_transport_conversion_is_strict() {
+        let mut unknown = result(None, true);
+        unknown.igt.as_mut().unwrap().keyboard.status = "future_status".into();
+        let legacy = AnalyzeResponse::from_result(unknown.clone());
+        assert!(matches!(legacy, AnalyzeResponse::Nested(_)));
+        assert!(AnalyzeResponse::try_from_result(unknown).is_err());
     }
 
     #[test]

@@ -479,7 +479,20 @@ pub struct AnalyzeResponseFlat {
 }
 
 impl AnalyzeResponse {
-    pub fn from_result(result: rgaa_obscura::AnalyzePageResult) -> Result<Self, String> {
+    /// Convert an analysis result using the original infallible public API.
+    ///
+    /// Unknown IGT statuses retain the historical incomplete fallback.
+    pub fn from_result(mut result: rgaa_obscura::AnalyzePageResult) -> Self {
+        if let Some(igt) = &mut result.igt {
+            if !matches!(igt.keyboard.status.as_str(), "complete" | "incomplete" | "not_executable") {
+                igt.keyboard.status = "incomplete".to_string();
+            }
+        }
+        Self::try_from_result(result).expect("known IGT statuses convert to MCP responses")
+    }
+
+    /// Fallible conversion for transports that must reject unknown IGT statuses.
+    pub fn try_from_result(result: rgaa_obscura::AnalyzePageResult) -> Result<Self, String> {
         let flat = AnalyzeResponseFlat {
             url: result.url.clone(),
             findings: result.findings.into_iter().map(Into::into).collect(),

@@ -1251,7 +1251,7 @@ macro_rules! tool_router_impl {
                         );
                     }
                     Ok(rmcp::handler::server::wrapper::Json(
-                        AnalyzeResponse::from_result(result)
+                        AnalyzeResponse::try_from_result(result)
                             .map_err(|error| McpFailure::execution(error).into_error_data())?,
                     ))
                 }

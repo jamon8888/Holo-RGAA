@@ -21,12 +21,12 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
-      - uses: alibaba/open-code-review@main
+      - uses: alibaba/open-code-review@22cfc246eec3436e19716c3f2af8a3d7a4bbbf38 # main au 2026-12-05
         with:
           llm_url: ${{ secrets.OCR_LLM_URL }}
           llm_auth_token: ${{ secrets.OCR_LLM_AUTH_TOKEN }}
-          llm_model: ${{ vars.OCR_LLM_MODEL }}
-          llm_use_anthropic: ${{ vars.OCR_LLM_USE_ANTHROPIC }}
+          llm_model: ${{ secrets.OCR_LLM_MODEL }}
+          llm_use_anthropic: ${{ secrets.OCR_LLM_USE_ANTHROPIC }}
           llm_protocol: openai
           pr_number: ${{ inputs.pr_number }}
           base_ref: ${{ inputs.base_ref }}

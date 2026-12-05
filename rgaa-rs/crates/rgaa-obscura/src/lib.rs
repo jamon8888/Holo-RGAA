@@ -3591,11 +3591,14 @@ impl ObscuraBridge {
             }
 
             if !tag.is_empty() {
-                if first_focused.is_none() && initial_focus.as_deref() == Some(identity.as_str()) {
+                let initial_focus_unchanged =
+                    first_focused.is_none() && initial_focus.as_deref() == Some(identity.as_str());
+                if initial_focus_unchanged {
                     focus_did_not_move = true;
                     completed_cycle = true;
                 }
-                if !seen_identities.contains(&identity)
+                if !initial_focus_unchanged
+                    && !seen_identities.contains(&identity)
                     && (interactive_roles.contains(&role.as_str())
                         || tag == "a"
                         || tag == "button"
@@ -3929,6 +3932,7 @@ mod tests {
             serde_json::json!({"tag":"button","role":"button","name":"Submit","identity":"same"});
         let result = run_keyboard_with_initial_focus(focus.clone(), vec![focus]).await;
         assert_eq!(result.status, "not_executable");
+        assert!(result.igt_elements.is_empty());
         assert!(!result
             .issues
             .iter()

@@ -83,6 +83,7 @@ fn is_unobserved_keyboard_probe(result: &CriterionResult) -> bool {
         && result.justification.as_deref().is_some_and(|reason| {
             reason.contains("not executable under Obscura")
                 || reason.contains("no keyboard observation was made")
+                || reason.contains("keyboard observation was incomplete")
         })
 }
 
@@ -447,6 +448,23 @@ mod tests {
         let merged = merge_candidates(vec![review, unobserved.clone()]).expect("candidates merge");
         assert_eq!(merged.status, CriterionStatus::NotTested);
         assert_eq!(merged.justification, unobserved.justification);
+    }
+
+    #[test]
+    fn partial_keyboard_observation_keeps_12_9_untested_over_review_candidate() {
+        let issue = "keyboard-focus-observation-failed".to_string();
+        let unobserved =
+            rgaa_rules::GapFixRules::parse_keyboard_observation("incomplete", &[issue], 2)
+                .remove("12.9")
+                .expect("keyboard criterion result");
+        let review = result("axe-core", CriterionStatus::NeedsReview);
+
+        let merged = merge_candidates(vec![review, unobserved]).expect("candidates merge");
+        assert_eq!(merged.status, CriterionStatus::NotTested);
+        assert!(merged
+            .justification
+            .as_deref()
+            .is_some_and(|reason| reason.contains("keyboard observation was incomplete")));
     }
 
     #[test]

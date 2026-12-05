@@ -720,6 +720,8 @@ impl GapFixRules {
             "Keyboard testing is not executable under Obscura; see #29"
         } else if complete {
             "No trap was observed in the bounded Tab traversal; other page states still need review"
+        } else if focus_unobserved {
+            "Obscura keyboard observation was incomplete; criterion 12.9 was not fully tested"
         } else {
             "The keyboard traversal was incomplete; inspect focus order and possible traps manually"
         };

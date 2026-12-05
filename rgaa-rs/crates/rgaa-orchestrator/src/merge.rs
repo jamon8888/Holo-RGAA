@@ -76,14 +76,14 @@ fn conservatism(status: &CriterionStatus) -> u8 {
 }
 
 /// A non-executable keyboard probe means these criteria were not observed.
-fn is_unexecutable_keyboard_probe(result: &CriterionResult) -> bool {
+fn is_unobserved_keyboard_probe(result: &CriterionResult) -> bool {
     matches!(result.criterion_id.as_str(), "12.8" | "12.9")
         && result.source == "gap-fix"
         && result.status == CriterionStatus::NotTested
-        && result
-            .justification
-            .as_deref()
-            .is_some_and(|reason| reason.contains("not executable under Obscura"))
+        && result.justification.as_deref().is_some_and(|reason| {
+            reason.contains("not executable under Obscura")
+                || reason.contains("no keyboard observation was made")
+        })
 }
 
 /// Pick the verdict that stands for one criterion out of every candidate
@@ -134,7 +134,8 @@ pub fn merge_candidates(candidates: Vec<CriterionResult>) -> Option<CriterionRes
         let key = |(i, r): &(usize, CriterionResult)| {
             (
                 r.status == CriterionStatus::Fail,
-                is_unexecutable_keyboard_probe(r),
+                !is_errored(r) && !r.violations.is_empty(),
+                is_unobserved_keyboard_probe(r),
                 evidence_rank(r),
                 conservatism(&r.status),
                 std::cmp::Reverse(*i),
@@ -150,7 +151,8 @@ pub fn merge_candidates(candidates: Vec<CriterionResult>) -> Option<CriterionRes
     // Only reachable when every candidate errored: report that nothing was
     // measured rather than asking a human to review a verdict that does not
     // exist.
-    if is_errored(&winner) {
+    let winner_errored = is_errored(&winner);
+    if winner_errored {
         winner.status = CriterionStatus::NotTested;
         winner.violations.clear();
         winner.confidence = None;
@@ -161,7 +163,11 @@ pub fn merge_candidates(candidates: Vec<CriterionResult>) -> Option<CriterionRes
     }
 
     winner.considered_sources = considered;
-    winner.violations = all_violations;
+    winner.violations = if winner_errored {
+        Vec::new()
+    } else {
+        all_violations
+    };
     winner.tests = all_tests;
     winner.verdict_basis = all_basis;
     winner.evidence = all_evidence;
@@ -381,11 +387,81 @@ mod tests {
             nodes: vec![],
             targets: vec![],
         });
+        unexecutable.violations.push(rgaa_core::Violation {
+            rule_id: "keyboard-probe".into(),
+            impact: "review".into(),
+            description: "keyboard probe did not run".into(),
+            nodes_affected: 0,
+            nodes: vec![],
+            targets: vec![],
+        });
 
         let merged =
             merge_candidates(vec![unexecutable, observed]).expect("both candidates merge to one");
         assert_eq!(merged.status, CriterionStatus::Fail);
-        assert_eq!(merged.violations[0].rule_id, "axe-rule");
+        assert_eq!(merged.violations.len(), 2);
+        assert!(merged
+            .violations
+            .iter()
+            .any(|violation| violation.rule_id == "axe-rule"));
+        assert!(merged
+            .violations
+            .iter()
+            .any(|violation| violation.rule_id == "keyboard-probe"));
+    }
+
+    #[test]
+    fn observed_axe_review_survives_unexecutable_keyboard_probe() {
+        let mut unexecutable = result("gap-fix", CriterionStatus::NotTested);
+        unexecutable.criterion_id = "12.8".into();
+        unexecutable.justification =
+            Some("Keyboard testing is not executable under Obscura".into());
+        let mut axe_review = result("axe-core", CriterionStatus::NeedsReview);
+        axe_review.criterion_id = "12.8".into();
+        axe_review.violations.push(rgaa_core::Violation {
+            rule_id: "positive-tabindex".into(),
+            impact: "review".into(),
+            description: "positive tabindex needs review".into(),
+            nodes_affected: 1,
+            nodes: vec![],
+            targets: vec![],
+        });
+
+        let merged = merge_candidates(vec![unexecutable, axe_review]).expect("candidates merge");
+        assert_eq!(merged.source, "axe-core");
+        assert_eq!(merged.status, CriterionStatus::NeedsReview);
+        assert_eq!(merged.violations[0].rule_id, "positive-tabindex");
+    }
+
+    #[test]
+    fn focus_observation_failure_outranks_an_unobserved_review_candidate() {
+        let mut unobserved = result("gap-fix", CriterionStatus::NotTested);
+        unobserved.criterion_id = "12.8".into();
+        unobserved.justification = Some(
+            "Obscura could not read the focused element; no keyboard observation was made".into(),
+        );
+        let mut review = result("gap-fix", CriterionStatus::NeedsReview);
+        review.criterion_id = "12.8".into();
+
+        let merged = merge_candidates(vec![review, unobserved.clone()]).expect("candidates merge");
+        assert_eq!(merged.status, CriterionStatus::NotTested);
+        assert_eq!(merged.justification, unobserved.justification);
+    }
+
+    #[test]
+    fn errored_merge_does_not_restore_candidate_violations() {
+        let mut errored = result("agent-error", CriterionStatus::Error);
+        errored.violations.push(rgaa_core::Violation {
+            rule_id: "stale-error-finding".into(),
+            impact: "serious".into(),
+            description: "not an observation".into(),
+            nodes_affected: 1,
+            nodes: vec![],
+            targets: vec![],
+        });
+        let merged = merge_candidates(vec![errored]).expect("one candidate merges");
+        assert_eq!(merged.status, CriterionStatus::NotTested);
+        assert!(merged.violations.is_empty());
     }
 
     /// An LLM `Pass` must not erase an observed violation.

@@ -1,11 +1,11 @@
 # ADR 0009 — Contrat de stockage Local et Instance
 
-- **Statut : proposé — à valider par le propriétaire**
+- **Statut : accepté par le propriétaire (2026-12-05)**
 - **Date :** 2026-12-04
 - **Contexte :** [issue #622](https://github.com/jamon8888/Holo-RGAA/issues/622), F-ASN-3 / constat B3 ; [issue #244](https://github.com/jamon8888/Holo-RGAA/issues/244), B1
 - **Référence produit :** PRD Holo plateforme v1.1, PR #619 (ouvert au moment de cette rédaction), décisions U-3, NF-U2, NF-U3 et question Q-U4.
 
-## Décision proposée
+## Décision
 
 Introduire un contrat unique de stockage des audits, utilisable par MCP stdio, MCP HTTP, CLI et TUI, avec les opérations `save_audit`, `get_audit` et `list_audits`. Le contrat a deux backends interchangeables : **Mode Local**, SQLite sur le poste, et **Mode Instance**, API `/v1` authentifiée devant PostgreSQL. Les types échangés représentent un résultat d’audit complet et un résumé de liste ; le backend reste un détail de configuration du moteur.
 

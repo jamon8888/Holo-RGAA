@@ -20,20 +20,27 @@ Sur le VPS, lancer le conteneur du runner avec un token d'inscription éphémèr
 créé dans les paramètres Actions du dépôt :
 
 ```bash
-docker run -d --name holo-runner --restart unless-stopped \
+docker run -d --name holo-runner-1 --restart unless-stopped --network host \
   -e REPO_URL=https://github.com/jamon8888/Holo-RGAA \
   -e RUNNER_TOKEN="$RUNNER_TOKEN" \
+  -e RUNNER_NAME=holo-runner-1 \
   -e LABELS=holo \
+  -e RUNNER_WORKDIR=/tmp/holo-runner-1 \
+  -v /tmp/holo-runner-1:/tmp/holo-runner-1 \
   -v /var/run/docker.sock:/var/run/docker.sock \
   myoung34/github-runner
 ```
 
-Le conteneur doit disposer de `sudo` sans mot de passe pour les étapes
-`apt-get`. Pour activer ce runner, un administrateur du dépôt définit la
-variable de dépôt `CI_RUNNER` à `holo` (Settings → Secrets and variables →
-Actions → Variables). Les PR venant de forks restent sur `ubuntu-latest`.
-Pour désactiver le runner, supprimer `CI_RUNNER` : les jobs reviennent alors
-sur `ubuntu-latest`.
+`--network host` rend les ports publiés par les services, dont Postgres,
+accessibles depuis le runner. Le même chemin hôte/conteneur pour
+`RUNNER_WORKDIR` permet aux actions Docker de monter le workspace. Chaque
+runner doit avoir son propre nom et son propre workdir pour éviter les
+collisions. `sudo` est fourni par le conteneur pour les étapes `apt-get`;
+aucune configuration sudo n'est nécessaire sur le VPS. Pour activer ce runner,
+un administrateur du dépôt définit la variable `CI_RUNNER` à `holo` (Settings →
+Secrets and variables → Actions → Variables). Les PR venant de forks restent
+sur `ubuntu-latest`. Pour désactiver le runner, supprimer `CI_RUNNER` : les jobs
+reviennent alors sur `ubuntu-latest`.
 
 L'E2E pipeline complet reste conditionné à `vars.MYIA_E2E_ENABLED == 'true'` et au secret
 `MYIA_API_KEY`, ni l'un ni l'autre défini à ce jour. Ses deux tests

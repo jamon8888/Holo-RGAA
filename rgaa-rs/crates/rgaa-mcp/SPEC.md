@@ -178,10 +178,15 @@ When `igtTools` is set, the response shape changes:
     "axe": [...],  // axe-core violations
     "igt": {
       "keyboard": {
-        "status": "complete",
-        "issues": [...],
-        "igtElements": [...],
-        "terminatedReason": "keyboard-trap"
+        "status": "not_executable",
+        "issues": [
+          {
+            "rule": "keyboard-focus-did-not-move",
+            "element": "document",
+            "description": "Keyboard IGT is not executable under Obscura because focus did not move after Tab"
+          }
+        ],
+        "igt_elements": []
       }
     }
   }
@@ -189,6 +194,7 @@ When `igtTools` is set, the response shape changes:
 ```
 
 Without `igtTools`, `data` is the flat axe issues array (backward compatible).
+The keyboard `status` is `complete`, `incomplete`, or `not_executable`. `complete` means the bounded traversal completed; `incomplete` means it stopped before a complete traversal; `not_executable` means focus did not move after Tab.
 
 ### 2. `remediate` Tool
 
@@ -350,7 +356,8 @@ pub struct IgtResultDto {
 #[serde(rename_all = "snake_case")]
 pub enum IgtStatus {
     Complete,
-    Error,
+    Incomplete,
+    NotExecutable,
 }
 ```
 
@@ -361,6 +368,7 @@ pub enum IgtStatus {
 1. **Without `igtTools`**: `data` is the axe issues array (current behavior)
 2. **With `igtTools`**: `data` contains `axe` and `igt` as coequal keys
 3. **Deprecated `igt` tool**: Still works, returns flat structure, logs deprecation warning
+4. **Rust API (breaking, `rgaa-mcp` 0.2.0)**: `IgtStatus` gains `not_executable` and is `#[non_exhaustive]`. Downstream exhaustive matches must add a wildcard arm; the JSON shape stays additive. The historical infallible `From` conversions are kept, with strict validation only in the dedicated `try_from_*` methods.
 
 ### Domain Mapping
 

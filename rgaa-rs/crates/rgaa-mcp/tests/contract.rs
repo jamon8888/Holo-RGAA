@@ -566,7 +566,7 @@ mod substrate_version {
             duration_ms: 7,
             igt: igt.then(|| IgtResults {
                 keyboard: IgtResult {
-                    status: "pass".into(),
+                    status: "complete".into(),
                     issues: Vec::new(),
                     igt_elements: Vec::new(),
                     terminated_reason: None,
@@ -580,6 +580,25 @@ mod substrate_version {
     /// client actually receives and therefore what these tests assert on.
     fn json(version: Option<&str>, igt: bool) -> serde_json::Value {
         serde_json::to_value(AnalyzeResponse::from_result(result(version, igt))).expect("serialize")
+    }
+
+    #[test]
+    fn legacy_conversion_remains_infallible_while_transport_conversion_is_strict() {
+        assert!(AnalyzeResponse::try_from_result(result(None, true)).is_ok());
+
+        let mut unknown = result(None, true);
+        unknown.igt.as_mut().unwrap().keyboard.status = "future_status".into();
+        let legacy = AnalyzeResponse::from_result(unknown.clone());
+        assert_eq!(
+            serde_json::to_value(legacy).expect("legacy response serializes")["data"]["igt"]
+                ["keyboard"]["status"],
+            "incomplete"
+        );
+        assert!(matches!(
+            AnalyzeResponse::try_from_result(unknown),
+            Err(rgaa_core::RgaaError::InvalidStatus(message))
+                if message == "unknown IGT status: future_status"
+        ));
     }
 
     #[test]

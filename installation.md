@@ -293,13 +293,18 @@ l'environnement (systemd, CI) l'emporte sur `.env`.
 `rgaa-mcp` (stdio, lancé par Claude Code ou Claude Desktop) charge le premier
 `.env` trouvé dans le répertoire courant ou ses parents, puis, dans
 `$XDG_CONFIG_HOME/rgaa` (par défaut `~/.config/rgaa`), `llm.env`, `compte.env`
-et enfin `.env` pour compatibilité. **La première valeur rencontrée gagne** :
+et enfin `.env` pour compatibilité, puis l'ancien `~/.rgaa/env` du TUI. **La
+première valeur rencontrée gagne** :
 l'environnement du processus prime sur le `.env` du projet, qui prime sur
 `llm.env`, puis `compte.env`, puis l'ancien `.env` utilisateur. Un fichier
 utilisateur absent est ignoré; un fichier lisible par le groupe ou les autres
 utilisateurs sous Unix fait échouer le démarrage (`chmod 600`).
 Une valeur vide est ignorée et ne masque pas une valeur non vide d'un fichier
-moins prioritaire.
+moins prioritaire. Pour la clé LLM, les sources ont cette priorité : variable du
+processus, identifiant systemd (HTTP seulement), trousseau système, puis fichiers.
+Les fichiers gardent entre eux l'ordre `.env` du projet, `llm.env`, `compte.env`,
+puis l'ancien `.env` utilisateur et, pour `MYIA_API_KEY`, le repli historique
+`~/.rgaa/env` du TUI, également lu par les serveurs MCP.
 
 Créez les fichiers privés avec :
 
@@ -314,15 +319,36 @@ chmod 600 "${XDG_CONFIG_HOME:-$HOME/.config}/rgaa/llm.env" \
 
 `llm.env` contient la route et la clé du fournisseur (`MYIA_API_KEY`, la
 variable native du fournisseur ou `RGAA_LLM_API_KEY`). `compte.env` peut
-contenir `RGAA_LICENSE_KEY`. Ces deux fichiers ne sont lus que par `rgaa-mcp`;
-les autres binaires reçoivent leurs variables selon le tableau ci-dessous.
+contenir `RGAA_LICENSE_KEY`. Les serveurs MCP stdio et HTTP lisent ces fichiers
+après les sources plus prioritaires; les autres binaires reçoivent leurs
+variables selon le tableau ci-dessous.
+
+Pour enregistrer la clé avec `rgaa config set api-key`, le TUI utilise l'entrée
+du trousseau système `rgaa` / `myia_api_key`. Les serveurs MCP lisent cette même
+entrée. Une entrée absente ou un trousseau verrouillé n'arrête pas le serveur :
+il signale la source tentée puis poursuit avec les fichiers.
+Cette entrée ne sert qu'au fournisseur MyIA. Pour qu'une nouvelle clé dans
+`llm.env` soit utilisée avant celle du trousseau, remplacez l'entrée via
+`rgaa config set api-key` ou supprimez-la depuis le gestionnaire de trousseau
+du système.
+
+Pour `rgaa-mcp-http`, une unité systemd peut fournir un identifiant nommé
+`llm_api_key` :
+
+```ini
+LoadCredential=llm_api_key:%h/.config/rgaa/llm-api-key
+```
+
+systemd expose le fichier à `$CREDENTIALS_DIRECTORY/llm_api_key`. Le serveur le
+refuse s'il est lisible par le groupe ou les autres utilisateurs sous Unix.
+Sans identifiant, il essaie le trousseau puis les fichiers.
 
 | Binaire | Source de la clé / configuration vérifiée dans le code |
 |---|---|
-| `rgaa` (TUI) et `rgaa-cli` | Variables du processus, puis `.env` du projet (répertoire courant ou parent), puis `~/.config/rgaa/.env`; l’environnement déjà défini garde la priorité; exécutez `chmod 600 .env` après copie pour respecter le contrôle de permissions Unix. |
-| `rgaa-mcp` (stdio) | Variables du processus, `.env` du projet, puis `llm.env`, `compte.env`, `.env` sous `$XDG_CONFIG_HOME/rgaa` (détails et priorité ci-dessus). |
+| `rgaa` (TUI/audit) et `rgaa-cli` (hors serveur MCP) | Variables du processus, puis `.env` du projet (répertoire courant ou parent), puis `~/.config/rgaa/.env`; l’environnement déjà défini garde la priorité. Le TUI n'utilise pas l'entrée de trousseau pour les audits. |
+| `rgaa-mcp` (stdio) | Clé : variable du processus (générique ou native du fournisseur actif), trousseau `rgaa/myia_api_key` pour MyIA seulement, puis fichiers : `.env` du projet, `llm.env`, `compte.env`, `.env` sous `$XDG_CONFIG_HOME/rgaa`, puis `~/.rgaa/env` historique pour `MYIA_API_KEY`. |
 | `rgaa-api` | Variables du processus et `.env` du répertoire courant ou d’un parent; licence via `RGAA_LICENSE_KEY` ou `~/.config/rgaa/license.toml`. |
-| `rgaa-mcp-http` | Variables du processus uniquement; le binaire ne charge pas de fichier dotenv. Configurez-les dans l’unité systemd ou son `EnvironmentFile`. |
+| `rgaa-mcp-http` (inclut `rgaa mcp-server`) | Clé : variable du processus (générique ou native du fournisseur actif), `LoadCredential=llm_api_key`, trousseau `rgaa/myia_api_key` pour MyIA seulement, puis fichiers dans le même ordre que `rgaa-mcp`, avec `~/.rgaa/env` en dernier pour `MYIA_API_KEY`. Les autres réglages lisent aussi `.env` du projet et les fichiers utilisateur listés ci-dessus. |
 
 **Rotation** : créez une nouvelle clé chez le fournisseur, remplacez la valeur
 dans `llm.env` (ou dans la source d’environnement du service), redémarrez le

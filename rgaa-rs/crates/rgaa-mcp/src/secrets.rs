@@ -1,8 +1,231 @@
+//! Chargement sûr des identifiants LLM pour les points d'entrée MCP.
 use anyhow::{Context, Result};
 use std::{
-    io,
+    io::{self, Read},
     path::{Path, PathBuf},
 };
+
+const API_KEY_ENV: &str = "RGAA_LLM_API_KEY";
+const KEYRING_SERVICE: &str = "rgaa";
+const KEYRING_API_KEY_ITEM: &str = "myia_api_key";
+const SYSTEMD_CREDENTIAL_NAME: &str = "llm_api_key";
+const SYSTEMD_CREDENTIALS_DIRECTORY_ENV: &str = "CREDENTIALS_DIRECTORY";
+
+const API_KEY_ENVS: &[&str] = &[
+    API_KEY_ENV,
+    "MYIA_API_KEY",
+    "HOLO3_API_KEY",
+    "OPENAI_API_KEY",
+    "OPENROUTER_API_KEY",
+    "GROQ_API_KEY",
+    "MISTRAL_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "TOGETHER_API_KEY",
+    "XAI_API_KEY",
+    "NVIDIA_API_KEY",
+    "OLLAMA_API_KEY",
+    "LMSTUDIO_API_KEY",
+    "VLLM_API_KEY",
+];
+
+/// Loads API key sources for the MCP binaries in priority order.
+///
+/// # Errors
+///
+/// Returns an error when a configured credential or secret file is unsafe or
+/// cannot be read. An unavailable system keyring is treated as a fallback.
+pub fn load_mcp_secrets(use_systemd_credential: bool) -> Result<()> {
+    (|| -> Result<()> {
+        let process_keys: Vec<_> = API_KEY_ENVS
+            .iter()
+            .filter_map(|name| {
+                std::env::var(name)
+                    .ok()
+                    .filter(|value| usable_key(value))
+                    .map(|value| (*name, value))
+            })
+            .collect();
+        load_project_env()?;
+        if let Some(dir) = rgaa_license::LicenseCache::default_dir() {
+            load_secret_files([
+                dir.join("llm.env"),
+                dir.join("compte.env"),
+                dir.join(".env"),
+            ])?;
+        }
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            load_secret_files([home.join(".rgaa/env")])?;
+        }
+
+        let provider_name = std::env::var("RGAA_LLM_PROVIDER")
+            .ok()
+            .filter(|value| usable_key(value))
+            .or_else(|| {
+                if std::env::var("MYIA_API_KEY").is_ok_and(|value| usable_key(&value)) {
+                    None
+                } else if ["HOLO3_API_KEY", "HOLO3_BASE_URL", "HOLO3_MODEL"]
+                    .iter()
+                    .any(|name| std::env::var(name).is_ok_and(|v| usable_key(&v)))
+                {
+                    Some("holo3".to_owned())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| "myia".to_owned())
+            .to_ascii_lowercase();
+        let native_key_var = rgaa_core::provider::provider(&provider_name)
+            .map(|provider| provider.key_var)
+            .unwrap_or("MYIA_API_KEY");
+        let process_generic = process_keys
+            .iter()
+            .find(|(name, _)| *name == API_KEY_ENV)
+            .map(|(_, value)| value.clone());
+        let process_native = process_keys
+            .iter()
+            .find(|(name, _)| *name == native_key_var)
+            .map(|(_, value)| value.clone());
+        let process_key = process_generic.or(process_native);
+        let file_key = std::env::var(API_KEY_ENV)
+            .ok()
+            .filter(|value| usable_key(value))
+            .or_else(|| {
+                std::env::var(native_key_var)
+                    .ok()
+                    .filter(|value| usable_key(value))
+            });
+        let key = resolve_key(
+            process_key,
+            || {
+                if use_systemd_credential {
+                    load_systemd_api_key()
+                } else {
+                    Ok(None)
+                }
+            },
+            || {
+                if provider_name == "myia" {
+                    read_keyring_api_key().or_else(|| {
+                        tracing::info!(
+                            source = "system keyring",
+                            "no API key found or keyring unavailable; trying secret files"
+                        );
+                        None
+                    })
+                } else {
+                    None
+                }
+            },
+            file_key,
+        )?;
+        if let Some(key) = key {
+            std::env::set_var(API_KEY_ENV, key);
+        }
+        Ok(())
+    })()
+}
+
+fn usable_key(value: &str) -> bool {
+    let value = value.trim();
+    !value.is_empty() && !(value.starts_with("${") && value.ends_with('}'))
+}
+
+fn resolve_key(
+    process_key: Option<String>,
+    credential: impl FnOnce() -> Result<Option<String>>,
+    keyring: impl FnOnce() -> Option<String>,
+    file_key: Option<String>,
+) -> Result<Option<String>> {
+    if process_key.as_deref().is_some_and(usable_key) {
+        return Ok(process_key);
+    }
+    if let Some(key) = credential()?.filter(|key| usable_key(key)) {
+        return Ok(Some(key));
+    }
+    Ok(keyring()
+        .filter(|key| usable_key(key))
+        .or_else(|| file_key.filter(|key| usable_key(key))))
+}
+
+fn load_systemd_api_key() -> Result<Option<String>> {
+    let Some(directory) = std::env::var_os(SYSTEMD_CREDENTIALS_DIRECTORY_ENV)
+        .filter(|directory| !directory.is_empty())
+    else {
+        return Ok(None);
+    };
+    let credential =
+        read_systemd_credential(&PathBuf::from(directory).join(SYSTEMD_CREDENTIAL_NAME))?;
+    if credential.is_none() {
+        tracing::info!(
+            source = "systemd credential",
+            "credential llm_api_key is unavailable; trying the system keyring"
+        );
+    }
+    Ok(credential)
+}
+
+fn read_systemd_credential(path: &Path) -> Result<Option<String>> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).with_context(|| format!("inspecting {}", path.display())),
+    };
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} is not a regular credential file", path.display()),
+        )
+        .into());
+    }
+    let mut file =
+        std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let opened_metadata = file
+        .metadata()
+        .with_context(|| format!("inspecting {}", path.display()))?;
+    let path_metadata = std::fs::symlink_metadata(path)
+        .with_context(|| format!("inspecting {}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if path_metadata.file_type().is_symlink()
+            || path_metadata.dev() != opened_metadata.dev()
+            || path_metadata.ino() != opened_metadata.ino()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} changed while opening", path.display()),
+            )
+            .into());
+        }
+        if opened_metadata.permissions().mode() & 0o044 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{} is readable by group or other users", path.display()),
+            )
+            .into());
+        }
+    }
+    if !opened_metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} is not a regular credential file", path.display()),
+        )
+        .into());
+    }
+    let mut value = String::new();
+    file.read_to_string(&mut value)
+        .with_context(|| format!("reading {}", path.display()))?;
+    let value = value.trim();
+    Ok((!value.is_empty()).then(|| value.to_owned()))
+}
+
+fn read_keyring_api_key() -> Option<String> {
+    keyring::Entry::new(KEYRING_SERVICE, KEYRING_API_KEY_ITEM)
+        .ok()?
+        .get_password()
+        .ok()
+        .filter(|key| !key.trim().is_empty())
+}
 
 pub(super) fn load_secret_files(paths: impl IntoIterator<Item = PathBuf>) -> Result<()> {
     for path in paths {
@@ -94,11 +317,7 @@ pub(super) fn load_secret_files(paths: impl IntoIterator<Item = PathBuf>) -> Res
             if value.trim().is_empty() {
                 continue;
             }
-            if std::env::var_os(&key).is_some_and(|existing| {
-                existing
-                    .to_str()
-                    .is_some_and(|value| !value.trim().is_empty())
-            }) {
+            if std::env::var(&key).is_ok_and(|existing| usable_key(&existing)) {
                 continue;
             }
             std::env::set_var(key, value);
@@ -129,6 +348,92 @@ mod tests {
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[cfg(unix)]
+    #[test]
+    fn reads_a_private_systemd_credential_without_trailing_newlines() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock is after UNIX epoch")
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("rgaa-mcp-private-credential-{unique}"));
+        fs::write(&path, "synthetic-test-secret\n").expect("write synthetic credential");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
+            .expect("secure synthetic credential");
+
+        assert_eq!(
+            read_systemd_credential(&path)
+                .expect("read private credential")
+                .as_deref(),
+            Some("synthetic-test-secret")
+        );
+        fs::remove_file(path).expect("remove synthetic credential");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_systemd_credential_readable_by_others() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock is after UNIX epoch")
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("rgaa-mcp-credential-{unique}"));
+        fs::write(&path, "synthetic-test-secret\n").expect("write synthetic credential");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644))
+            .expect("make credential readable by others");
+
+        let error = read_systemd_credential(&path).expect_err("insecure credential must fail");
+        assert_eq!(
+            error.downcast_ref::<io::Error>().unwrap().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert!(!format!("{error:#}").contains("synthetic-test-secret"));
+        fs::remove_file(path).expect("remove synthetic credential");
+    }
+
+    #[test]
+    fn placeholder_values_are_not_credentials() {
+        assert!(!usable_key("${user_config.llm_api_key}"));
+        assert!(!usable_key("  "));
+        assert!(usable_key("synthetic-fake-key"));
+    }
+
+    #[test]
+    fn resolves_process_systemd_keyring_and_file_priority_without_backend() {
+        assert_eq!(
+            resolve_key(
+                Some("process-fake".into()),
+                || panic!("process key must win"),
+                || panic!("process key must win"),
+                Some("file-fake".into())
+            )
+            .expect("resolve process key")
+            .as_deref(),
+            Some("process-fake")
+        );
+        assert_eq!(
+            resolve_key(
+                None,
+                || Ok(Some("systemd-fake".into())),
+                || panic!("systemd key must win"),
+                Some("file-fake".into())
+            )
+            .expect("resolve systemd key")
+            .as_deref(),
+            Some("systemd-fake")
+        );
+        assert_eq!(
+            resolve_key(
+                None,
+                || Ok(None),
+                || Some("keyring-fake".into()),
+                Some("file-fake".into())
+            )
+            .expect("resolve fake keyring")
+            .as_deref(),
+            Some("keyring-fake")
+        );
+    }
 
     #[test]
     fn loads_multiple_files_with_first_file_priority() {

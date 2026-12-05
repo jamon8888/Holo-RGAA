@@ -527,7 +527,7 @@ mod substrate_version {
             duration_ms: 7,
             igt: igt.then(|| IgtResults {
                 keyboard: IgtResult {
-                    status: "pass".into(),
+                    status: "complete".into(),
                     issues: Vec::new(),
                     igt_elements: Vec::new(),
                     terminated_reason: None,
@@ -540,7 +540,10 @@ mod substrate_version {
     /// The serialized analyze response for that result, which is what a
     /// client actually receives and therefore what these tests assert on.
     fn json(version: Option<&str>, igt: bool) -> serde_json::Value {
-        serde_json::to_value(AnalyzeResponse::from_result(result(version, igt))).expect("serialize")
+        serde_json::to_value(
+            AnalyzeResponse::from_result(result(version, igt)).expect("response conversion"),
+        )
+        .expect("serialize")
     }
 
     #[test]

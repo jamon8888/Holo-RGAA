@@ -191,14 +191,19 @@ pub struct IgtResultsDto {
     pub keyboard: IgtResultDto,
 }
 
-impl From<rgaa_obscura::IgtResult> for IgtResultDto {
-    fn from(result: rgaa_obscura::IgtResult) -> Self {
-        Self {
-            status: match result.status.as_str() {
-                "complete" => IgtStatus::Complete,
-                "not_executable" => IgtStatus::NotExecutable,
-                _ => IgtStatus::Incomplete,
-            },
+impl TryFrom<rgaa_obscura::IgtResult> for IgtResultDto {
+    type Error = String;
+
+    fn try_from(result: rgaa_obscura::IgtResult) -> Result<Self, Self::Error> {
+        let status = match result.status.as_str() {
+            "complete" => IgtStatus::Complete,
+            "incomplete" => IgtStatus::Incomplete,
+            "not_executable" => IgtStatus::NotExecutable,
+            unknown => return Err(format!("unknown IGT status: {unknown}")),
+        };
+
+        Ok(Self {
+            status,
             issues: result
                 .issues
                 .into_iter()
@@ -219,15 +224,17 @@ impl From<rgaa_obscura::IgtResult> for IgtResultDto {
                 })
                 .collect(),
             terminated_reason: result.terminated_reason.map(Into::into),
-        }
+        })
     }
 }
 
-impl From<rgaa_obscura::IgtResults> for IgtResultsDto {
-    fn from(results: rgaa_obscura::IgtResults) -> Self {
-        Self {
-            keyboard: results.keyboard.into(),
-        }
+impl TryFrom<rgaa_obscura::IgtResults> for IgtResultsDto {
+    type Error = String;
+
+    fn try_from(results: rgaa_obscura::IgtResults) -> Result<Self, Self::Error> {
+        Ok(Self {
+            keyboard: results.keyboard.try_into()?,
+        })
     }
 }
 
@@ -237,15 +244,28 @@ mod tests {
 
     #[test]
     fn not_executable_status_survives_mcp_conversion() {
-        let result = IgtResultDto::from(rgaa_obscura::IgtResult {
+        let result = IgtResultDto::try_from(rgaa_obscura::IgtResult {
             status: "not_executable".into(),
             issues: vec![],
             igt_elements: vec![],
             terminated_reason: None,
-        });
+        })
+        .unwrap();
         assert_eq!(
             serde_json::to_value(result).unwrap()["status"],
             "not_executable"
         );
+    }
+
+    #[test]
+    fn unknown_status_is_rejected_during_mcp_conversion() {
+        let result = IgtResultDto::try_from(rgaa_obscura::IgtResult {
+            status: "future_status".into(),
+            issues: vec![],
+            igt_elements: vec![],
+            terminated_reason: None,
+        });
+
+        assert_eq!(result.unwrap_err(), "unknown IGT status: future_status");
     }
 }

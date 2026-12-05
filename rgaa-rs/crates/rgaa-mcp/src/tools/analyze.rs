@@ -479,7 +479,7 @@ pub struct AnalyzeResponseFlat {
 }
 
 impl AnalyzeResponse {
-    pub fn from_result(result: rgaa_obscura::AnalyzePageResult) -> Self {
+    pub fn from_result(result: rgaa_obscura::AnalyzePageResult) -> Result<Self, String> {
         let flat = AnalyzeResponseFlat {
             url: result.url.clone(),
             findings: result.findings.into_iter().map(Into::into).collect(),
@@ -490,19 +490,19 @@ impl AnalyzeResponse {
             obscura_version: result.obscura_version,
         };
         match result.igt {
-            Some(igt) => Self::Nested(NestedAnalyzeResponse {
+            Some(igt) => Ok(Self::Nested(NestedAnalyzeResponse {
                 url: result.url,
                 data: NestedData {
                     axe: flat.findings,
-                    igt: igt.into(),
+                    igt: igt.try_into()?,
                 },
                 evidence: flat.evidence,
                 errors: flat.errors,
                 completed: flat.completed,
                 duration_ms: flat.duration_ms,
                 obscura_version: flat.obscura_version,
-            }),
-            None => Self::Flat(flat),
+            })),
+            None => Ok(Self::Flat(flat)),
         }
     }
 }

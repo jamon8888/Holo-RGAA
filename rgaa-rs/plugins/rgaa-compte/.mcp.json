@@ -1,9 +1,0 @@
-{
-  "mcpServers": {
-    "rgaa-mcp": {
-      "type": "stdio",
-      "command": "rgaa-mcp",
-      "description": "Moteur MCP partagé Holo avec instance Compte de l'agence configurée dans l'environnement."
-    }
-  }
-}

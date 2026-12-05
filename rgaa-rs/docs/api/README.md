@@ -13,10 +13,10 @@ Or use the pre-built binary from the [release page](https://github.com/jamon8888
 ## Running the Server
 
 ```bash
-# Start with default settings (listens on 0.0.0.0:3000)
+# Start with default settings (listens on 127.0.0.1:3000)
 rgaa-api
 
-# Custom listen address
+# Explicitly expose on all interfaces when needed
 LISTEN_ADDR=0.0.0.0:8080 rgaa-api
 
 # PostgreSQL connection
@@ -27,7 +27,7 @@ DATABASE_URL=postgres://user:pass@localhost/rgaa rgaa-api
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `LISTEN_ADDR` | Address to bind to | `0.0.0.0:3000` |
+| `LISTEN_ADDR` | Address to bind to | `127.0.0.1:3000` |
 | `DATABASE_URL` | PostgreSQL connection string | `postgres://localhost/rgaa` |
 | `RGAA_LICENSE_KEY` | Licence token (overrides `~/.config/rgaa/license.toml`) | none: Free tier |
 | `RGAA_LICENSE_PUBLIC_KEYS` | Extra `k4.public.…` keys trusted to sign licences | none |
@@ -243,9 +243,13 @@ audit = response.json()
 
 ### Docker
 
+The default bind is loopback-only. Set `LISTEN_ADDR` explicitly in a
+container when the API must accept connections through a published port.
+
 ```dockerfile
 FROM ghcr.io/jamon8888/rgaa-api:latest
 ENV DATABASE_URL=postgres://user:pass@db:5432/rgaa
+ENV LISTEN_ADDR=0.0.0.0:3000
 EXPOSE 3000
 CMD ["rgaa-api"]
 ```
@@ -260,6 +264,7 @@ services:
       - "3000:3000"
     environment:
       - DATABASE_URL=postgres://user:pass@db:5432/rgaa
+      - LISTEN_ADDR=0.0.0.0:3000
     depends_on:
       - db
 

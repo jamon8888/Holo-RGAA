@@ -1041,6 +1041,23 @@ mod security_tests {
     }
 
     #[test]
+    fn bundle_validation_rejects_overflowing_summary_total() {
+        let mut bundle = test_bundle();
+        bundle.summary.passed = usize::MAX;
+        bundle.summary.failed = 1;
+
+        assert_eq!(validate_bundle(&bundle), Err(StatusCode::UNPROCESSABLE_ENTITY));
+    }
+
+    #[test]
+    fn bundle_validation_accepts_maximum_representable_summary_total() {
+        let mut bundle = test_bundle();
+        bundle.summary.passed = usize::MAX;
+
+        assert_eq!(validate_bundle(&bundle), Ok(()));
+    }
+
+    #[test]
     fn bundle_validation_rejects_control_characters_and_duplicate_children() {
         use rgaa_core::{CheckpointResult, CriterionStatus, Finding};
         let mut bundle = test_bundle();

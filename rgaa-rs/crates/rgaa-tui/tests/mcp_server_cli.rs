@@ -3,6 +3,8 @@
 //! SIGTERM. Unix only — the test asserts on signal handling.
 #![cfg(unix)]
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -36,6 +38,15 @@ async fn wait_for_health(port: u16) -> serde_json::Value {
 async fn mcp_server_serves_health_and_tools_then_exits_zero_on_sigterm() {
     let port = free_port();
     let isolated_home = tempfile::tempdir().expect("create isolated test home");
+    #[cfg(unix)]
+    std::fs::set_permissions(isolated_home.path(), std::fs::Permissions::from_mode(0o700))
+        .expect("restrict isolated test home");
+    let env_file = isolated_home.path().join(".env");
+    std::fs::write(&env_file, "RGAA_MCP_TOKEN=synthetic-mcp-test-token\n")
+        .expect("write synthetic MCP configuration");
+    #[cfg(unix)]
+    std::fs::set_permissions(&env_file, std::fs::Permissions::from_mode(0o600))
+        .expect("restrict synthetic MCP configuration");
     let mut child = Command::new(env!("CARGO_BIN_EXE_rgaa"))
         .args(["mcp-server", "--port", &port.to_string()])
         .current_dir(isolated_home.path())
@@ -57,8 +68,20 @@ async fn mcp_server_serves_health_and_tools_then_exits_zero_on_sigterm() {
 
     // `list_criteria` is the one tool that needs neither a browser substrate
     // nor the network, so this stays a transport test rather than an audit.
-    let body: serde_json::Value = reqwest::Client::new()
+    let client = reqwest::Client::new();
+    let unauthorized = client
         .post(format!("http://127.0.0.1:{port}/mcp"))
+        .json(&serde_json::json!({
+            "jsonrpc":"2.0","id":1,"method":"tools/call",
+            "params":{"name":"list_criteria","arguments":{}}
+        }))
+        .send()
+        .await
+        .expect("unauthorized tools/call");
+    assert_eq!(unauthorized.status(), reqwest::StatusCode::UNAUTHORIZED);
+    let body: serde_json::Value = client
+        .post(format!("http://127.0.0.1:{port}/mcp"))
+        .bearer_auth("synthetic-mcp-test-token")
         .json(&serde_json::json!({
             "jsonrpc":"2.0","id":1,"method":"tools/call",
             "params":{"name":"list_criteria","arguments":{}}

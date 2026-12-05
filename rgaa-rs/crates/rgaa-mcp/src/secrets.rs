@@ -1,3 +1,4 @@
+//! Chargement sûr des identifiants LLM pour les points d'entrée MCP.
 use anyhow::{Context, Result};
 use std::{
     io::{self, Read},

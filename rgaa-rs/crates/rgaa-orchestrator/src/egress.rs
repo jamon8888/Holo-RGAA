@@ -13,26 +13,29 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::time::Duration;
 
+use rgaa_core::RgaaError;
 use rgaa_spider::{forbidden_domain, is_forbidden_ip};
 
+/// Longest URL accepted for an audit.
 pub const MAX_AUDIT_URL_LEN: usize = 2048;
 
-/// A target that is not a public, plain HTTP(S) audit URL.
-#[derive(Debug)]
-pub struct EgressError;
-
 /// Shared initial-URL policy for `/audit` and MCP `analyze`.
-pub async fn validate_audit_url(raw: &str) -> Result<(), EgressError> {
+///
+/// # Errors
+/// Returns [`RgaaError::Egress`] when the URL is malformed, too long, contains credentials,
+/// uses a non-HTTP(S) scheme, or resolves to a non-public address.
+#[must_use]
+pub async fn validate_audit_url(raw: &str) -> rgaa_core::Result<()> {
     if raw.is_empty() || raw.len() > MAX_AUDIT_URL_LEN {
-        return Err(EgressError);
+        return Err(RgaaError::Egress("audit URL is not public".into()));
     }
-    let url = url::Url::parse(raw).map_err(|_| EgressError)?;
+    let url = url::Url::parse(raw).map_err(|_| RgaaError::Egress("invalid audit URL".into()))?;
     if !matches!(url.scheme(), "http" | "https")
         || !url.username().is_empty()
         || url.password().is_some()
         || !final_url_is_public(raw).await
     {
-        return Err(EgressError);
+        return Err(RgaaError::Egress("audit URL is not public".into()));
     }
     Ok(())
 }

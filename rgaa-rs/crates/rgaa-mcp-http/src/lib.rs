@@ -819,7 +819,12 @@ fn is_loopback(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost")
         || host
             .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback())
+            .is_ok_and(|ip| match ip {
+                std::net::IpAddr::V4(ip) => ip.is_loopback(),
+                std::net::IpAddr::V6(ip) => {
+                    ip.is_loopback() || ip.to_ipv4().is_some_and(|ip| ip.is_loopback())
+                }
+            })
 }
 
 async fn run_stdio() -> Result<(), ServeError> {
@@ -1215,10 +1220,17 @@ mod auth_tests {
     #[test]
     fn loopback_hosts_are_recognised() {
         assert!(is_loopback("127.0.0.1"));
+        assert!(is_loopback("127.0.0.0"));
+        assert!(is_loopback("127.12.34.56"));
+        assert!(is_loopback("127.255.255.255"));
         assert!(is_loopback("::1"));
         assert!(is_loopback("[::1]"));
+        assert!(is_loopback("::ffff:127.0.0.1"));
+        assert!(!is_loopback("::ffff:192.168.1.10"));
         assert!(!is_loopback("0.0.0.0"));
         assert!(!is_loopback("192.168.1.10"));
+        assert!(!is_loopback("myhost.local"));
+        assert!(!is_loopback("myserver"));
         assert!(is_loopback("localhost"));
         assert!(is_loopback("LOCALHOST"));
     }

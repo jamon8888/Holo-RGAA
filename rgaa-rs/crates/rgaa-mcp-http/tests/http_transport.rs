@@ -30,7 +30,8 @@ impl AnalyzeService for StubAnalyze {
         Box::pin(async move {
             tokio::time::sleep(self.delay).await;
             Ok(rgaa_obscura::AnalyzePageResult {
-                url: request.url,
+                url: request.url.clone(),
+                final_url: Some(request.url),
                 findings: Vec::new(),
                 evidence: Vec::new(),
                 errors: Vec::new(),

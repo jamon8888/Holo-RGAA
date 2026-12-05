@@ -278,9 +278,9 @@ impl Storage for PostgresStorage {
 
         let passed = bundle.summary.passed;
         let failed = bundle.summary.failed;
-        let total_checked = passed + failed;
-        let taux_global = if total_checked > 0 {
-            (passed as f64 / total_checked as f64) * 100.0
+        let total_checked = passed as f64 + failed as f64;
+        let taux_global = if total_checked > 0.0 {
+            (passed as f64 / total_checked) * 100.0
         } else {
             0.0
         };

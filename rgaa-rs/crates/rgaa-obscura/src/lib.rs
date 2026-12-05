@@ -3694,7 +3694,7 @@ impl ObscuraBridge {
             terminated_reason = Some(TerminationReason::Timeout);
         }
 
-        if focus_did_not_move {
+        if focus_did_not_move && terminated_reason.is_none() {
             issues.push(IgtIssue {
                 rule: "keyboard-focus-did-not-move".to_string(),
                 element: "document".to_string(),
@@ -3715,7 +3715,7 @@ impl ObscuraBridge {
 
         Some(IgtResults {
             keyboard: IgtResult {
-                status: if focus_did_not_move {
+                status: if focus_did_not_move && terminated_reason.is_none() {
                     "not_executable".to_string()
                 } else if terminated_reason.is_some()
                     || issues
@@ -3827,6 +3827,14 @@ mod tests {
         initial: serde_json::Value,
         focuses: Vec<serde_json::Value>,
     ) -> IgtResult {
+        run_keyboard_with_key_up_failure(initial, focuses, false).await
+    }
+
+    async fn run_keyboard_with_key_up_failure(
+        initial: serde_json::Value,
+        focuses: Vec<serde_json::Value>,
+        fail_key_up: bool,
+    ) -> IgtResult {
         use futures_util::SinkExt;
         use tokio_tungstenite::tungstenite::Message;
 
@@ -3899,7 +3907,11 @@ mod tests {
                         assert_eq!(command["params"]["type"], "keyUp");
                         assert_eq!(command["params"]["key"], "Tab");
                         stage = 1;
-                        serde_json::json!({})
+                        if fail_key_up {
+                            serde_json::json!({"error":{"message":"key-up dispatch failed"}})
+                        } else {
+                            serde_json::json!({})
+                        }
                     }
                 };
                 let response = if let Some(error) = result.get("error") {
@@ -3960,6 +3972,22 @@ mod tests {
             .issues
             .iter()
             .any(|issue| issue.rule == "keyboard-trap"));
+    }
+
+    #[tokio::test]
+    async fn keyboard_igt_reports_key_up_errors_as_incomplete() {
+        let focus =
+            serde_json::json!({"tag":"button","role":"button","name":"Submit","identity":"same"});
+        let result = run_keyboard_with_key_up_failure(focus.clone(), vec![focus], true).await;
+        assert_eq!(result.status, "incomplete");
+        assert_eq!(
+            result.terminated_reason,
+            Some(TerminationReason::ExecutionError)
+        );
+        assert!(!result
+            .issues
+            .iter()
+            .any(|issue| issue.rule == "keyboard-focus-did-not-move"));
     }
 
     #[tokio::test]

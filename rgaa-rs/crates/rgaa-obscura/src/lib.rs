@@ -3456,6 +3456,14 @@ impl ObscuraBridge {
         )
         .await;
         let initial_focus = match initial_focus_result {
+            Ok(response)
+                if response
+                    .pointer("/result/subtype")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("null") =>
+            {
+                None
+            }
             Ok(response) => match response.pointer("/result/value") {
                 Some(serde_json::Value::Null) => None,
                 Some(serde_json::Value::String(identity)) => Some(identity.clone()),
@@ -3534,6 +3542,13 @@ impl ObscuraBridge {
                     .and_then(|result| result.get("value"))
                 {
                     Some(value) => Some(value.clone()).filter(|value| !value.is_null()),
+                    None if response
+                        .pointer("/result/subtype")
+                        .and_then(serde_json::Value::as_str)
+                        == Some("null") =>
+                    {
+                        None
+                    }
                     None => {
                         terminated_reason = Some(TerminationReason::ExecutionError);
                         None
@@ -3838,6 +3853,8 @@ mod tests {
                         stage = 1;
                         if initial == "__CDP_ERROR__" {
                             serde_json::json!({"error":{"message":"initial focus read failed"}})
+                        } else if initial.is_null() {
+                            serde_json::json!({"result": {"type": "object", "subtype": "null"}})
                         } else {
                             let identity = initial
                                 .get("identity")
@@ -3871,8 +3888,10 @@ mod tests {
                         focus_index += 1;
                         if focus == "__CDP_ERROR__" {
                             serde_json::json!({"error":{"message":"focus read failed"}})
+                        } else if focus.is_null() {
+                            serde_json::json!({"result": {"type": "object", "subtype": "null"}})
                         } else {
-                            serde_json::json!({"result": {"type": "object", "subtype": focus.is_null().then_some("null"), "value": focus}})
+                            serde_json::json!({"result": {"type": "object", "value": focus}})
                         }
                     }
                     _ => {

@@ -3536,7 +3536,6 @@ impl ObscuraBridge {
                         description: "Keyboard focus became unavailable during Tab traversal"
                             .to_string(),
                     });
-                    terminated_reason = Some(TerminationReason::Timeout);
                     true
                 }
             } else {
@@ -3620,7 +3619,12 @@ impl ObscuraBridge {
 
         if !completed_cycle
             && terminated_reason.is_none()
-            && !issues.iter().any(|issue| issue.rule == "keyboard-trap")
+            && !issues.iter().any(|issue| {
+                matches!(
+                    issue.rule.as_str(),
+                    "keyboard-trap" | "keyboard-focus-lost"
+                )
+            })
         {
             issues.push(IgtIssue {
                 rule: "keyboard-observation-budget-reached".to_string(),
@@ -3651,7 +3655,9 @@ impl ObscuraBridge {
                 status: if focus_did_not_move {
                     "not_executable".to_string()
                 } else if terminated_reason.is_some()
-                    || issues.iter().any(|i| i.rule == "keyboard-trap")
+                    || issues.iter().any(|i| {
+                        matches!(i.rule.as_str(), "keyboard-trap" | "keyboard-focus-lost")
+                    })
                 {
                     "incomplete".to_string()
                 } else {
@@ -3849,6 +3855,7 @@ mod tests {
         let result = run_keyboard_with_focuses(focuses).await;
         assert_eq!(result.status, "incomplete");
         assert_eq!(result.igt_elements.len(), 1);
+        assert_eq!(result.terminated_reason, None);
         assert!(!result
             .issues
             .iter()

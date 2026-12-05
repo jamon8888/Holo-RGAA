@@ -14,6 +14,27 @@ Ce qui tourne, où, et ce que chaque couche prouve — ou ne prouve pas.
 Les quatre premières sont inconditionnelles : aucune variable de dépôt, aucun
 secret à provisionner.
 
+## Runner auto-hébergé (VPS)
+
+Sur le VPS, lancer le conteneur du runner avec un token d'inscription éphémère
+créé dans les paramètres Actions du dépôt :
+
+```bash
+docker run -d --name holo-runner --restart unless-stopped \
+  -e REPO_URL=https://github.com/jamon8888/Holo-RGAA \
+  -e RUNNER_TOKEN="$RUNNER_TOKEN" \
+  -e LABELS=holo \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  myoung34/github-runner
+```
+
+Le conteneur doit disposer de `sudo` sans mot de passe pour les étapes
+`apt-get`. Pour activer ce runner, un administrateur du dépôt définit la
+variable de dépôt `CI_RUNNER` à `holo` (Settings → Secrets and variables →
+Actions → Variables). Les PR venant de forks restent sur `ubuntu-latest`.
+Pour désactiver le runner, supprimer `CI_RUNNER` : les jobs reviennent alors
+sur `ubuntu-latest`.
+
 L'E2E pipeline complet reste conditionné à `vars.MYIA_E2E_ENABLED == 'true'` et au secret
 `MYIA_API_KEY`, ni l'un ni l'autre défini à ce jour. Ses deux tests
 (`full_audit`, `obscura_audit`) traversent le pipeline complet et ont réellement

@@ -5,6 +5,12 @@ use serde::{Deserialize, Serialize};
 const MAX_IMPORT_BYTES: usize = 1_048_576;
 const MAX_IMPORT_ROWS: usize = 1_000;
 
+fn compte_configuration_error() -> McpFailure {
+    McpFailure::unsupported(
+        "compte instance is not configured; set RGAA_COMPTE_BASE_URL and RGAA_COMPTE_API_KEY",
+    )
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CompteListInput {
@@ -131,10 +137,8 @@ struct CompteBriefAccount {
 }
 
 pub(crate) async fn compte_brief(input: CompteBriefInput) -> Result<String, McpFailure> {
-    let base = std::env::var("RGAA_COMPTE_BASE_URL")
-        .map_err(|_| McpFailure::invalid("Compte instance is not configured"))?;
-    let key = std::env::var("RGAA_COMPTE_API_KEY")
-        .map_err(|_| McpFailure::invalid("Compte instance is not configured"))?;
+    let base = std::env::var("RGAA_COMPTE_BASE_URL").map_err(|_| compte_configuration_error())?;
+    let key = std::env::var("RGAA_COMPTE_API_KEY").map_err(|_| compte_configuration_error())?;
     compte_brief_to(input, &base, &key).await
 }
 
@@ -227,10 +231,8 @@ pub(crate) async fn compte_request(
     path: &str,
     body: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, McpFailure> {
-    let base = std::env::var("RGAA_COMPTE_BASE_URL")
-        .map_err(|_| McpFailure::invalid("Compte instance is not configured"))?;
-    let key = std::env::var("RGAA_COMPTE_API_KEY")
-        .map_err(|_| McpFailure::invalid("Compte instance is not configured"))?;
+    let base = std::env::var("RGAA_COMPTE_BASE_URL").map_err(|_| compte_configuration_error())?;
+    let key = std::env::var("RGAA_COMPTE_API_KEY").map_err(|_| compte_configuration_error())?;
     compte_request_to(&base, &key, method, path, body).await
 }
 
@@ -241,8 +243,8 @@ async fn compte_request_to(
     path: &str,
     body: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, McpFailure> {
-    if key.is_empty() {
-        return Err(McpFailure::invalid("Compte instance is not configured"));
+    if key.trim().is_empty() {
+        return Err(compte_configuration_error());
     }
     let mut base = parse_compte_base_url(base)?;
     let (path, query) = path
@@ -295,8 +297,7 @@ fn redact_secret(value: &mut serde_json::Value, secret: &str) {
 }
 
 fn parse_compte_base_url(value: &str) -> Result<reqwest::Url, McpFailure> {
-    let base = reqwest::Url::parse(value)
-        .map_err(|_| McpFailure::invalid("Compte base URL must use http or https"))?;
+    let base = reqwest::Url::parse(value).map_err(|_| compte_configuration_error())?;
     if !matches!(base.scheme(), "http" | "https")
         || base.host_str().is_none()
         || !base.username().is_empty()
@@ -304,9 +305,7 @@ fn parse_compte_base_url(value: &str) -> Result<reqwest::Url, McpFailure> {
         || base.query().is_some()
         || base.fragment().is_some()
     {
-        return Err(McpFailure::invalid(
-            "Compte base URL must use http or https without credentials",
-        ));
+        return Err(compte_configuration_error());
     }
     Ok(base)
 }
@@ -392,6 +391,45 @@ mod tests {
         let mut response = serde_json::json!({"message":"bearer-secret"});
         redact_secret(&mut response, "bearer-secret");
         assert_eq!(response["message"], "[REDACTED]");
+    }
+
+    #[tokio::test]
+    async fn missing_account_configuration_is_not_reported_as_invalid_input() {
+        for key in ["", "   "] {
+            let error = compte_request_to(
+                "http://127.0.0.1:1",
+                key,
+                reqwest::Method::GET,
+                "/v1/comptes?limit=5&offset=0",
+                None,
+            )
+            .await
+            .expect_err("missing API key is a configuration error");
+
+            let error = error.into_error_data();
+            assert_eq!(
+                error.data.as_ref().unwrap()["code"],
+                "UNSUPPORTED_CONFIGURATION"
+            );
+            assert!(error.message.contains("RGAA_COMPTE_BASE_URL"));
+            assert!(error.message.contains("RGAA_COMPTE_API_KEY"));
+            assert!(error.message.contains("compte instance"));
+        }
+    }
+
+    #[test]
+    fn invalid_account_base_urls_are_configuration_errors() {
+        for base in ["", "not a url", "file:///tmp/api"] {
+            let error = parse_compte_base_url(base).expect_err("invalid configuration");
+            let error = error.into_error_data();
+            assert_eq!(
+                error.data.as_ref().unwrap()["code"],
+                "UNSUPPORTED_CONFIGURATION"
+            );
+            assert!(error.message.contains("RGAA_COMPTE_BASE_URL"));
+            assert!(error.message.contains("RGAA_COMPTE_API_KEY"));
+            assert!(error.message.contains("compte instance"));
+        }
     }
 
     #[test]

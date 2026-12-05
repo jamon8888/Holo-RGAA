@@ -134,10 +134,10 @@ pub fn merge_candidates(candidates: Vec<CriterionResult>) -> Option<CriterionRes
     let (_, mut winner) = candidates.into_iter().enumerate().reduce(|best, next| {
         let key = |(i, r): &(usize, CriterionResult)| {
             (
+                evidence_rank(r),
                 r.status == CriterionStatus::Fail,
                 !is_errored(r) && !r.violations.is_empty(),
                 is_unobserved_keyboard_probe(r),
-                evidence_rank(r),
                 conservatism(&r.status),
                 std::cmp::Reverse(*i),
             )
@@ -493,6 +493,17 @@ mod tests {
 
         assert_eq!(merged.source, "axe-core");
         assert_eq!(merged.status, CriterionStatus::Fail);
+    }
+
+    #[test]
+    fn deterministic_pass_outranks_agent_fail() {
+        let merged = merge_candidates(vec![
+            result("axe-core", CriterionStatus::Pass),
+            result("agent", CriterionStatus::Fail),
+        ])
+        .expect("two candidates merge to one");
+        assert_eq!(merged.source, "axe-core");
+        assert_eq!(merged.status, CriterionStatus::Pass);
     }
 
     #[test]

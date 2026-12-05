@@ -712,6 +712,7 @@ impl GapFixRules {
             )
         });
         let trapped = issue_rules.iter().any(|rule| rule == "keyboard-trap");
+        let no_observation = focus_unobserved && elements_observed == 0;
         let complete = status == "complete";
         let reason = if trapped {
             "Obscura detected that keyboard focus repeated on one element"
@@ -733,7 +734,7 @@ impl GapFixRules {
         [
             (
                 "12.8",
-                if not_executable || focus_unobserved {
+                if not_executable || no_observation {
                     CriterionStatus::NotTested
                 } else {
                     CriterionStatus::NeedsReview
@@ -741,8 +742,7 @@ impl GapFixRules {
                 if not_executable {
                     "Keyboard testing is not executable under Obscura; see #29".to_string()
                 } else if focus_unobserved {
-                    "Obscura could not read the focused element; no keyboard observation was made"
-                        .to_string()
+                    format!("Obscura observed {elements_observed} keyboard-focusable element(s) before focus observation failed; inspect the partial traversal manually")
                 } else {
                     format!("Obscura observed {elements_observed} keyboard-focusable element(s); compare the actual focus sequence with visual/reading order")
                 },
@@ -926,6 +926,21 @@ mod tests {
         );
         assert_eq!(result["12.8"].status, CriterionStatus::NotTested);
         assert_eq!(result["12.9"].status, CriterionStatus::NotTested);
+    }
+
+    #[test]
+    fn partial_keyboard_observation_does_not_claim_that_nothing_was_observed() {
+        let result = GapFixRules::parse_keyboard_observation(
+            "incomplete",
+            &["keyboard-focus-observation-failed".to_string()],
+            2,
+        );
+        assert_eq!(result["12.8"].status, CriterionStatus::NeedsReview);
+        assert!(result["12.8"]
+            .justification
+            .as_deref()
+            .unwrap_or_default()
+            .contains("observed 2"));
     }
 
     /// A snapshot inventory must not restore the old reflow verdict based on

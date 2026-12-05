@@ -117,7 +117,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y protobuf-compiler cmake clang libssl-dev binutils
+          sudo apt-get install -y protobuf-compiler libprotobuf-dev cmake clang libssl-dev binutils
       # What must never drift is the TOOL NAME SET: a published type naming a
       # tool the server does not register, or missing one it does, is a lie
       # that compiles at the consumer. That is the failure this repo already
@@ -228,7 +228,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y protobuf-compiler cmake clang libssl-dev binutils
+          sudo apt-get install -y protobuf-compiler libprotobuf-dev cmake clang libssl-dev binutils
       # OOM guard: fat-LTO release link of the lance/arrow tree can exceed
       # runner memory with default parallelism (same as release.yml's build
       # job). Without this, the runner gets OOM-killed mid-build, which the
@@ -331,7 +331,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y protobuf-compiler cmake clang libssl-dev binutils
+          sudo apt-get install -y protobuf-compiler libprotobuf-dev cmake clang libssl-dev binutils
       - env:
           RUSTC_WRAPPER: sccache
         run: |
@@ -465,7 +465,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y protobuf-compiler cmake clang libssl-dev binutils
+          sudo apt-get install -y protobuf-compiler libprotobuf-dev cmake clang libssl-dev binutils
       - name: Prepare Obscura backend
         working-directory: ${{ github.workspace }}
         run: |
@@ -535,7 +535,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y protobuf-compiler cmake clang libssl-dev binutils
+          sudo apt-get install -y protobuf-compiler libprotobuf-dev cmake clang libssl-dev binutils
       - name: Run spider SSRF test
         env:
           RUSTC_WRAPPER: sccache
@@ -572,7 +572,7 @@ jobs:
         if: ${{ vars.MYIA_E2E_ENABLED == 'true' }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y protobuf-compiler cmake clang libssl-dev binutils
+          sudo apt-get install -y protobuf-compiler libprotobuf-dev cmake clang libssl-dev binutils
       - name: Prepare Obscura backend
         if: ${{ vars.MYIA_E2E_ENABLED == 'true' }}
         working-directory: ${{ github.workspace }}

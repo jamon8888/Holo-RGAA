@@ -709,6 +709,8 @@ pub struct McpServerArgs {
 /// failure is not.
 #[derive(Debug, thiserror::Error)]
 pub enum ServeError {
+    #[error("secret configuration failed: {0}")]
+    Configuration(String),
     #[error("cannot bind {addr}: {source}")]
     Bind {
         addr: String,
@@ -745,6 +747,8 @@ pub fn default_tool_server() -> ToolServer {
 /// Run the MCP server as configured by `args`, returning once it has shut
 /// down cleanly.
 pub async fn run(args: McpServerArgs) -> Result<(), ServeError> {
+    rgaa_mcp::secrets::load_mcp_secrets(true)
+        .map_err(|error| ServeError::Configuration(format!("{error:#}")))?;
     if args.stdio {
         return run_stdio().await;
     }

@@ -8453,6 +8453,7 @@ dependencies = [
  "csv",
  "dotenvy",
  "futures-util",
+ "keyring",
  "reqwest 0.12.28",
  "rgaa-analysis",
  "rgaa-brief",

@@ -1,8 +1,174 @@
 use anyhow::{Context, Result};
 use std::{
-    io,
+    io::{self, Read},
     path::{Path, PathBuf},
 };
+
+const API_KEY_ENV: &str = "RGAA_LLM_API_KEY";
+const KEYRING_SERVICE: &str = "rgaa";
+const KEYRING_API_KEY_ITEM: &str = "myia_api_key";
+const SYSTEMD_CREDENTIAL_NAME: &str = "llm_api_key";
+const SYSTEMD_CREDENTIALS_DIRECTORY_ENV: &str = "CREDENTIALS_DIRECTORY";
+
+const API_KEY_ENVS: &[&str] = &[
+    API_KEY_ENV,
+    "MYIA_API_KEY",
+    "HOLO3_API_KEY",
+    "OPENAI_API_KEY",
+    "OPENROUTER_API_KEY",
+    "GROQ_API_KEY",
+    "MISTRAL_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "TOGETHER_API_KEY",
+    "XAI_API_KEY",
+    "NVIDIA_API_KEY",
+    "OLLAMA_API_KEY",
+    "LMSTUDIO_API_KEY",
+    "VLLM_API_KEY",
+];
+
+fn first_available_key(
+    process_has_key: bool,
+    credential: impl FnOnce() -> Result<Option<String>>,
+    keyring: impl FnOnce() -> Option<String>,
+) -> Result<Option<String>> {
+    if process_has_key {
+        return Ok(None);
+    }
+    if let Some(key) = credential()?.filter(|key| !key.trim().is_empty()) {
+        return Ok(Some(key));
+    }
+    Ok(keyring().filter(|key| !key.trim().is_empty()))
+}
+
+/// Loads API key sources for the MCP binaries in priority order.
+///
+/// # Errors
+///
+/// Returns an error when a configured credential or secret file is unsafe or
+/// cannot be read. An unavailable system keyring is treated as a fallback.
+pub fn load_mcp_secrets(use_systemd_credential: bool) -> Result<()> {
+    (|| -> Result<()> {
+        let key = first_available_key(
+            process_has_api_key(),
+            || {
+                if use_systemd_credential {
+                    load_systemd_api_key()
+                } else {
+                    Ok(None)
+                }
+            },
+            || {
+                read_keyring_api_key().or_else(|| {
+                    tracing::info!(
+                        source = "system keyring",
+                        "no API key found or keyring unavailable; trying secret files"
+                    );
+                    None
+                })
+            },
+        )?;
+        if let Some(key) = key {
+            std::env::set_var(API_KEY_ENV, key);
+        }
+
+        load_project_env()?;
+        if let Some(dir) = rgaa_license::LicenseCache::default_dir() {
+            load_secret_files([
+                dir.join("llm.env"),
+                dir.join("compte.env"),
+                dir.join(".env"),
+            ])?;
+        }
+        Ok(())
+    })()
+}
+
+fn process_has_api_key() -> bool {
+    API_KEY_ENVS
+        .iter()
+        .any(|name| std::env::var(name).is_ok_and(|value| !value.trim().is_empty()))
+}
+
+fn load_systemd_api_key() -> Result<Option<String>> {
+    let Some(directory) = std::env::var_os(SYSTEMD_CREDENTIALS_DIRECTORY_ENV)
+        .filter(|directory| !directory.is_empty())
+    else {
+        return Ok(None);
+    };
+    let credential =
+        read_systemd_credential(&PathBuf::from(directory).join(SYSTEMD_CREDENTIAL_NAME))?;
+    if credential.is_none() {
+        tracing::info!(
+            source = "systemd credential",
+            "credential llm_api_key is unavailable; trying the system keyring"
+        );
+    }
+    Ok(credential)
+}
+
+fn read_systemd_credential(path: &Path) -> Result<Option<String>> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).with_context(|| format!("inspecting {}", path.display())),
+    };
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} is not a regular credential file", path.display()),
+        )
+        .into());
+    }
+    let mut file =
+        std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let opened_metadata = file
+        .metadata()
+        .with_context(|| format!("inspecting {}", path.display()))?;
+    let path_metadata = std::fs::symlink_metadata(path)
+        .with_context(|| format!("inspecting {}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if path_metadata.file_type().is_symlink()
+            || path_metadata.dev() != opened_metadata.dev()
+            || path_metadata.ino() != opened_metadata.ino()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} changed while opening", path.display()),
+            )
+            .into());
+        }
+        if opened_metadata.permissions().mode() & 0o044 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{} is readable by group or other users", path.display()),
+            )
+            .into());
+        }
+    }
+    if !opened_metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} is not a regular credential file", path.display()),
+        )
+        .into());
+    }
+    let mut value = String::new();
+    file.read_to_string(&mut value)
+        .with_context(|| format!("reading {}", path.display()))?;
+    let value = value.trim();
+    Ok((!value.is_empty()).then(|| value.to_owned()))
+}
+
+fn read_keyring_api_key() -> Option<String> {
+    keyring::Entry::new(KEYRING_SERVICE, KEYRING_API_KEY_ITEM)
+        .ok()?
+        .get_password()
+        .ok()
+        .filter(|key| !key.trim().is_empty())
+}
 
 pub(super) fn load_secret_files(paths: impl IntoIterator<Item = PathBuf>) -> Result<()> {
     for path in paths {
@@ -129,6 +295,93 @@ mod tests {
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[cfg(unix)]
+    #[test]
+    fn reads_a_private_systemd_credential_without_trailing_newlines() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock is after UNIX epoch")
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("rgaa-mcp-private-credential-{unique}"));
+        fs::write(&path, "synthetic-test-secret\n").expect("write synthetic credential");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
+            .expect("secure synthetic credential");
+
+        assert_eq!(
+            read_systemd_credential(&path)
+                .expect("read private credential")
+                .as_deref(),
+            Some("synthetic-test-secret")
+        );
+        fs::remove_file(path).expect("remove synthetic credential");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_systemd_credential_readable_by_others() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock is after UNIX epoch")
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("rgaa-mcp-credential-{unique}"));
+        fs::write(&path, "synthetic-test-secret\n").expect("write synthetic credential");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644))
+            .expect("make credential readable by others");
+
+        let error = read_systemd_credential(&path).expect_err("insecure credential must fail");
+        assert_eq!(
+            error.downcast_ref::<io::Error>().unwrap().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert!(!format!("{error:#}").contains("synthetic-test-secret"));
+        fs::remove_file(path).expect("remove synthetic credential");
+    }
+
+    #[test]
+    fn process_credential_and_fake_keyring_follow_priority_order() {
+        let mut keyring_was_read = false;
+        let mut credential_was_read = false;
+        assert_eq!(
+            first_available_key(
+                true,
+                || {
+                    credential_was_read = true;
+                    Ok(Some("credential-fake".to_owned()))
+                },
+                || {
+                    keyring_was_read = true;
+                    Some("keyring-fake".to_owned())
+                }
+            )
+            .expect("resolve process key"),
+            None
+        );
+        assert!(
+            !credential_was_read,
+            "process key must skip credential lookup"
+        );
+        assert!(!keyring_was_read, "process key must skip keyring lookup");
+        assert_eq!(
+            first_available_key(
+                false,
+                || Ok(Some("credential-fake".to_owned())),
+                || Some("keyring-fake".to_owned())
+            )
+            .expect("resolve systemd credential"),
+            Some("credential-fake".to_owned())
+        );
+        assert_eq!(
+            first_available_key(false, || Ok(None), || Some("keyring-fake".to_owned()))
+                .expect("resolve fake keyring backend"),
+            Some("keyring-fake".to_owned())
+        );
+        assert_eq!(
+            first_available_key(false, || Ok(None), || None)
+                .expect("unavailable keyring is optional"),
+            None
+        );
+    }
 
     #[test]
     fn loads_multiple_files_with_first_file_priority() {

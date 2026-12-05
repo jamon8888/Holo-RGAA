@@ -3484,7 +3484,7 @@ impl ObscuraBridge {
                 session_id,
                 "Runtime.evaluate",
                 serde_json::json!({
-                    "expression": "(function() { var el = document.activeElement; if (!el || el === document.body) return null; var path = []; var current = el; while (current && current.nodeType === Node.ELEMENT_NODE) { var idx = 0; var sibling = current.previousElementSibling; while (sibling) { idx++; sibling = sibling.previousElementSibling; } path.unshift(current.tagName.toLowerCase() + '[' + idx + ']'); current = current.parentElement; } return { tag: el.tagName.toLowerCase(), role: el.getAttribute('role') || el.tagName.toLowerCase(), name: (el.textContent || el.value || '').trim().substring(0, 100), id: el.id, path: path.join('/') }; })()",
+                    "expression": "(function() { var el = document.activeElement; if (!el || el === document.body) return null; var path = []; var current = el; while (current && current.nodeType === Node.ELEMENT_NODE) { var idx = 0; var sibling = current.previousElementSibling; while (sibling) { idx++; sibling = sibling.previousElementSibling; } path.unshift(current.tagName.toLowerCase() + '[' + idx + ']'); current = current.parentElement; } var identities = window.__obscuraIgtFocusIdentities || (window.__obscuraIgtFocusIdentities = new WeakMap()); var nextIdentity = window.__obscuraIgtNextFocusIdentity || 0; if (!identities.has(el)) { nextIdentity++; identities.set(el, nextIdentity); window.__obscuraIgtNextFocusIdentity = nextIdentity; } return { tag: el.tagName.toLowerCase(), role: el.getAttribute('role') || el.tagName.toLowerCase(), name: (el.textContent || el.value || '').trim().substring(0, 100), id: el.id, identity: String(identities.get(el)), path: path.join('/') }; })()",
                     "returnByValue": true
                 }),
             )
@@ -3510,12 +3510,16 @@ impl ObscuraBridge {
                 let role = fv.get("role").and_then(|r| r.as_str()).unwrap_or("unknown");
                 let name = fv.get("name").and_then(|r| r.as_str()).unwrap_or("");
                 let tag = fv.get("tag").and_then(|r| r.as_str()).unwrap_or("");
-                let path = fv.get("path").and_then(|r| r.as_str()).unwrap_or("");
+                let identity = fv
+                    .get("identity")
+                    .and_then(|r| r.as_str())
+                    .or_else(|| fv.get("path").and_then(|r| r.as_str()))
+                    .unwrap_or("");
                 (
                     role.to_string(),
                     name.to_string(),
                     tag.to_string(),
-                    path.to_string(),
+                    identity.to_string(),
                 )
             } else {
                 (String::new(), String::new(), String::new(), String::new())
@@ -3858,6 +3862,20 @@ mod tests {
             .into();
         let result = run_keyboard_with_focuses(focuses).await;
         assert_eq!(result.igt_elements.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn keyboard_igt_deduplicates_focus_when_the_dom_position_changes() {
+        let focuses = [
+            serde_json::json!({"tag":"a","role":"link","name":"A","identity":"one","path":"nav/a[0]"}),
+            serde_json::json!({"tag":"a","role":"link","name":"B","identity":"two","path":"nav/a[1]"}),
+            serde_json::json!({"tag":"a","role":"link","name":"A","identity":"one","path":"nav/a[2]"}),
+        ]
+        .into();
+        let result = run_keyboard_with_focuses(focuses).await;
+
+        assert_eq!(result.status, "complete");
+        assert_eq!(result.igt_elements.len(), 2);
     }
 
     #[tokio::test]

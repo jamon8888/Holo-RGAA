@@ -299,7 +299,10 @@ l'environnement du processus prime sur le `.env` du projet, qui prime sur
 utilisateur absent est ignoré; un fichier lisible par le groupe ou les autres
 utilisateurs sous Unix fait échouer le démarrage (`chmod 600`).
 Une valeur vide est ignorée et ne masque pas une valeur non vide d'un fichier
-moins prioritaire.
+moins prioritaire. Pour la clé LLM, les sources ont cette priorité : variable du
+processus, identifiant systemd (HTTP seulement), trousseau système, puis fichiers.
+Les fichiers gardent entre eux l'ordre `.env` du projet, `llm.env`, `compte.env`,
+puis l'ancien `.env` utilisateur.
 
 Créez les fichiers privés avec :
 
@@ -314,15 +317,32 @@ chmod 600 "${XDG_CONFIG_HOME:-$HOME/.config}/rgaa/llm.env" \
 
 `llm.env` contient la route et la clé du fournisseur (`MYIA_API_KEY`, la
 variable native du fournisseur ou `RGAA_LLM_API_KEY`). `compte.env` peut
-contenir `RGAA_LICENSE_KEY`. Ces deux fichiers ne sont lus que par `rgaa-mcp`;
-les autres binaires reçoivent leurs variables selon le tableau ci-dessous.
+contenir `RGAA_LICENSE_KEY`. Les serveurs MCP stdio et HTTP lisent ces fichiers
+après les sources plus prioritaires; les autres binaires reçoivent leurs
+variables selon le tableau ci-dessous.
+
+Pour enregistrer la clé avec `rgaa config set api-key`, le TUI utilise l'entrée
+du trousseau système `rgaa` / `myia_api_key`. Les serveurs MCP lisent cette même
+entrée. Une entrée absente ou un trousseau verrouillé n'arrête pas le serveur :
+il signale la source tentée puis poursuit avec les fichiers.
+
+Pour `rgaa-mcp-http`, une unité systemd peut fournir un identifiant nommé
+`llm_api_key` :
+
+```ini
+LoadCredential=llm_api_key:%h/.config/rgaa/llm-api-key
+```
+
+systemd expose le fichier à `$CREDENTIALS_DIRECTORY/llm_api_key`. Le serveur le
+refuse s'il est lisible par le groupe ou les autres utilisateurs sous Unix.
+Sans identifiant, il essaie le trousseau puis les fichiers.
 
 | Binaire | Source de la clé / configuration vérifiée dans le code |
 |---|---|
 | `rgaa` (TUI) et `rgaa-cli` | Variables du processus, puis `.env` du projet (répertoire courant ou parent), puis `~/.config/rgaa/.env`; l’environnement déjà défini garde la priorité; exécutez `chmod 600 .env` après copie pour respecter le contrôle de permissions Unix. |
-| `rgaa-mcp` (stdio) | Variables du processus, `.env` du projet, puis `llm.env`, `compte.env`, `.env` sous `$XDG_CONFIG_HOME/rgaa` (détails et priorité ci-dessus). |
+| `rgaa-mcp` (stdio) | Clé : variable du processus, trousseau `rgaa/myia_api_key`, puis fichiers. Les autres réglages suivent `.env` du projet, `llm.env`, `compte.env`, `.env` sous `$XDG_CONFIG_HOME/rgaa`. |
 | `rgaa-api` | Variables du processus et `.env` du répertoire courant ou d’un parent; licence via `RGAA_LICENSE_KEY` ou `~/.config/rgaa/license.toml`. |
-| `rgaa-mcp-http` | Variables du processus uniquement; le binaire ne charge pas de fichier dotenv. Configurez-les dans l’unité systemd ou son `EnvironmentFile`. |
+| `rgaa-mcp-http` | Clé : variable du processus, `LoadCredential=llm_api_key`, trousseau `rgaa/myia_api_key`, puis fichiers. Les autres réglages lisent aussi `.env` du projet et les fichiers utilisateur listés ci-dessus. |
 
 **Rotation** : créez une nouvelle clé chez le fournisseur, remplacez la valeur
 dans `llm.env` (ou dans la source d’environnement du service), redémarrez le

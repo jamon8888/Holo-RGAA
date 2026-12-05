@@ -27,7 +27,8 @@ env:
 jobs:
   installer-lint:
     name: Installer lint
-    runs-on: ubuntu-latest
+    # Fork PRs must never run on this public repository's VPS runner.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y shellcheck
@@ -39,7 +40,7 @@ jobs:
 
   explore-boundary:
     name: Exploration tool boundary
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       # `rgaa-explore` produces hints, not evidence. Only the interface crates
@@ -64,7 +65,7 @@ jobs:
 
   plugin-contract:
     name: Plugin contract
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -101,7 +102,7 @@ jobs:
       - run: python3 rgaa-rs/plugins/acces-accessibility/scripts/generate-coverage-map.py --check
   ts-types:
     name: TypeScript types
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -175,7 +176,7 @@ jobs:
 
   fmt:
     name: Format
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: rgaa-rs
@@ -188,7 +189,7 @@ jobs:
 
   build-and-test:
     name: Build & Test
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: rgaa-rs
@@ -201,7 +202,7 @@ jobs:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: rgaa
         ports:
-          - 5432:5432
+          - 5432
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
@@ -268,7 +269,7 @@ jobs:
         env:
           RUST_MIN_STACK: 8388608
           RUSTC_WRAPPER: sccache
-          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/rgaa
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/rgaa
           # Same simultaneous-multi-binary-link memory pressure as the build
           # step above, but for nextest's per-crate test binaries.
           CARGO_BUILD_JOBS: "2"
@@ -284,7 +285,7 @@ jobs:
 
   smoke:
     name: Smoke Test
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: build-and-test
     steps:
       - uses: actions/checkout@v4
@@ -310,7 +311,7 @@ jobs:
 
   clippy:
     name: Clippy
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: rgaa-rs
@@ -338,7 +339,7 @@ jobs:
 
   audit:
     name: Security audit
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
     steps:
@@ -413,7 +414,7 @@ jobs:
 
   probe-harness:
     name: Probe harness (DOM, sans navigateur)
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       # Les sondes JS embarquées dans `plan_snippets.rs` / `gap_fix.rs` sont
       # exécutées contre un `document` factice sous Node : pas de navigateur,
@@ -435,7 +436,7 @@ jobs:
 
   e2e-browser:
     name: E2E (navigateur)
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: rgaa-rs
@@ -514,7 +515,7 @@ jobs:
 
   spider-egress:
     name: SSRF guard (spider)
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: rgaa-rs
@@ -540,7 +541,7 @@ jobs:
 
   e2e:
     name: E2E (agent + orchestrator, nécessite MYIA_API_KEY)
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: rgaa-rs

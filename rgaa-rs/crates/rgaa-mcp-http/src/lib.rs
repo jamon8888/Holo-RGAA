@@ -733,6 +733,9 @@ pub enum ServeError {
         /// Host configured for the refused listener.
         host: String,
     },
+    /// Secret loading failed before the server started.
+    #[error("secret configuration failed: {0}")]
+    Configuration(String),
     #[error("cannot bind {addr}: {source}")]
     Bind {
         addr: String,
@@ -773,6 +776,8 @@ pub async fn run(args: McpServerArgs) -> Result<(), ServeError> {
 }
 
 async fn run_inner(args: McpServerArgs, on_ready: impl FnOnce()) -> Result<(), ServeError> {
+    rgaa_mcp::secrets::load_mcp_secrets(true)
+        .map_err(|error| ServeError::Configuration(format!("{error:#}")))?;
     if args.stdio {
         return run_stdio().await;
     }

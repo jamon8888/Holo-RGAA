@@ -113,6 +113,7 @@ pub fn merge_candidates(candidates: Vec<CriterionResult>) -> Option<CriterionRes
         .collect();
     let all_violations = candidates
         .iter()
+        .filter(|candidate| !is_errored(candidate))
         .flat_map(|candidate| candidate.violations.iter().cloned())
         .collect();
     let mut all_basis = Vec::new();
@@ -461,6 +462,23 @@ mod tests {
         });
         let merged = merge_candidates(vec![errored]).expect("one candidate merges");
         assert_eq!(merged.status, CriterionStatus::NotTested);
+        assert!(merged.violations.is_empty());
+    }
+
+    #[test]
+    fn errored_candidate_violations_are_not_added_to_another_winner() {
+        let mut errored = result("agent-error", CriterionStatus::Error);
+        errored.violations.push(rgaa_core::Violation {
+            rule_id: "stale-error-finding".into(),
+            impact: "serious".into(),
+            description: "not an observation".into(),
+            nodes_affected: 1,
+            nodes: vec![],
+            targets: vec![],
+        });
+        let merged = merge_candidates(vec![errored, result("axe-core", CriterionStatus::Pass)])
+            .expect("candidates merge");
+        assert_eq!(merged.source, "axe-core");
         assert!(merged.violations.is_empty());
     }
 

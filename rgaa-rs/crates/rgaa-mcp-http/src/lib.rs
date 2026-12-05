@@ -776,13 +776,12 @@ pub fn load_mcp_secrets() -> Result<(), ServeError> {
 }
 
 /// Run the MCP server as configured by `args`, returning once it has shut
-/// down cleanly.
+/// down cleanly. Call [`load_mcp_secrets`] before parsing env-backed options.
 pub async fn run(args: McpServerArgs) -> Result<(), ServeError> {
     run_inner(args, || {}).await
 }
 
 async fn run_inner(args: McpServerArgs, on_ready: impl FnOnce()) -> Result<(), ServeError> {
-    load_mcp_secrets()?;
     if args.stdio {
         return run_stdio().await;
     }

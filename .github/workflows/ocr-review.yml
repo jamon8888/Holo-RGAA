@@ -21,11 +21,12 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
-      - uses: alibaba/open-code-review@284ff013f0705ae6cac4c8dfbffa2f2551886d56 # v1.14.1
+      - uses: alibaba/open-code-review@main
         with:
-          llm_url: https://integrate.api.nvidia.com/v1
-          llm_auth_token: ${{ secrets.NVIDIA_API_KEY }}
-          llm_model: nvidia/nemotron-3-ultra-550b-a55b
+          llm_url: ${{ secrets.OCR_LLM_URL }}
+          llm_auth_token: ${{ secrets.OCR_LLM_AUTH_TOKEN }}
+          llm_model: ${{ vars.OCR_LLM_MODEL }}
+          llm_use_anthropic: ${{ vars.OCR_LLM_USE_ANTHROPIC }}
           llm_protocol: openai
           pr_number: ${{ inputs.pr_number }}
           base_ref: ${{ inputs.base_ref }}

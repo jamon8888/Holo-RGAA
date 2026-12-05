@@ -721,7 +721,9 @@ pub struct McpServerArgs {
 #[derive(Debug, thiserror::Error)]
 pub enum ServeError {
     /// HTTP startup was refused because no non-blank token was configured.
-    #[error("refusing to serve MCP on non-loopback address {host}: set --auth-token or RGAA_MCP_TOKEN")]
+    #[error(
+        "refusing to serve MCP on non-loopback address {host}: set --auth-token or RGAA_MCP_TOKEN"
+    )]
     AuthRequired {
         /// Host configured for the refused listener.
         host: String,
@@ -817,14 +819,12 @@ async fn run_inner(args: McpServerArgs, on_ready: impl FnOnce()) -> Result<(), S
 fn is_loopback(host: &str) -> bool {
     let host = host.trim_matches(['[', ']']);
     host.eq_ignore_ascii_case("localhost")
-        || host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| match ip {
-                std::net::IpAddr::V4(ip) => ip.is_loopback(),
-                std::net::IpAddr::V6(ip) => {
-                    ip.is_loopback() || ip.to_ipv4().is_some_and(|ip| ip.is_loopback())
-                }
-            })
+        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| match ip {
+            std::net::IpAddr::V4(ip) => ip.is_loopback(),
+            std::net::IpAddr::V6(ip) => {
+                ip.is_loopback() || ip.to_ipv4().is_some_and(|ip| ip.is_loopback())
+            }
+        })
 }
 
 async fn run_stdio() -> Result<(), ServeError> {
@@ -1164,7 +1164,7 @@ mod auth_tests {
 
     #[test]
     fn a_configured_token_is_required_of_direct_clients() {
-        let policy = AuthPolicy::new(None, Some("s3cret"));
+        let policy = AuthPolicy::new(None, Some("  s3cret \t"));
         assert_eq!(policy.check(&HeaderMap::new()), Err(Denied::Token));
         assert_eq!(
             policy.check(&headers(&[("authorization", "Bearer wrong")])),

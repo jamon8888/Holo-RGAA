@@ -2,25 +2,9 @@
   "name": "rgaa-compte",
   "version": "0.1.0",
   "description": "Portefeuille d'agence et brief de compte via le moteur MCP Holo partagé.",
+  "dependencies": ["rgaa-accessibility"],
   "author": { "name": "Holo RGAA", "url": "https://github.com/jamon8888/Holo-RGAA" },
   "license": "MIT",
   "keywords": ["compte", "agence", "brief", "mcp"],
-  "repository": "https://github.com/jamon8888/Holo-RGAA",
-  "userConfig": {
-    "catalogue": {
-      "type": "file",
-      "title": "Catalogue des offres",
-      "description": "Chemin du catalogue TOML validé de l’instance Compte."
-    },
-    "leviers": {
-      "type": "file",
-      "title": "Registre des leviers",
-      "description": "Chemin du registre TOML des leviers de l’instance Compte."
-    },
-    "regles": {
-      "type": "file",
-      "title": "Règles d’opportunités",
-      "description": "Chemin des règles TOML reliant constats et offres de l’instance."
-    }
-  }
+  "repository": "https://github.com/jamon8888/Holo-RGAA"
 }

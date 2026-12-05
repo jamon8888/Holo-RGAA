@@ -302,6 +302,10 @@ async fn validate_analyze_egress(url: &str) -> Result<(), McpFailure> {
         .map_err(|_| McpFailure::policy("URL must resolve only to a public address"))
 }
 
+fn require_final_url(final_url: Option<&str>) -> Result<&str, McpFailure> {
+    final_url.ok_or_else(|| McpFailure::policy("browser did not report the final URL"))
+}
+
 const SECRET_KEYS: &[&str] = &[
     "password",
     "passwd",
@@ -1180,7 +1184,7 @@ impl ToolServer {
                 .analyze_service
                 .analyze_with_screenshot_writer(domain, screenshot_writer)
                 .await?;
-            validate_analyze_egress(result.final_url.as_deref().unwrap_or(&result.url)).await?;
+            validate_analyze_egress(require_final_url(result.final_url.as_deref())?).await?;
             Ok::<_, McpFailure>(result)
         };
         match tokio::time::timeout(budget, analysis).await {
@@ -1258,11 +1262,11 @@ macro_rules! tool_router_impl {
                         .analyze_with_screenshot_writer(domain, screenshot_writer)
                         .await
                         .map_err(McpFailure::into_error_data)?;
-                    validate_analyze_egress(
-                        result.final_url.as_deref().unwrap_or(&result.url),
-                    )
-                    .await
-                    .map_err(McpFailure::into_error_data)?;
+                    let final_url = require_final_url(result.final_url.as_deref())
+                        .map_err(McpFailure::into_error_data)?;
+                    validate_analyze_egress(final_url)
+                        .await
+                        .map_err(McpFailure::into_error_data)?;
                     if !result.completed && result.errors.is_empty() {
                         return Err(
                             McpFailure::incomplete("analysis returned incomplete empty result")
@@ -1609,6 +1613,12 @@ impl ServerHandler for ToolServer {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_final_url_is_denied() {
+        let failure = require_final_url(None).unwrap_err();
+        assert_eq!(failure.code(), "POLICY_DENIED");
+    }
 
     struct CaptureProbe;
 

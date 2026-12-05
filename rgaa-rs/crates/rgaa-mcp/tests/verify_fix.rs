@@ -51,8 +51,8 @@ impl AnalyzeService for StubAnalyze {
                 })
                 .collect();
             Ok(rgaa_obscura::AnalyzePageResult {
-                url: request.url,
-                final_url: None,
+                url: request.url.clone(),
+                final_url: Some(request.url),
                 findings,
                 evidence: rescan_evidence(),
                 errors: Vec::new(),

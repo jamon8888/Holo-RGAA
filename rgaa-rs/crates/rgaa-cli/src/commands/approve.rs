@@ -78,6 +78,7 @@ pub(crate) fn load_key(path: &std::path::Path) -> Result<ApprovalKey, CliError> 
 fn load_or_create_key(path: &std::path::Path) -> Result<ApprovalKey, CliError> {
     let io = |e: std::io::Error| CliError::execution(format!("{}: {e}", path.display()));
     if path.exists() {
+        // Preserve partial keys for manual recovery; load_key rejects them without replacing the secret.
         return load_key(path);
     }
     let mut bytes = vec![0u8; 32];
@@ -86,16 +87,38 @@ fn load_or_create_key(path: &std::path::Path) -> Result<ApprovalKey, CliError> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(io)?;
     }
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    // shortcut: Windows creation inherits the parent DACL, which may grant other users access; add current-user-only ACL creation when a supported Windows ACL API is available.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    std::io::Write::write_all(&mut opts.open(path).map_err(io)?, &bytes).map_err(io)?;
+    write_key_atomically(path, &bytes).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            CliError::execution(format!("{}: approval key already exists", path.display()))
+        } else {
+            io(error)
+        }
+    })?;
     Ok(ApprovalKey::new(bytes))
+}
+
+fn write_key_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_key_atomically_with(path, bytes, |file, bytes| {
+        std::io::Write::write_all(file, bytes)
+    })
+}
+
+fn write_key_atomically_with(
+    path: &std::path::Path,
+    bytes: &[u8],
+    write: impl FnOnce(&mut std::fs::File, &[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    // shortcut: Windows temp files inherit the parent DACL; enforce a current-user-only ACL when a supported API is available.
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    write(temp.as_file_mut(), bytes)?;
+    temp.as_file().sync_all()?;
+    temp.persist_noclobber(path)
+        .map(|_| ())
+        .map_err(|error| error.error)
 }
 
 pub fn run(args: ApproveArgs) -> Result<i32, CliError> {
@@ -137,6 +160,31 @@ mod tests {
                 0o600
             );
         }
+    }
+
+    #[test]
+    fn interrupted_key_write_leaves_no_final_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("approval.key");
+
+        let error = write_key_atomically_with(&path, &[7u8; 32], |file, bytes| {
+            std::io::Write::write_all(file, &bytes[..8])?;
+            Err(std::io::Error::other("simulated interrupted write"))
+        })
+        .unwrap_err();
+
+        assert_eq!(error.to_string(), "simulated interrupted write");
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn partial_existing_key_is_preserved_and_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("approval.key");
+        std::fs::write(&path, [7u8; 12]).unwrap();
+
+        assert!(load_or_create_key(&path).is_err());
+        assert_eq!(std::fs::read(path).unwrap(), [7u8; 12]);
     }
 
     #[cfg(unix)]

@@ -14,7 +14,7 @@ pub struct AuditUrlInput {
     pub audit_type: AuditType,
     #[serde(default)]
     pub config: Option<CrawlConfigInput>,
-    /// Positive millisecond limit for the full crawl and site audit (default: 600_000), unlike analyze's per-page `config.timeout_ms` (default: 30_000).
+    /// Positive millisecond limit for the full crawl and site audit (default: 600_000). This is separate from analyze's per-page `config.timeout_ms`, which defaults to 30_000 ms during MCP-to-domain conversion.
     #[serde(default)]
     pub timeout_ms: Option<u64>,
 }
@@ -161,7 +161,7 @@ pub struct AnalyzeConfigInput {
     #[serde(default)]
     pub screenshot: Option<ScreenshotInput>,
     #[serde(default)]
-    /// Maximum duration for this page analysis, in milliseconds (default: 30_000).
+    /// Optional per-page duration limit in milliseconds; omitted values default to 30_000 ms during MCP-to-domain conversion.
     pub timeout_ms: Option<u64>,
     #[serde(default)]
     pub retry_limit: Option<u8>,

@@ -19,6 +19,7 @@ const DEFAULT_CRAWL_TIMEOUT: Duration = Duration::from_secs(60);
 /// covers a single connect that ignores the internal timeout.
 const OUTER_TIMEOUT_SLACK: Duration = Duration::from_secs(5);
 
+/// Stops the spawned crawl if the calling future is dropped before it completes.
 struct AbortCrawlOnDrop(tokio::task::AbortHandle);
 
 impl Drop for AbortCrawlOnDrop {

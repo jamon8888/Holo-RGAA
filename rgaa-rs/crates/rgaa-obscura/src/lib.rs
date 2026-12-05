@@ -3829,7 +3829,7 @@ mod tests {
                         assert_eq!(command["method"], "Input.dispatchKeyEvent");
                         assert_eq!(command["params"]["type"], "keyUp");
                         assert_eq!(command["params"]["key"], "Tab");
-                        stage = 0;
+                        stage = 1;
                         serde_json::json!({})
                     }
                 };

@@ -741,6 +741,9 @@ impl GapFixRules {
                 },
                 if not_executable {
                     "Keyboard testing is not executable under Obscura; see #29".to_string()
+                } else if no_observation {
+                    "Obscura could not read the focused element; no keyboard observation was made"
+                        .to_string()
                 } else if focus_unobserved {
                     format!("Obscura observed {elements_observed} keyboard-focusable element(s) before focus observation failed; inspect the partial traversal manually")
                 } else {

@@ -576,6 +576,14 @@ pub const MAX_BUNDLE_CHECKPOINTS: usize = 10_000;
 /// finite identifier rather than an empty or control-character value that
 /// would break paths and logs.
 pub fn validate_bundle(bundle: &AuditBundle) -> Result<(), StatusCode> {
+    if bundle
+        .summary
+        .passed
+        .checked_add(bundle.summary.failed)
+        .is_none()
+    {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
     let id = bundle.audit_id.as_str();
     if id.is_empty()
         || id.len() > MAX_BUNDLE_ID_LEN
@@ -1046,7 +1054,10 @@ mod security_tests {
         bundle.summary.passed = usize::MAX;
         bundle.summary.failed = 1;
 
-        assert_eq!(validate_bundle(&bundle), Err(StatusCode::UNPROCESSABLE_ENTITY));
+        assert_eq!(
+            validate_bundle(&bundle),
+            Err(StatusCode::UNPROCESSABLE_ENTITY)
+        );
     }
 
     #[test]

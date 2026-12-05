@@ -50,24 +50,22 @@ pub fn run(args: DeliverArgs, trusted_key_file: Option<PathBuf>) -> Result<i32, 
         )
     })?;
     let key = super::approve::load_key(&key_path)?;
+    let state_dir = approval_registry_state_dir()?;
+    let registry = approval_registry_path(&key_path, &state_dir)?;
+    let trace_dir = Path::new("logs/deliveries");
+    let legacy_registry_dir = trace_dir.join(".used-approvals");
+    let paths = DeliveryPaths {
+        trace_dir,
+        registry_dir: &registry,
+        legacy_registry_dir: &legacy_registry_dir,
+    };
     if args.send {
         let to = validate_recipient(args.to.as_deref().unwrap_or_default())?;
         let config = SmtpConfig::from_process()?;
-        return send_email(
-            &args,
-            &key,
-            Path::new("logs/deliveries"),
-            &config,
-            &SmtpMailer,
-            &to,
-        );
+        return send_email_with_registry(&args, &key, paths, &config, &SmtpMailer, &to);
     }
-    let (spool, reservation, _) = validate_and_record(
-        &args.file,
-        &args.approval,
-        &key,
-        Path::new("logs/deliveries"),
-    )?;
+    let (spool, reservation, _) =
+        validate_and_record_with_registry(&args.file, &args.approval, &key, paths)?;
     let mut content = spool
         .reopen()
         .map_err(|e| CliError::execution(format!("failed to read approved spool: {e}")))?;
@@ -269,6 +267,7 @@ fn validate_recipient(value: &str) -> Result<String, CliError> {
     Ok(mailbox.email.to_string())
 }
 
+#[cfg(test)]
 fn send_email(
     args: &DeliverArgs,
     key: &ApprovalKey,
@@ -277,8 +276,31 @@ fn send_email(
     mailer: &impl Mailer,
     to: &str,
 ) -> Result<i32, CliError> {
+    let registry = trace_dir.join(".used-approvals");
+    send_email_with_registry(
+        args,
+        key,
+        DeliveryPaths {
+            trace_dir,
+            registry_dir: &registry,
+            legacy_registry_dir: &registry,
+        },
+        config,
+        mailer,
+        to,
+    )
+}
+
+fn send_email_with_registry(
+    args: &DeliverArgs,
+    key: &ApprovalKey,
+    paths: DeliveryPaths<'_>,
+    config: &SmtpConfig,
+    mailer: &impl Mailer,
+    to: &str,
+) -> Result<i32, CliError> {
     let (spool, reservation, approval) =
-        validate_and_record(&args.file, &args.approval, key, trace_dir)?;
+        validate_and_record_with_registry(&args.file, &args.approval, key, paths)?;
     if !args.confirm {
         println!(
             "Simulation : envoi de {} à {} via {}:{}",
@@ -287,7 +309,7 @@ fn send_email(
             config.host,
             config.port
         );
-        record_send_status(trace_dir, "simulation", to, &args.file)?;
+        record_send_status(paths.trace_dir, "simulation", to, &args.file)?;
         return Ok(0);
     }
 
@@ -308,14 +330,66 @@ fn send_email(
     })?;
 
     if mailer.send(config, to, id, &bytes).is_err() {
-        record_send_status(trace_dir, "échec", to, &args.file)?;
+        record_send_status(paths.trace_dir, "échec", to, &args.file)?;
         return Err(CliError::execution(
             "SMTP delivery failed; approval was not consumed",
         ));
     }
     reservation.commit();
-    record_send_status(trace_dir, "envoyé", to, &args.file)?;
+    record_send_status(paths.trace_dir, "envoyé", to, &args.file)?;
     Ok(0)
+}
+
+fn approval_registry_state_dir() -> Result<PathBuf, CliError> {
+    let state_dir = std::env::var_os("XDG_STATE_HOME")
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(|home| PathBuf::from(home).join(".local/state").into_os_string())
+        })
+        .or_else(|| std::env::var_os("LOCALAPPDATA"))
+        .ok_or_else(|| CliError::execution("no writable approval registry location configured"))?;
+    Ok(PathBuf::from(state_dir))
+}
+
+fn approval_registry_path(key_path: &Path, state_dir: &Path) -> Result<PathBuf, CliError> {
+    let key_bytes = std::fs::read(key_path)
+        .map_err(|_| CliError::execution("failed to read approval key for registry identity"))?;
+    approval_registry_path_for_key(&key_bytes, state_dir)
+}
+
+fn approval_registry_path_for_key(key: &[u8], state_dir: &Path) -> Result<PathBuf, CliError> {
+    if !state_dir.is_absolute() {
+        return Err(CliError::execution(
+            "approval registry location must be an absolute path",
+        ));
+    }
+    let app_dir = state_dir.join("rgaa-cli");
+    ensure_private_directory(&app_dir).map_err(|e| {
+        CliError::execution(format!("failed to create private approval registry: {e}"))
+    })?;
+    let registry_dir = app_dir.join(".used-approvals");
+    ensure_private_directory(&registry_dir).map_err(|e| {
+        CliError::execution(format!("failed to create private approval registry: {e}"))
+    })?;
+    Ok(registry_dir.join(deliverable_hash(key)))
+}
+
+#[derive(Clone, Copy)]
+struct DeliveryPaths<'a> {
+    trace_dir: &'a Path,
+    registry_dir: &'a Path,
+    legacy_registry_dir: &'a Path,
+}
+
+fn reserve_approval_marker(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
 }
 
 fn record_send_status(
@@ -360,6 +434,7 @@ fn write_handoff(output: &mut impl Write, content: &mut impl Read) -> std::io::R
     output.flush()
 }
 
+#[cfg(test)]
 fn validate_and_record(
     file: &Path,
     approval_file: &Path,
@@ -373,6 +448,37 @@ fn validate_and_record(
     ),
     CliError,
 > {
+    let registry = trace_dir.join(".used-approvals");
+    validate_and_record_with_registry(
+        file,
+        approval_file,
+        key,
+        DeliveryPaths {
+            trace_dir,
+            registry_dir: &registry,
+            legacy_registry_dir: &registry,
+        },
+    )
+}
+
+fn validate_and_record_with_registry(
+    file: &Path,
+    approval_file: &Path,
+    key: &ApprovalKey,
+    paths: DeliveryPaths<'_>,
+) -> Result<
+    (
+        tempfile::NamedTempFile,
+        ApprovalReservation,
+        DeliverableApproval,
+    ),
+    CliError,
+> {
+    let DeliveryPaths {
+        trace_dir,
+        registry_dir,
+        legacy_registry_dir,
+    } = paths;
     let mut source = std::fs::File::open(file).map_err(|e| {
         CliError::execution(format!("deliverable unreadable {}: {e}", file.display()))
     })?;
@@ -416,27 +522,51 @@ fn validate_and_record(
             "failed to create private delivery trace directory: {e}"
         ))
     })?;
-    let consumed_dir = trace_dir.join(".used-approvals");
-    ensure_private_directory(&consumed_dir).map_err(|e| {
+    let consumed_dir = registry_dir;
+    ensure_private_directory(consumed_dir).map_err(|e| {
         CliError::execution(format!("failed to create private approval registry: {e}"))
     })?;
-    let mut marker_options = std::fs::OpenOptions::new();
-    marker_options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        marker_options.mode(0o600);
+    if legacy_registry_dir != registry_dir {
+        ensure_private_directory(legacy_registry_dir).map_err(|e| {
+            CliError::execution(format!("failed to create legacy approval registry: {e}"))
+        })?;
     }
     let marker_path = consumed_dir.join(&approval_ref);
-    marker_options.open(&marker_path).map_err(|e| {
+    reserve_approval_marker(&marker_path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::AlreadyExists {
             CliError::execution("approval already used: no delivery performed")
         } else {
             CliError::execution(format!("failed to reserve one-time approval: {e}"))
         }
     })?;
+    let legacy_marker_path = if legacy_registry_dir != registry_dir {
+        let path = legacy_registry_dir.join(&approval_ref);
+        match reserve_approval_marker(&path) {
+            Ok(_) => Some(path),
+            Err(error) => {
+                let cleanup = std::fs::remove_file(&marker_path).err();
+                if error.kind() == std::io::ErrorKind::AlreadyExists {
+                    return Err(CliError::execution(format!(
+                        "approval already used: no delivery performed{}",
+                        cleanup.map_or_else(String::new, |e| format!(
+                            "; failed to release new registry reservation: {e}"
+                        ))
+                    )));
+                }
+                return Err(CliError::execution(format!(
+                    "failed to reserve legacy one-time approval: {error}{}",
+                    cleanup.map_or_else(String::new, |e| format!(
+                        "; failed to release new registry reservation: {e}"
+                    ))
+                )));
+            }
+        }
+    } else {
+        None
+    };
     let reservation = ApprovalReservation {
         marker_path,
+        legacy_marker_path,
         consumed: false,
     };
 
@@ -486,6 +616,7 @@ fn validate_and_record(
 #[derive(Debug)]
 struct ApprovalReservation {
     marker_path: PathBuf,
+    legacy_marker_path: Option<PathBuf>,
     consumed: bool,
 }
 
@@ -499,6 +630,9 @@ impl Drop for ApprovalReservation {
     fn drop(&mut self) {
         if !self.consumed {
             let _ = std::fs::remove_file(&self.marker_path);
+            if let Some(path) = &self.legacy_marker_path {
+                let _ = std::fs::remove_file(path);
+            }
         }
     }
 }
@@ -506,6 +640,7 @@ impl Drop for ApprovalReservation {
 fn ensure_private_directory(path: &Path) -> std::io::Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
+    // shortcut: Windows inherits ACLs without verification; add ACL checks when an allowed API is available.
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
@@ -667,6 +802,135 @@ mod tests {
                 0o600
             );
         }
+    }
+
+    #[test]
+    fn stable_registry_rejects_replay_from_another_working_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let key_bytes = vec![7; 32];
+        let key = ApprovalKey::new(key_bytes.clone());
+        let file = dir.path().join("rapport.html");
+        let approval = dir.path().join("approval.json");
+        let bytes = b"version approuvee";
+        std::fs::write(&file, bytes).unwrap();
+        let signed_approval = signed("rapport.html", bytes, &key);
+        std::fs::write(&approval, &signed_approval).unwrap();
+        let state_dir = dir.path().join("state");
+        let key_path = dir.path().join("approval.key");
+        let copied_key_path = dir.path().join("copied/approval.key");
+        std::fs::write(&key_path, &key_bytes).unwrap();
+        std::fs::create_dir_all(copied_key_path.parent().unwrap()).unwrap();
+        std::fs::write(&copied_key_path, &key_bytes).unwrap();
+        let registry = approval_registry_path(&key_path, &state_dir).unwrap();
+        let copied_key_registry = approval_registry_path(&copied_key_path, &state_dir).unwrap();
+        assert_eq!(registry, copied_key_registry);
+        let trace_a = dir.path().join("cwd-a/logs/deliveries");
+        let trace_b = dir.path().join("cwd-b/logs/deliveries");
+
+        let (_, reservation, _) = validate_and_record_with_registry(
+            &file,
+            &approval,
+            &key,
+            DeliveryPaths {
+                trace_dir: &trace_a,
+                registry_dir: &registry,
+                legacy_registry_dir: &trace_a.join(".used-approvals"),
+            },
+        )
+        .unwrap();
+        reservation.commit();
+        let old_cli_error = validate_and_record(&file, &approval, &key, &trace_a).unwrap_err();
+        assert!(old_cli_error.to_string().contains("already used"));
+        let error = validate_and_record_with_registry(
+            &file,
+            &approval,
+            &key,
+            DeliveryPaths {
+                trace_dir: &trace_b,
+                registry_dir: &registry,
+                legacy_registry_dir: &trace_b.join(".used-approvals"),
+            },
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("already used"));
+    }
+
+    #[test]
+    fn registry_identity_is_stable_for_the_same_key_and_uses_a_bounded_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_dir = dir.path().join("state");
+
+        let first_key = dir.path().join("key");
+        let copy_key = dir.path().join("copy/key");
+        let other_key = dir.path().join("other/key");
+        std::fs::write(&first_key, [7; 32]).unwrap();
+        std::fs::create_dir_all(copy_key.parent().unwrap()).unwrap();
+        std::fs::write(&copy_key, [7; 32]).unwrap();
+        std::fs::create_dir_all(other_key.parent().unwrap()).unwrap();
+        std::fs::write(&other_key, [8; 32]).unwrap();
+
+        let first = approval_registry_path(&first_key, &state_dir).unwrap();
+        let copy = approval_registry_path(&copy_key, &state_dir).unwrap();
+        let other = approval_registry_path(&other_key, &state_dir).unwrap();
+
+        assert_eq!(first, copy);
+        assert_ne!(first, other);
+        assert!(first.file_name().unwrap().len() <= 100);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn registry_path_supports_non_utf8_key_names_and_read_only_key_directories() {
+        use std::os::unix::ffi::OsStringExt;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let key_dir = dir.path().join("read-only");
+        std::fs::create_dir(&key_dir).unwrap();
+        let key_path = key_dir.join(std::ffi::OsString::from_vec(b"key-\xff".to_vec()));
+        std::fs::write(&key_path, [7; 32]).unwrap();
+        std::fs::set_permissions(&key_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let state_dir = dir.path().join("state");
+
+        let registry = approval_registry_path(&key_path, &state_dir).unwrap();
+
+        assert!(registry.starts_with(&state_dir));
+        assert!(registry.file_name().unwrap().len() <= 100);
+        std::fs::set_permissions(&key_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
+    fn stable_registry_honors_a_consumed_approval_at_the_legacy_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = ApprovalKey::new(vec![7; 32]);
+        let file = dir.path().join("rapport.html");
+        let approval = dir.path().join("approval.json");
+        let bytes = b"version approuvee";
+        std::fs::write(&file, bytes).unwrap();
+        let approval_bytes = signed("rapport.html", bytes, &key);
+        let parsed: DeliverableApproval = serde_json::from_slice(&approval_bytes).unwrap();
+        std::fs::write(&approval, approval_bytes).unwrap();
+        let trace_dir = dir.path().join("cwd/logs/deliveries");
+        let legacy_registry = trace_dir.join(".used-approvals");
+        ensure_private_directory(&legacy_registry).unwrap();
+        std::fs::write(
+            legacy_registry.join(deliverable_hash(parsed.signature.as_bytes())),
+            [],
+        )
+        .unwrap();
+
+        let error = validate_and_record_with_registry(
+            &file,
+            &approval,
+            &key,
+            DeliveryPaths {
+                trace_dir: &trace_dir,
+                registry_dir: &dir.path().join("stable-registry"),
+                legacy_registry_dir: &legacy_registry,
+            },
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("already used"));
     }
 
     #[test]

@@ -1,11 +1,20 @@
 name: CI
 
 on:
+  # `feat/**` is no longer listed: a feature branch with an open PR was built
+  # twice per push (push + pull_request), which saturated the runner queue.
   push:
-    branches: [main, master, develop, feat/**]
+    branches: [main, master, develop]
   # No branch filter: stacked PRs (base = another feature branch) must get
   # the same build/test/lint gate as PRs targeting master.
   pull_request:
+
+# A new push to a PR supersedes the previous run of that PR. A push to a
+# long-lived branch gets its own group (the commit SHA): it is never cancelled
+# and never replaces a pending run, so every commit keeps a completed check.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

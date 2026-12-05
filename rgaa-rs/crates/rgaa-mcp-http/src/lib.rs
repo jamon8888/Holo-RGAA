@@ -672,8 +672,8 @@ pub struct McpServerArgs {
     /// TCP port to listen on.
     #[arg(long, env = "PORT", default_value_t = 3000)]
     pub port: u16,
-    /// Address to bind. Defaults to loopback; binding elsewhere exposes the
-    /// tool server to the network, which has no authentication of its own.
+    /// Address to bind. Defaults to loopback; binding elsewhere requires
+    /// `--auth-token` or `RGAA_MCP_TOKEN`.
     #[arg(long, env = "HOST", default_value = "127.0.0.1")]
     pub host: String,
     /// Comma-separated browser origins allowed to call the server.
@@ -709,6 +709,8 @@ pub struct McpServerArgs {
 /// failure is not.
 #[derive(Debug, thiserror::Error)]
 pub enum ServeError {
+    #[error("refusing to serve MCP on non-loopback address {host} without --auth-token (set RGAA_MCP_TOKEN)")]
+    AuthRequired { host: String },
     #[error("cannot bind {addr}: {source}")]
     Bind {
         addr: String,
@@ -749,11 +751,14 @@ pub async fn run(args: McpServerArgs) -> Result<(), ServeError> {
         return run_stdio().await;
     }
 
-    if args.auth_token.is_none() && !is_loopback(&args.host) {
-        tracing::warn!(
-            host = %args.host,
-            "serving MCP off loopback with no --auth-token: every tool is open to the network"
-        );
+    let has_auth_token = args
+        .auth_token
+        .as_deref()
+        .is_some_and(|token| !token.trim().is_empty());
+    if !has_auth_token && !is_loopback(&args.host) {
+        return Err(ServeError::AuthRequired {
+            host: args.host.clone(),
+        });
     }
     // Hosted HTTP: tier gating *and* the daily quota (#87). stdio keeps the
     // tool server's local default, which does not meter.
@@ -890,6 +895,48 @@ mod shutdown_tests {
             !*shutdown.subscribe().borrow(),
             "and must leave the stored value untouched — which is the bug"
         );
+    }
+}
+
+#[cfg(test)]
+mod startup_auth_tests {
+    use super::*;
+
+    async fn server_starts(host: &str, auth_token: Option<&str>) -> bool {
+        let run = run(McpServerArgs {
+            host: host.to_owned(),
+            port: 0,
+            cors_origin: None,
+            auth_token: auth_token.map(str::to_owned),
+            stdio: false,
+        });
+        tokio::time::timeout(Duration::from_millis(100), run)
+            .await
+            .is_err()
+    }
+
+    #[tokio::test]
+    async fn non_loopback_without_token_is_refused() {
+        let error = run(McpServerArgs {
+            host: "0.0.0.0".to_owned(),
+            port: 0,
+            cors_origin: None,
+            auth_token: None,
+            stdio: false,
+        })
+        .await
+        .unwrap_err();
+        assert!(matches!(error, ServeError::AuthRequired { .. }));
+    }
+
+    #[tokio::test]
+    async fn non_loopback_with_token_starts() {
+        assert!(server_starts("0.0.0.0", Some("secret")).await);
+    }
+
+    #[tokio::test]
+    async fn loopback_without_token_starts() {
+        assert!(server_starts("127.0.0.1", None).await);
     }
 }
 

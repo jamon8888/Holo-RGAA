@@ -769,6 +769,12 @@ pub fn default_tool_server() -> ToolServer {
     )
 }
 
+/// Charge les sources de configuration et d'identifiant du serveur HTTP.
+pub fn load_mcp_secrets() -> Result<(), ServeError> {
+    rgaa_mcp::secrets::load_mcp_secrets(true)
+        .map_err(|error| ServeError::Configuration(error.into_boxed_dyn_error()))
+}
+
 /// Run the MCP server as configured by `args`, returning once it has shut
 /// down cleanly.
 pub async fn run(args: McpServerArgs) -> Result<(), ServeError> {
@@ -776,8 +782,7 @@ pub async fn run(args: McpServerArgs) -> Result<(), ServeError> {
 }
 
 async fn run_inner(args: McpServerArgs, on_ready: impl FnOnce()) -> Result<(), ServeError> {
-    rgaa_mcp::secrets::load_mcp_secrets(true)
-        .map_err(|error| ServeError::Configuration(error.into_boxed_dyn_error()))?;
+    load_mcp_secrets()?;
     if args.stdio {
         return run_stdio().await;
     }

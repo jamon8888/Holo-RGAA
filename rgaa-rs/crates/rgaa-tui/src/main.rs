@@ -84,7 +84,16 @@ async fn main() {
     // the real environment always win, so a container or systemd unit keeps
     // precedence over a stray `.env`. Deliberately in the binary only: a
     // library must never reach for the filesystem behind its caller.
+    // MCP loads its permission-checked configuration before Clap reads env-backed flags.
     let is_mcp_server = std::env::args().any(|argument| argument == "mcp-server");
+    let is_help = std::env::args()
+        .any(|argument| matches!(argument.as_str(), "--help" | "-h" | "--version" | "-V"));
+    if is_mcp_server && !is_help {
+        if let Err(error) = rgaa_mcp_http::load_mcp_secrets() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    }
     if !is_mcp_server {
         let _ = dotenvy::dotenv();
     }

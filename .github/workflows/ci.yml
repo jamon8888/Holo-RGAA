@@ -34,6 +34,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y shellcheck
       - run: shellcheck -S warning install.sh
       - run: bash -n install.sh
+      - run: python3 scripts/check-tracked-api-keys.py
       - run: bash scripts/tests/check-pinned-actions.test.sh
       - run: bash scripts/check-pinned-actions.sh
 

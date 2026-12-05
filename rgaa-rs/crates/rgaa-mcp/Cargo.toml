@@ -33,6 +33,7 @@ plugins-all = [
 ]
 
 [dependencies]
+anyhow = { workspace = true }
 async-trait = "0.1"
 dotenvy = { workspace = true }
 futures-util = "0.3"

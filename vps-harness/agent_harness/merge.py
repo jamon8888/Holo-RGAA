@@ -324,6 +324,20 @@ def atomic_write(path: Path, text: str, *, exclusive: bool = False) -> None:
 
 
 _UNCHECKED = object()
+_SECRET_SETTING = re.compile(
+    r"(?i)(?:api[_-]?(?:key|token)|token|password|secret|credential|license[_-]?key|approval[_-]?key|authorization|private[_-]?key)"
+)
+
+
+def _may_contain_secrets(path: Path, content: bytes) -> bool:
+    if path.name.lower() in {"llm.env", "compte.env", "license.toml", "approval.key"}:
+        return True
+    if path.name.lower().endswith(".env"):
+        return True
+    try:
+        return bool(_SECRET_SETTING.search(content.decode("utf-8")))
+    except UnicodeDecodeError:
+        return True
 
 
 def backup_and_write(path: Path, text: str, *, expected_sha256: object = _UNCHECKED) -> str | None:
@@ -342,11 +356,15 @@ def backup_and_write(path: Path, text: str, *, expected_sha256: object = _UNCHEC
         except FileExistsError as exc:
             raise ConfigConflict(f"{path} was created after planning") from exc
         return None
+    try:
+        snapshot = path.read_bytes()
+    except FileNotFoundError:
+        snapshot = None
     if expected_sha256 is not _UNCHECKED and (
-        not path.exists() or sha256_file(path) != expected_sha256
+        snapshot is None or hashlib.sha256(snapshot).hexdigest() != expected_sha256
     ):
         raise ConfigConflict(f"{path} changed after planning")
-    if path.exists():
+    if snapshot is not None and not _may_contain_secrets(path, snapshot):
         stamp = _dt.datetime.now().strftime("%Y%m%d%H%M%S")
         stem = f"{path.name}.agent-harness.bak.{stamp}"
         for sequence in range(1000):
@@ -356,10 +374,8 @@ def backup_and_write(path: Path, text: str, *, expected_sha256: object = _UNCHEC
                 fd = os.open(candidate, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             except FileExistsError:
                 continue
-            # Copy through the reserved descriptor: the name cannot be swapped under us.
-            with os.fdopen(fd, "wb") as handle, path.open("rb") as source:
-                shutil.copyfileobj(source, handle)
-            shutil.copystat(path, candidate)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(snapshot)
             backup = str(candidate)
             break
         else:  # pragma: no cover - exhausted only under pathological collisions

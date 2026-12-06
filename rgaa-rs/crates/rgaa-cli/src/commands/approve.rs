@@ -30,6 +30,9 @@ fn parse_whoami_sid(output: &str) -> Option<&str> {
 }
 
 #[cfg(windows)]
+const SDDL_REVISION_1: u32 = 1;
+
+#[cfg(windows)]
 #[link(name = "advapi32")]
 unsafe extern "system" {
     #[link_name = "ConvertStringSecurityDescriptorToSecurityDescriptorW"]
@@ -80,7 +83,7 @@ fn apply_restricted_acl(path: &std::path::Path, sid: &str) -> Result<(), CliErro
     let converted = unsafe {
         convert_string_security_descriptor_to_security_descriptor_w(
             descriptor.as_ptr(),
-            1,
+            SDDL_REVISION_1,
             &mut security_descriptor,
             std::ptr::null_mut(),
         )

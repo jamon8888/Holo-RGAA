@@ -1763,12 +1763,14 @@ mod tests {
 
     #[test]
     fn audit_url_rejects_timeout_above_24_hours_as_invalid_input() {
-        let error = resolve_audit_url_timeout(Some(u64::MAX)).unwrap_err();
-        assert_eq!(error.code(), "INVALID_INPUT");
-        assert_eq!(
-            error.message,
-            "timeout_ms must not exceed 24 hours (86400000 ms)"
-        );
+        for timeout_ms in [crate::tools::MAX_AUDIT_URL_TIMEOUT_MS + 1, u64::MAX] {
+            let error = resolve_audit_url_timeout(Some(timeout_ms)).unwrap_err();
+            assert_eq!(error.code(), "INVALID_INPUT");
+            assert_eq!(
+                error.message,
+                "timeout_ms must not exceed 24 hours (86400000 ms)"
+            );
+        }
         assert_eq!(
             resolve_audit_url_timeout(Some(crate::tools::MAX_AUDIT_URL_TIMEOUT_MS))
                 .expect("maximum timeout is accepted"),

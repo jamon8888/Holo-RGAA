@@ -1805,7 +1805,6 @@ mod tests {
             .expect("first analyze succeeds");
         assert!(first.completed, "analyze failed: {:?}", first.errors);
         let (parent, workers) = {
-            let bridge = lazy.bridge.lock().await;
             let parent_pid = std::process::id();
             let children =
                 std::fs::read_to_string(format!("/proc/{parent_pid}/task/{parent_pid}/children"))

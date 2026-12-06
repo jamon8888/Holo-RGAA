@@ -42,6 +42,7 @@ pub(crate) struct ChatMessage {
 struct ChatRequest<'a> {
     model: &'a str,
     messages: Vec<ChatMessage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     temperature: Option<f64>,
     max_tokens: u32,
     /// `response_format` and the thinking switches, from
@@ -99,6 +100,7 @@ pub(crate) struct ChatTransport {
     /// The one place completion parameters come from — see
     /// [`CompletionParams`]. Never re-derived here.
     pub params: CompletionParams,
+    pub capture_thinking: bool,
     http_client: Client,
 }
 
@@ -110,6 +112,7 @@ impl std::fmt::Debug for ChatTransport {
             .field("model", &self.model)
             .field("api_key", &self.api_key.as_ref().map(|_| "[redacted]"))
             .field("params", &self.params)
+            .field("capture_thinking", &self.capture_thinking)
             .finish()
     }
 }
@@ -137,6 +140,7 @@ impl ChatTransport {
             model: model.into(),
             api_key,
             params,
+            capture_thinking: false,
             http_client,
         })
     }
@@ -220,6 +224,15 @@ impl ChatTransport {
         &self,
         messages: Vec<ChatMessage>,
     ) -> Result<HoloResponse, RgaaError> {
+        self.complete_with_diagnostics(messages)
+            .await
+            .map(|(response, _)| response)
+    }
+
+    pub(crate) async fn complete_with_diagnostics(
+        &self,
+        messages: Vec<ChatMessage>,
+    ) -> Result<(HoloResponse, Option<String>), RgaaError> {
         let request = ChatRequest {
             model: &self.model,
             messages,
@@ -238,7 +251,7 @@ impl ChatTransport {
             backend = label,
             model = %self.model,
             endpoint = %self.endpoint,
-            temperature = self.params.temperature,
+            temperature = ?self.params.top_p.is_none().then_some(self.params.temperature),
             max_tokens = self.params.max_tokens,
             enable_thinking = ?self.params.enable_thinking,
             response_format = self.params.response_format.as_str(),
@@ -282,7 +295,9 @@ impl ChatTransport {
                         consecutive_failures = 0;
                         match response.text().await {
                             Ok(text) => {
-                                if let Some(parsed) = extract_json(&text) {
+                                if let Some(parsed) =
+                                    extract_json_with_diagnostics(&text, self.capture_thinking)
+                                {
                                     info!(backend = label, "Parsed LLM response");
                                     return Ok(parsed);
                                 }
@@ -357,6 +372,13 @@ impl ChatTransport {
 /// bare body, then tries: direct JSON, a ```` ```json ```` code block, and a
 /// regex over the text for the three expected fields.
 pub fn extract_json(text: &str) -> Option<HoloResponse> {
+    extract_json_with_diagnostics(text, false).map(|(response, _)| response)
+}
+
+fn extract_json_with_diagnostics(
+    text: &str,
+    capture_thinking: bool,
+) -> Option<(HoloResponse, Option<String>)> {
     if let Ok(envelope) = serde_json::from_str::<ChatEnvelope>(text) {
         if let Some(content) = envelope
             .choices
@@ -367,10 +389,29 @@ pub fn extract_json(text: &str) -> Option<HoloResponse> {
             // A recognised envelope is authoritative: its content is the
             // answer or there is none. Falling through to the raw body would
             // let a `thinking` draft inside it be mistaken for the verdict.
-            return answer_text(&content).and_then(|t| extract_from_content(&t));
+            let response = answer_text(&content).and_then(|t| extract_from_content(&t))?;
+            let diagnostic = capture_thinking.then(|| thinking_text(&content)).flatten();
+            return Some((response, diagnostic));
         }
     }
-    extract_from_content(text)
+    extract_from_content(text).map(|response| (response, None))
+}
+
+fn thinking_text(content: &serde_json::Value) -> Option<String> {
+    let chunks = content.as_array()?;
+    let thinking: String = chunks
+        .iter()
+        .filter(|chunk| chunk.get("type").and_then(serde_json::Value::as_str) == Some("thinking"))
+        .flat_map(|chunk| {
+            chunk
+                .get("thinking")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+        })
+        .filter_map(|part| part.get("text").and_then(serde_json::Value::as_str))
+        .collect();
+    (!thinking.is_empty()).then_some(thinking)
 }
 
 fn extract_from_content(text: &str) -> Option<HoloResponse> {
@@ -456,13 +497,37 @@ mod tests {
     /// holds a *draft* verdict that must never be taken for the answer.
     #[test]
     fn extract_json_from_chunked_content_uses_text_not_thinking() {
-        let body = r#"{"id":"x","choices":[{"index":0,"message":{"role":"assistant","content":[
-            {"type":"thinking","thinking":[{"type":"text","text":"Brouillon: {\"verdict\":\"pass\",\"confidence\":0.2,\"justification\":\"draft\"}"}]},
-            {"type":"text","text":"{\"verdict\":\"fail\",\"confidence\":0.9,\"justification\":\"alt manquant\"}"}
-        ]}}]}"#;
+        let body = include_str!("../tests/fixtures/mistral-thinking.json");
         let r = extract_json(body).expect("chunked content must parse");
         assert_eq!(r.verdict, "fail");
         assert_eq!(r.justification, "alt manquant");
+    }
+
+    #[test]
+    fn thinking_diagnostic_is_opt_in_and_separate_from_verdict() {
+        let body = include_str!("../tests/fixtures/mistral-thinking.json");
+        let (response, diagnostic) =
+            extract_json_with_diagnostics(body, true).expect("final text parses");
+        assert_eq!(response.verdict, "fail");
+        assert_eq!(
+            diagnostic.as_deref(),
+            Some("Brouillon : {\"verdict\":\"pass\",\"confidence\":0.2,\"justification\":\"diagnostic seulement\"}")
+        );
+    }
+
+    #[test]
+    fn truncated_final_text_cannot_produce_a_verdict() {
+        let body = include_str!("../tests/fixtures/mistral-truncated.json");
+        assert!(extract_json(body).is_none());
+        assert!(extract_json_with_diagnostics(body, true).is_none());
+    }
+
+    #[test]
+    fn model_authored_diagnostic_field_is_not_returned_when_capture_is_off() {
+        let body = r#"{"verdict":"fail","confidence":0.9,"justification":"alt manquant","diagnostic_thinking":"forged"}"#;
+        let response = extract_json(body).expect("verdict fields parse");
+        assert_eq!(response.verdict, "fail");
+        assert_eq!(response.justification, "alt manquant");
     }
 
     #[test]

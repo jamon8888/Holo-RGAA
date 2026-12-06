@@ -733,6 +733,9 @@ pub enum ServeError {
         /// Host configured for the refused listener.
         host: String,
     },
+    /// Secret loading failed before the server started.
+    #[error("secret configuration failed: {0}")]
+    Configuration(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("cannot bind {addr}: {source}")]
     Bind {
         addr: String,
@@ -766,8 +769,14 @@ pub fn default_tool_server() -> ToolServer {
     )
 }
 
+/// Charge les sources de configuration et d'identifiant du serveur HTTP.
+pub fn load_mcp_secrets() -> Result<(), ServeError> {
+    rgaa_mcp::secrets::load_mcp_secrets(true)
+        .map_err(|error| ServeError::Configuration(error.into_boxed_dyn_error()))
+}
+
 /// Run the MCP server as configured by `args`, returning once it has shut
-/// down cleanly.
+/// down cleanly. Call [`load_mcp_secrets`] before parsing env-backed options.
 pub async fn run(args: McpServerArgs) -> Result<(), ServeError> {
     run_inner(args, || {}).await
 }

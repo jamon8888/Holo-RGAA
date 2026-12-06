@@ -123,6 +123,7 @@ async fn tools_list_returns_every_registered_tool() {
             "compte_import",
             "compte_list",
             "get_audit_result",
+            "list_audits",
             "get_test_methodology",
             "igt",
             "lint_static",

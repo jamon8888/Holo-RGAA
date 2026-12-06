@@ -27,6 +27,7 @@ use rgaa_storage::{AuditSummary, Storage, StorageError};
 
 const ORG_A: Uuid = Uuid::from_u128(1);
 const ORG_B: Uuid = Uuid::from_u128(2);
+const TENANT_AUDIT_ID: &str = "00000000-0000-0000-0000-000000000622";
 
 #[derive(Default)]
 struct TenantStorage {
@@ -79,11 +80,21 @@ impl Storage for TenantStorage {
         org_id: Uuid,
         audit: &AuditResult,
     ) -> Result<String, StorageError> {
-        self.audits
-            .lock()
-            .unwrap()
-            .insert((org_id, audit.audit_id.clone()), audit.clone());
-        Ok(audit.audit_id.clone())
+        let mut audits = self.audits.lock().unwrap();
+        if audits
+            .iter()
+            .any(|((owner, id), _)| id == &audit.audit_id && *owner != org_id)
+        {
+            return Err(StorageError::NotFound(audit.audit_id.clone()));
+        }
+        match audits.get(&(org_id, audit.audit_id.clone())) {
+            Some(existing) if existing == audit => Ok(audit.audit_id.clone()),
+            Some(_) => Err(StorageError::Conflict(audit.audit_id.clone())),
+            None => {
+                audits.insert((org_id, audit.audit_id.clone()), audit.clone());
+                Ok(audit.audit_id.clone())
+            }
+        }
     }
     async fn get_audit_for_org(
         &self,
@@ -608,6 +619,127 @@ async fn send(
 
 fn bundle_body(id: &str) -> Value {
     json!({ "bundle": AuditBundle::new(id, "https://example.test", AuditConfig::default()) })
+}
+
+fn audit_body(id: &str, taux_global: f64) -> Value {
+    json!({
+        "audit_id": id, "navigateur_audit": null, "url": "https://example.test",
+        "pages": [], "site_criteria": [], "total_criteria": 0, "passed": 0,
+        "failed": 0, "na": 0, "overall_compliance": taux_global,
+        "taux_global": taux_global, "coverage_percent": 0.0,
+        "automatic_verdict_coverage_percent": 0.0, "test_evidence_coverage_percent": 0.0,
+        "verified_compliance_percent": 0.0, "etat_conformite": "partielle",
+        "duration_ms": 1, "audit_complete": false, "audit_type": "complet"
+    })
+}
+
+#[tokio::test]
+async fn v1_audit_result_contract_is_idempotent_and_tenant_scoped() {
+    let app = app();
+    let audit = audit_body(TENANT_AUDIT_ID, 62.5);
+    assert_eq!(
+        send(
+            &app,
+            Method::POST,
+            "/v1/audits",
+            Some("key-a"),
+            Some(audit.clone())
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(
+            &app,
+            Method::POST,
+            "/v1/audits",
+            Some("key-b"),
+            Some(audit.clone())
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND,
+        "an organization cannot claim another organization's audit id"
+    );
+    assert_eq!(
+        send(
+            &app,
+            Method::POST,
+            "/v1/audits",
+            Some("key-a"),
+            Some(audit.clone())
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(
+            &app,
+            Method::POST,
+            "/v1/audits",
+            Some("key-a"),
+            Some(audit_body(TENANT_AUDIT_ID, 90.0))
+        )
+        .await
+        .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        send(
+            &app,
+            Method::GET,
+            &format!("/v1/audits/{TENANT_AUDIT_ID}"),
+            Some("key-b"),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        send(
+            &app,
+            Method::GET,
+            &format!("/v1/audits/{TENANT_AUDIT_ID}"),
+            Some("key-a"),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let foreign_list = send(
+        &app,
+        Method::GET,
+        "/v1/audits?limit=50&offset=0",
+        Some("key-b"),
+        None,
+    )
+    .await;
+    let body = axum::body::to_bytes(foreign_list.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).expect("JSON"),
+        json!([])
+    );
+    let owner_list = send(
+        &app,
+        Method::GET,
+        "/v1/audits?limit=50&offset=0",
+        Some("key-a"),
+        None,
+    )
+    .await;
+    let body = axum::body::to_bytes(owner_list.into_body(), usize::MAX)
+        .await
+        .expect("owner list body");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).expect("JSON")[0]["id"],
+        TENANT_AUDIT_ID
+    );
 }
 
 #[tokio::test]

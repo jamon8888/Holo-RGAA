@@ -527,6 +527,13 @@ async fn call_tool(server: &ToolServer, params: CallToolRequestParams) -> Result
                 ErrorData::internal_error(format!("serialize get_audit_result response: {e}"), None)
             })?
         }
+        "list_audits" => {
+            let req: rgaa_mcp::ListAuditsInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.list_audits(Parameters(req)).await?;
+            serde_json::to_value(resp).map_err(|e| {
+                ErrorData::internal_error(format!("serialize list_audits response: {e}"), None)
+            })?
+        }
         // A tool is only reachable over HTTP once it has an arm here: this
         // dispatch is hand-written, while `tools/list` comes from the macro
         // router, so a missing arm advertises a tool that then 404s.
@@ -764,7 +771,7 @@ pub fn default_tool_server() -> ToolServer {
         Arc::new(rgaa_mcp::RemediationServiceImpl::default()),
         Arc::new(rgaa_mcp::ObscuraGuidedService::new(Arc::clone(&bridge))),
         Arc::new(rgaa_mcp::OrchestrationService::new()),
-        Arc::new(rgaa_mcp::LocalAuditStorage::from_home()),
+        rgaa_mcp::configured_audit_storage(),
         Arc::new(rgaa_mcp::RegistryAnalysisService::with_bridge(bridge)),
     )
 }

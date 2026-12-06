@@ -137,27 +137,19 @@ impl Storage for PostgresStorage {
         org_id: Uuid,
         audit: &AuditResult,
     ) -> Result<String, StorageError> {
-        let id = if audit.audit_id.is_empty() {
-            Uuid::new_v4().to_string()
-        } else {
-            audit.audit_id.clone()
-        };
+        let audit_uuid =
+            Uuid::parse_str(&audit.audit_id).map_err(|_| StorageError::InvalidAuditId)?;
+        let id = audit_uuid.to_string();
 
         let data = serde_json::to_value(audit)?;
         let written = sqlx::query(
             r#"
             INSERT INTO audits (id, url, data, taux_global, etat_conformite, org_id, created_at, updated_at)
             VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
-            ON CONFLICT (id) DO UPDATE SET
-                url = EXCLUDED.url,
-                data = EXCLUDED.data,
-                taux_global = EXCLUDED.taux_global,
-                etat_conformite = EXCLUDED.etat_conformite,
-                updated_at = NOW()
-            WHERE audits.org_id = EXCLUDED.org_id
+            ON CONFLICT (id) DO NOTHING
             "#,
         )
-        .bind(&id)
+        .bind(audit_uuid)
         .bind(&audit.url)
         .bind(data)
         .bind(audit.taux_global)
@@ -167,7 +159,11 @@ impl Storage for PostgresStorage {
         .await?;
 
         if written.rows_affected() == 0 {
-            return Err(StorageError::NotFound(id));
+            return match self.get_audit_for_org(org_id, &id).await? {
+                None => Err(StorageError::NotFound(id)),
+                Some(existing) if serde_json::to_value(existing)? == data => Ok(id),
+                Some(_) => Err(StorageError::Conflict(id)),
+            };
         }
 
         Ok(id)
@@ -178,6 +174,9 @@ impl Storage for PostgresStorage {
         org_id: Uuid,
         id: &str,
     ) -> Result<Option<AuditResult>, StorageError> {
+        let Ok(id) = Uuid::parse_str(id) else {
+            return Ok(None);
+        };
         let row: Option<(sqlx::types::Json<AuditResult>,)> =
             sqlx::query_as("SELECT data FROM audits WHERE id = $1 AND org_id = $2")
                 .bind(id)
@@ -193,13 +192,14 @@ impl Storage for PostgresStorage {
         limit: usize,
         offset: usize,
     ) -> Result<Vec<AuditSummary>, StorageError> {
-        let limit = limit.min(MAX_LIST_PAGE_SIZE);
+        let limit = limit.clamp(1, MAX_LIST_PAGE_SIZE);
+        let offset = offset.min(i64::MAX as usize);
         let rows: Vec<AuditSummaryDbRow> = sqlx::query_as(
             r#"
             SELECT id, url, taux_global, etat_conformite, created_at
             FROM audits
             WHERE org_id = $1
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC, id DESC
             LIMIT $2 OFFSET $3
             "#,
         )

@@ -53,7 +53,7 @@ pub fn tool_license(tool: &str) -> Option<ToolLicense> {
         "analyze" | "audit_url" => Metered(Feature::FullAudit, 1),
         "igt" => Metered(Feature::Igt, 1),
         "remediate" | "source_map" | "verify_fix" => Metered(Feature::Remediation, 1),
-        "get_audit_result" => Access(Feature::FullAudit),
+        "get_audit_result" | "list_audits" => Access(Feature::FullAudit),
         // MCP protocol discovery is always available. These names are not
         // ToolServer methods, but keeping them classified documents the
         // transport policy and prevents future dispatch code from metering

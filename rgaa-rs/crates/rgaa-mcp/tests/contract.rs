@@ -23,6 +23,7 @@ fn exposes_every_registered_agent_tool() {
         "igt",
         "audit_url",
         "get_audit_result",
+        "list_audits",
         "list_criteria",
         "lint_static",
         "source_map",

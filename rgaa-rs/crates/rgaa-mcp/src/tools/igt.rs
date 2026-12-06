@@ -8,6 +8,18 @@ pub struct GetAuditInput {
     pub audit_id: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ListAuditsInput {
+    #[serde(default = "default_audit_page_size")]
+    pub limit: usize,
+    #[serde(default)]
+    pub offset: usize,
+}
+
+fn default_audit_page_size() -> usize {
+    50
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct AuditResultDto {
     pub audit_id: String,

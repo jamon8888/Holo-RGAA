@@ -35,6 +35,10 @@ pub enum StorageError {
     Serialization(#[from] serde_json::Error),
     #[error("not found: {0}")]
     NotFound(String),
+    #[error("content_conflict: audit {0} is already stored with different content")]
+    Conflict(String),
+    #[error("audit_id is required")]
+    InvalidAuditId,
 }
 
 #[async_trait]

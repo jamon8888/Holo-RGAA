@@ -30,12 +30,34 @@ fn parse_whoami_sid(output: &str) -> Option<&str> {
 }
 
 #[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetSystemDirectoryW(buffer: *mut u16, size: u32) -> u32;
+}
+
+#[cfg(windows)]
+fn windows_system_directory() -> Result<PathBuf, CliError> {
+    use std::os::windows::ffi::OsStringExt;
+
+    let mut buffer = vec![0u16; 32_768];
+    // SAFETY: the API writes at most `buffer.len()` UTF-16 units into this live writable buffer.
+    let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
+    if length == 0 || length as usize >= buffer.len() {
+        return Err(CliError::execution(format!(
+            "could not locate Windows system directory: {}",
+            std::io::Error::last_os_error()
+        )));
+    }
+    Ok(PathBuf::from(std::ffi::OsString::from_wide(
+        &buffer[..length as usize],
+    )))
+}
+
+#[cfg(windows)]
 fn restrict_acl(path: &std::path::Path) -> Result<(), CliError> {
     use std::process::Command;
 
-    let system_root = std::env::var_os("SystemRoot")
-        .ok_or_else(|| CliError::execution("SystemRoot is unavailable"))?;
-    let system32 = std::path::PathBuf::from(system_root).join("System32");
+    let system32 = windows_system_directory()?;
     let whoami = Command::new(system32.join("whoami.exe"))
         .args(["/user", "/fo", "csv", "/nh"])
         .output()
@@ -339,6 +361,14 @@ mod tests {
                 "ACL does not grant Full Control to the current SID: {dacl}"
             );
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn resolves_the_actual_windows_system_directory() {
+        let system32 = windows_system_directory().expect("locate Windows system directory");
+        assert!(system32.join("whoami.exe").is_file());
+        assert!(system32.join("icacls.exe").is_file());
     }
 
     #[test]

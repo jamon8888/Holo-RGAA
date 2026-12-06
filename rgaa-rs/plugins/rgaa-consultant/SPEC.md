@@ -212,10 +212,12 @@ with **Codex for Chrome** in place of Claude for Chrome.
 
 ### Evaluation of the skills (P-09 §4.1)
 
-This repository has no prompt-evaluation runner. `tests/skills-eval.sh` is the
-deterministic, model-free contract test: for each skill it checks the call to
-`run_analysis_plugin` with the right plugin id, the R7/D2 wording, the
-`list_analysis_plugins` prerequisite, the `rgaa models pull` command when the
+There is no full runner that executes an agent and checks its final verdict.
+`rgaa-test-corpus` provides a cassette-only replay of recorded LLM responses,
+fixture labels, and proof invariants; it does not assess final agent verdicts.
+`tests/skills-eval.sh` is the deterministic, model-free contract test: for each
+skill it checks the call to `run_analysis_plugin` with the right plugin id, the
+R7/D2 wording, the `list_analysis_plugins` prerequisite, the `rgaa models pull` command when the
 plugin has models, the photosensitive warning and the local `Preuve` fixture.
 Run it with `bash rgaa-rs/plugins/rgaa-consultant/tests/skills-eval.sh`.
 `tests/README-eval.md` documents how to run the three acceptance checks with a

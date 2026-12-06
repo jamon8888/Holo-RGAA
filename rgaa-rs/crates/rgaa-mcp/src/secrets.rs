@@ -332,8 +332,13 @@ pub(super) fn load_secret_files(paths: impl IntoIterator<Item = PathBuf>) -> Res
 
 #[cfg(unix)]
 fn check_secret_directories(path: &Path) -> Result<()> {
+    let absolute_path = if path.is_absolute() {
+        std::borrow::Cow::Borrowed(path)
+    } else {
+        std::borrow::Cow::Owned(std::env::current_dir()?.join(path))
+    };
     use std::os::unix::fs::PermissionsExt;
-    for directory in path.ancestors() {
+    for directory in absolute_path.ancestors() {
         let metadata = std::fs::metadata(directory)
             .with_context(|| format!("inspecting secret directory {}", directory.display()))?;
         let mode = metadata.permissions().mode();
@@ -634,6 +639,7 @@ mod tests {
         use std::io::Write;
         writeln!(file, "{key}=synthetic").expect("write fixture");
 
+        check_secret_directories(Path::new(".")).expect("check relative parent ancestors");
         load_secret_files([path.clone()]).expect("load relative secret file");
         assert_eq!(std::env::var(&key).as_deref(), Ok("synthetic"));
         std::env::remove_var(key);

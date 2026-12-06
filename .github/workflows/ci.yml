@@ -500,9 +500,9 @@ jobs:
           filter='binary(/^criterion_.+_coverage$/) + binary(=alt_carriers) + binary(=network_capture)'
           cargo nextest run -p rgaa-obscura --no-tests=fail --test-threads 2 -E "$filter"
           cargo nextest run -p rgaa-mcp --no-tests=fail --test-threads 1 \
-            -E 'test(=lazy_obscura_restarts_after_server_is_stopped)'
+            -E 'test(lazy_obscura_restarts_after_server_is_stopped)'
           cargo nextest run -p rgaa-obscura --no-tests=fail --test-threads 1 \
-            -E 'test(=stop_server_stops_server_and_worker_processes)'
+            -E 'test(stop_server_stops_server_and_worker_processes)'
       - name: Run registry fixture classification
         env:
           RUN_E2E: "1"

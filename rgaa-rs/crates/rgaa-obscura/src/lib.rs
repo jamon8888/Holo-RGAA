@@ -385,6 +385,9 @@ pub struct ObscuraBridge {
     /// behaviour is unchanged — see `start_server`.
     owns_port: bool,
     server_process: std::sync::Mutex<Option<Child>>,
+    // Retained after `try_wait` reaps an externally killed parent so Drop can
+    // still kill any workers left in its process group.
+    server_process_group: Option<u32>,
     /// This server's share of the process-wide worker budget; `None` while no
     /// server runs, and always `None` on clones and handles.
     worker_lease: Option<WorkerLease<'static>>,
@@ -694,6 +697,7 @@ impl Clone for ObscuraBridge {
             server_port: self.server_port,
             owns_port: self.owns_port,
             server_process: std::sync::Mutex::new(None), // Don't clone the child process
+            server_process_group: None,
             worker_lease: None,
             cdp_pool: self.cdp_pool.clone(),
         }
@@ -730,6 +734,7 @@ impl ObscuraBridge {
             server_port: 9222,
             owns_port: false,
             server_process: std::sync::Mutex::new(None),
+            server_process_group: None,
             worker_lease: None,
             cdp_pool: None,
         }
@@ -742,6 +747,7 @@ impl ObscuraBridge {
             server_port: 9222,
             owns_port: false,
             server_process: std::sync::Mutex::new(None),
+            server_process_group: None,
             worker_lease: None,
             cdp_pool: None,
         }
@@ -771,6 +777,7 @@ impl ObscuraBridge {
             server_port: self.server_port,
             owns_port: self.owns_port,
             server_process: std::sync::Mutex::new(None),
+            server_process_group: None,
             worker_lease: None,
             cdp_pool: self.cdp_pool.clone(),
         }
@@ -1600,6 +1607,7 @@ impl ObscuraBridge {
         let child = cmd
             .spawn()
             .map_err(|e| format!("Failed to start obscura serve: {e}"))?;
+        self.server_process_group = child.id();
 
         *self
             .server_process
@@ -1704,6 +1712,24 @@ impl ObscuraBridge {
         }
     }
 
+    /// Whether the server process owned by this bridge is still running.
+    ///
+    /// # Errors
+    /// Returns an error if the operating system cannot report the child status.
+    pub fn server_is_running(&self) -> Result<bool, String> {
+        let mut guard = self
+            .server_process
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match guard.as_mut() {
+            Some(child) => child
+                .try_wait()
+                .map(|status| status.is_none())
+                .map_err(|error| format!("failed to poll obscura serve: {error}")),
+            None => Ok(false),
+        }
+    }
+
     fn exited_during_startup(&self, status: std::process::ExitStatus) -> String {
         format!(
             "obscura serve exited during startup with {status} (port {})",
@@ -1720,15 +1746,17 @@ impl ObscuraBridge {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
+        #[cfg(unix)]
+        if let Some(process_group) = self.server_process_group.take() {
+            kill_process_group(process_group);
+        }
         if let Some(mut child) = child {
-            // Workers share the parent's process group: stop them too.
-            #[cfg(unix)]
-            kill_process_group(&child);
             let _ = child.kill().await;
             info!("Obscura CDP server stopped");
         }
         // Its workers are gone: give their share of the budget back.
         self.worker_lease = None;
+        self.cdp_pool = None;
     }
 
     /// Get the browser-level WebSocket URL from /json/version
@@ -4153,8 +4181,8 @@ impl ObscuraBridge {
 /// workers it forked). The server is spawned with `process_group(0)`, so the
 /// group id equals the parent's pid.
 #[cfg(unix)]
-fn kill_process_group(child: &Child) {
-    if let Some(pid) = child.id().and_then(|p| i32::try_from(p).ok()) {
+fn kill_process_group(process_group: u32) {
+    if let Ok(pid) = i32::try_from(process_group) {
         // SAFETY: plain kill(2) on the group we created with process_group(0).
         unsafe {
             libc::kill(-pid, libc::SIGKILL);
@@ -4164,10 +4192,16 @@ fn kill_process_group(child: &Child) {
 
 impl Drop for ObscuraBridge {
     fn drop(&mut self) {
-        if let Some(mut child) = self.server_process.lock().unwrap().take() {
-            // Kill the whole process group (parent + workers), not just the parent.
-            #[cfg(unix)]
-            kill_process_group(&child);
+        #[cfg(unix)]
+        if let Some(process_group) = self.server_process_group.take() {
+            kill_process_group(process_group);
+        }
+        if let Some(mut child) = self
+            .server_process
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
             let _ = child.start_kill();
         }
     }
@@ -5147,9 +5181,11 @@ mod tests {
 
     /// Same guarantee through the public async API.
     #[cfg(target_os = "linux")]
-    #[ignore = "needs the pinned obscura binary"]
     #[tokio::test]
     async fn stop_server_stops_server_and_worker_processes() {
+        if !rgaa_test_corpus::e2e::enabled("stop_server_stops_server_and_worker_processes") {
+            return;
+        }
         let mut bridge = ObscuraBridge::new()
             .with_ephemeral_port()
             .expect("free CDP port");

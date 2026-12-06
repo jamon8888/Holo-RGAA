@@ -155,11 +155,19 @@ impl From<rgaa_obscura::GuidedRunResult> for GuidedTestResponse {
     }
 }
 
+/// Public IGT status exposed by the MCP transport.
+///
+/// This enum is `#[non_exhaustive]`: downstream exhaustive matches need a
+/// wildcard arm. `NotExecutable` is a new variant, so this is a breaking Rust
+/// API change recorded as version 0.2.0 in `SPEC.md`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum IgtStatus {
     Complete,
     Incomplete,
+    /// Focus did not move after Tab, so the keyboard test could not run.
+    NotExecutable,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -192,11 +200,21 @@ pub struct IgtResultsDto {
 
 impl From<rgaa_obscura::IgtResult> for IgtResultDto {
     fn from(result: rgaa_obscura::IgtResult) -> Self {
+        let status = match result.status.as_str() {
+            "complete" => IgtStatus::Complete,
+            "not_executable" => IgtStatus::NotExecutable,
+            "incomplete" => IgtStatus::Incomplete,
+            _ => IgtStatus::Incomplete,
+        };
+
+        Self::from_status(result, status)
+    }
+}
+
+impl IgtResultDto {
+    fn from_status(result: rgaa_obscura::IgtResult, status: IgtStatus) -> Self {
         Self {
-            status: match result.status.as_str() {
-                "complete" => IgtStatus::Complete,
-                _ => IgtStatus::Incomplete,
-            },
+            status,
             issues: result
                 .issues
                 .into_iter()
@@ -219,6 +237,25 @@ impl From<rgaa_obscura::IgtResult> for IgtResultDto {
             terminated_reason: result.terminated_reason.map(Into::into),
         }
     }
+
+    /// Converts an Obscura keyboard result while validating its public status.
+    ///
+    /// # Errors
+    /// Returns `RgaaError::InvalidStatus` when the result contains an unknown status.
+    #[must_use = "handle unknown IGT statuses before using the DTO"]
+    pub fn try_from_result(result: rgaa_obscura::IgtResult) -> rgaa_core::Result<Self> {
+        let status = match result.status.as_str() {
+            "complete" => IgtStatus::Complete,
+            "incomplete" => IgtStatus::Incomplete,
+            "not_executable" => IgtStatus::NotExecutable,
+            unknown => {
+                return Err(rgaa_core::RgaaError::InvalidStatus(format!(
+                    "unknown IGT status: {unknown}"
+                )))
+            }
+        };
+        Ok(Self::from_status(result, status))
+    }
 }
 
 impl From<rgaa_obscura::IgtResults> for IgtResultsDto {
@@ -226,5 +263,69 @@ impl From<rgaa_obscura::IgtResults> for IgtResultsDto {
         Self {
             keyboard: results.keyboard.into(),
         }
+    }
+}
+
+impl IgtResultsDto {
+    pub(crate) fn from_legacy(results: rgaa_obscura::IgtResults) -> Self {
+        results.into()
+    }
+
+    /// Converts an Obscura IGT result while validating each public status.
+    ///
+    /// # Errors
+    /// Returns `RgaaError::InvalidStatus` when any result contains an unknown status.
+    #[must_use = "handle unknown IGT statuses before using the DTO"]
+    pub fn try_from_results(results: rgaa_obscura::IgtResults) -> rgaa_core::Result<Self> {
+        Ok(Self {
+            keyboard: IgtResultDto::try_from_result(results.keyboard)?,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn not_executable_status_survives_mcp_conversion() {
+        let result = IgtResultDto::try_from_result(rgaa_obscura::IgtResult {
+            status: "not_executable".into(),
+            issues: vec![],
+            igt_elements: vec![],
+            terminated_reason: None,
+        })
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(result).unwrap()["status"],
+            "not_executable"
+        );
+    }
+
+    #[test]
+    fn unknown_status_is_rejected_during_mcp_conversion() {
+        let result = IgtResultDto::try_from_result(rgaa_obscura::IgtResult {
+            status: "future_status".into(),
+            issues: vec![],
+            igt_elements: vec![],
+            terminated_reason: None,
+        });
+
+        assert!(matches!(
+            result.unwrap_err(),
+            rgaa_core::RgaaError::InvalidStatus(message) if message == "unknown IGT status: future_status"
+        ));
+    }
+
+    #[test]
+    fn historical_from_conversions_remain_available() {
+        let result = rgaa_obscura::IgtResult {
+            status: "future_status".into(),
+            issues: vec![],
+            igt_elements: vec![],
+            terminated_reason: None,
+        };
+        let dto: IgtResultDto = result.into();
+        assert_eq!(dto.status, IgtStatus::Incomplete);
     }
 }

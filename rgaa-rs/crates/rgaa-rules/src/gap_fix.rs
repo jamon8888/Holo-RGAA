@@ -704,12 +704,26 @@ impl GapFixRules {
         issue_rules: &[String],
         elements_observed: usize,
     ) -> HashMap<String, CriterionResult> {
+        let not_executable = status == "not_executable";
+        let focus_unobserved = issue_rules.iter().any(|rule| {
+            matches!(
+                rule.as_str(),
+                "keyboard-focus-observation-failed"
+                    | "keyboard-tab-dispatch-failed"
+                    | "keyboard-focus-lost"
+            )
+        });
         let trapped = issue_rules.iter().any(|rule| rule == "keyboard-trap");
+        let no_observation = focus_unobserved && elements_observed == 0;
         let complete = status == "complete";
         let reason = if trapped {
             "Obscura detected that keyboard focus repeated on one element"
+        } else if not_executable {
+            "Keyboard testing is not executable under Obscura; see #29"
         } else if complete {
             "No trap was observed in the bounded Tab traversal; other page states still need review"
+        } else if focus_unobserved {
+            "Obscura keyboard observation was incomplete; criterion 12.9 was not fully tested"
         } else {
             "The keyboard traversal was incomplete; inspect focus order and possible traps manually"
         };
@@ -724,8 +738,21 @@ impl GapFixRules {
         [
             (
                 "12.8",
-                CriterionStatus::NeedsReview,
-                format!("Obscura observed {elements_observed} keyboard-focusable element(s); compare the actual focus sequence with visual/reading order"),
+                if not_executable || no_observation {
+                    CriterionStatus::NotTested
+                } else {
+                    CriterionStatus::NeedsReview
+                },
+                if not_executable {
+                    "Keyboard testing is not executable under Obscura; see #29".to_string()
+                } else if no_observation {
+                    "Obscura could not read the focused element; no keyboard observation was made"
+                        .to_string()
+                } else if focus_unobserved {
+                    format!("Obscura observed {elements_observed} keyboard-focusable element(s) before focus observation failed; inspect the partial traversal manually")
+                } else {
+                    format!("Obscura observed {elements_observed} keyboard-focusable element(s); compare the actual focus sequence with visual/reading order")
+                },
             ),
             ("12.9", status_12_9, reason.to_string()),
         ]
@@ -864,6 +891,86 @@ mod tests {
             .as_deref()
             .unwrap_or_default()
             .contains("4"));
+
+        let not_executable = GapFixRules::parse_keyboard_observation("not_executable", &[], 0);
+        assert_eq!(not_executable["12.8"].status, CriterionStatus::NotTested);
+        assert_eq!(not_executable["12.9"].status, CriterionStatus::NotTested);
+        assert!(not_executable["12.8"]
+            .justification
+            .as_deref()
+            .unwrap_or_default()
+            .contains("not executable under Obscura; see #29"));
+        assert!(not_executable["12.9"]
+            .justification
+            .as_deref()
+            .unwrap_or_default()
+            .contains("not executable under Obscura; see #29"));
+    }
+
+    #[test]
+    fn failed_initial_focus_read_is_not_reported_as_zero_observed_elements() {
+        let failed = GapFixRules::parse_keyboard_observation(
+            "incomplete",
+            &["keyboard-focus-observation-failed".to_string()],
+            0,
+        );
+
+        assert_eq!(failed["12.8"].status, CriterionStatus::NotTested);
+        assert_eq!(failed["12.9"].status, CriterionStatus::NotTested);
+        assert!(failed["12.8"]
+            .justification
+            .as_deref()
+            .unwrap_or_default()
+            .contains("no keyboard observation was made"));
+    }
+
+    #[test]
+    fn rejected_tab_dispatch_is_not_reported_as_a_keyboard_observation() {
+        let result = GapFixRules::parse_keyboard_observation(
+            "incomplete",
+            &["keyboard-tab-dispatch-failed".to_string()],
+            0,
+        );
+        assert_eq!(result["12.8"].status, CriterionStatus::NotTested);
+        assert_eq!(result["12.9"].status, CriterionStatus::NotTested);
+    }
+
+    #[test]
+    fn focus_loss_before_any_observation_is_not_reported_as_review() {
+        let result = GapFixRules::parse_keyboard_observation(
+            "incomplete",
+            &["keyboard-focus-lost".to_string()],
+            0,
+        );
+        assert_eq!(result["12.8"].status, CriterionStatus::NotTested);
+        assert_eq!(result["12.9"].status, CriterionStatus::NotTested);
+        assert!(result["12.8"]
+            .justification
+            .as_deref()
+            .unwrap_or_default()
+            .contains("no keyboard observation was made"));
+
+        let partial = GapFixRules::parse_keyboard_observation(
+            "incomplete",
+            &["keyboard-focus-lost".to_string()],
+            2,
+        );
+        assert_eq!(partial["12.8"].status, CriterionStatus::NeedsReview);
+    }
+
+    #[test]
+    fn partial_keyboard_observation_does_not_claim_that_nothing_was_observed() {
+        let result = GapFixRules::parse_keyboard_observation(
+            "incomplete",
+            &["keyboard-focus-observation-failed".to_string()],
+            2,
+        );
+        assert_eq!(result["12.8"].status, CriterionStatus::NeedsReview);
+        assert!(result["12.8"]
+            .justification
+            .as_deref()
+            .unwrap_or_default()
+            .contains("observed 2"));
     }
 
     /// A snapshot inventory must not restore the old reflow verdict based on

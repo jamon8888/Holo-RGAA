@@ -499,6 +499,9 @@ pub struct AnalyzeResponseFlat {
 }
 
 impl AnalyzeResponse {
+    /// Convert an analysis result using the original infallible public API.
+    ///
+    /// Unknown IGT statuses retain the historical incomplete fallback.
     pub fn from_result(result: rgaa_obscura::AnalyzePageResult) -> Self {
         let flat = AnalyzeResponseFlat {
             url: result.url.clone(),
@@ -514,7 +517,7 @@ impl AnalyzeResponse {
                 url: result.url,
                 data: NestedData {
                     axe: flat.findings,
-                    igt: igt.into(),
+                    igt: IgtResultsDto::from_legacy(igt),
                 },
                 evidence: flat.evidence,
                 errors: flat.errors,
@@ -523,6 +526,35 @@ impl AnalyzeResponse {
                 obscura_version: flat.obscura_version,
             }),
             None => Self::Flat(flat),
+        }
+    }
+
+    /// Fallible conversion for transports that must reject unknown IGT statuses.
+    #[must_use = "handle an unknown IGT status before returning the MCP response"]
+    pub fn try_from_result(result: rgaa_obscura::AnalyzePageResult) -> rgaa_core::Result<Self> {
+        let flat = AnalyzeResponseFlat {
+            url: result.url.clone(),
+            findings: result.findings.into_iter().map(Into::into).collect(),
+            evidence: result.evidence.into_iter().map(Into::into).collect(),
+            errors: result.errors.into_iter().map(Into::into).collect(),
+            completed: result.completed,
+            duration_ms: result.duration_ms,
+            obscura_version: result.obscura_version,
+        };
+        match result.igt {
+            Some(igt) => Ok(Self::Nested(NestedAnalyzeResponse {
+                url: result.url,
+                data: NestedData {
+                    axe: flat.findings,
+                    igt: IgtResultsDto::try_from_results(igt)?,
+                },
+                evidence: flat.evidence,
+                errors: flat.errors,
+                completed: flat.completed,
+                duration_ms: flat.duration_ms,
+                obscura_version: flat.obscura_version,
+            })),
+            None => Ok(Self::Flat(flat)),
         }
     }
 }

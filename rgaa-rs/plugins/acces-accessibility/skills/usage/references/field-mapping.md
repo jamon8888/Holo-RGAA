@@ -44,10 +44,12 @@ any of the traps below can even apply.
 **`analyze.findings[].html` → `remediate.issues[].element_html` — does not work.**
 See trap 1.
 
-**`audit_url.audit_id` → `get_audit_result.audit_id` — inert.** The server wires
-a no-op storage service whose lookup returns nothing unconditionally. Nothing in
-`rgaa-mcp` persists an audit, so this is always empty. Do not build a flow that
-depends on retrieving an audit later; keep what `audit_url` returned.
+**`audit_url.audit_id` → `get_audit_result.audit_id` — only when `stored` is
+`true`.** `audit_url` saves the full result in the local audit database
+(`~/.rgaa/audits.db`, shared with the TUI and `rgaa history`) and reports it:
+`stored: true` means `get_audit_result` returns it by that id; `stored: false`
+comes with `storage_error` saying why, and then the id leads nowhere — keep
+what `audit_url` returned.
 
 **`source_map` maps on literals, and says so.** Each mapped finding carries
 `confidence` (`high`/`medium`) and `matched_on` naming the literal it matched —

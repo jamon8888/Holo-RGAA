@@ -115,6 +115,11 @@ pub struct AuditUrlResult {
     /// URLs of pages that were crawled and can be analyzed in detail with the `analyze` tool.
     /// Use these URLs with `analyze` to get per-criterion findings with evidence.
     pub sampled_page_urls: Vec<String>,
+    /// `true` when the full result was saved and `get_audit_result` can read
+    /// it back by `audit_id`.
+    pub stored: bool,
+    /// Why the result was not saved; `null` when `stored` is `true`.
+    pub storage_error: Option<String>,
 }
 
 impl From<rgaa_core::AuditResult> for AuditUrlResult {
@@ -128,6 +133,8 @@ impl From<rgaa_core::AuditResult> for AuditUrlResult {
             audit_type_label: result.audit_type.label().to_owned(),
             audit_notice: result.audit_type.partial_notice().map(str::to_owned),
             sampled_page_urls,
+            stored: false,
+            storage_error: None,
         }
     }
 }

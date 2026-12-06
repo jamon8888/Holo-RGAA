@@ -8459,6 +8459,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rgaa-local-store"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "dirs",
+ "rgaa-core",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "rgaa-mcp"
 version = "0.2.0"
 dependencies = [
@@ -8479,6 +8495,7 @@ dependencies = [
  "rgaa-leviers",
  "rgaa-license",
  "rgaa-linter",
+ "rgaa-local-store",
  "rgaa-obscura",
  "rgaa-opportunites",
  "rgaa-orchestrator",
@@ -8488,6 +8505,7 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -8726,12 +8744,12 @@ dependencies = [
  "rgaa-core",
  "rgaa-holo",
  "rgaa-license",
+ "rgaa-local-store",
  "rgaa-mcp-http",
  "rgaa-obscura",
  "rgaa-orchestrator",
  "rgaa-spider",
  "rgaa-storage",
- "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
@@ -8739,7 +8757,6 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "uuid",
  "winapi",
 ]
 

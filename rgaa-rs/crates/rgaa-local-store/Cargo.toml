@@ -1,0 +1,20 @@
+[package]
+description = "Local (SQLite) audit store shared by the TUI, CLI and MCP servers (ADR 0009, Mode Local)"
+license = "MIT"
+name = "rgaa-local-store"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+rgaa-core = { path = "../rgaa-core" }
+rusqlite = { version = "0.41", features = ["bundled"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+thiserror = { workspace = true }
+tracing = "0.1"
+dirs = "6"
+uuid = { version = "1.0", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"

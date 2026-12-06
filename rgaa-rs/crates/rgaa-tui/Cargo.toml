@@ -16,6 +16,7 @@ rgaa-orchestrator = { path = "../rgaa-orchestrator" }
 rgaa-agent = { path = "../rgaa-agent" }
 rgaa-holo = { path = "../rgaa-holo" }
 rgaa-storage = { path = "../rgaa-storage" }
+rgaa-local-store = { path = "../rgaa-local-store" }
 rgaa-obscura = { path = "../rgaa-obscura" }
 rgaa-spider = { path = "../rgaa-spider" }
 rgaa-mcp-http = { path = "../rgaa-mcp-http" }
@@ -24,7 +25,6 @@ rgaa-license = { path = "../rgaa-license", default-features = false }
 
 clap = { workspace = true }
 tokio = { workspace = true }
-rusqlite = { version = "0.41", features = ["bundled"] }
 keyring = "3"
 ratatui = "0.28"
 thiserror = { workspace = true }
@@ -36,7 +36,6 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = { workspace = true }
 dirs = "6"
 reqwest = { version = "0.12", features = ["json"] }
-uuid = { version = "1.0", features = ["v4"] }
 
 [dev-dependencies]
 tempfile = "3"

@@ -764,7 +764,7 @@ pub fn default_tool_server() -> ToolServer {
         Arc::new(rgaa_mcp::RemediationServiceImpl::default()),
         Arc::new(rgaa_mcp::ObscuraGuidedService::new(Arc::clone(&bridge))),
         Arc::new(rgaa_mcp::OrchestrationService::new()),
-        Arc::new(rgaa_mcp::NoOpStorageService),
+        Arc::new(rgaa_mcp::LocalAuditStorage::from_home()),
         Arc::new(rgaa_mcp::RegistryAnalysisService::with_bridge(bridge)),
     )
 }

@@ -512,7 +512,16 @@ pub trait AuditOrchestrationService: Send + Sync {
     >;
 }
 
+/// Persistence behind `audit_url` and `get_audit_result` (ADR 0009).
 pub trait AuditStorageService: Send + Sync {
+    /// Stores a finished audit under its own `audit_id`. An `Err` is reported
+    /// to the caller as `stored: false` with the message as `storage_error`;
+    /// it never fails the audit itself.
+    fn save_audit<'a>(
+        &'a self,
+        audit: &'a rgaa_core::AuditResult,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>>;
+
     fn get_audit(
         &self,
         audit_id: &str,
@@ -948,9 +957,17 @@ impl AuditOrchestrationService for OrchestrationService {
     }
 }
 
+/// No backend: nothing is stored, and `audit_url` says so (`stored: false`).
 pub struct NoOpStorageService;
 
 impl AuditStorageService for NoOpStorageService {
+    fn save_audit<'a>(
+        &'a self,
+        _audit: &'a rgaa_core::AuditResult,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+        Box::pin(async { Err("no audit storage is configured for this server".to_owned()) })
+    }
+
     fn get_audit(
         &self,
         _audit_id: &str,
@@ -962,6 +979,76 @@ impl AuditStorageService for NoOpStorageService {
         >,
     > {
         Box::pin(async move { Ok(None) })
+    }
+}
+
+/// Mode Local (ADR 0009): the SQLite database the TUI and `rgaa history`
+/// already use, so an audit run from an agent shows up there too.
+pub struct LocalAuditStorage {
+    db_path: Result<std::path::PathBuf, String>,
+}
+
+impl LocalAuditStorage {
+    pub fn new(db_path: std::path::PathBuf) -> Self {
+        Self {
+            db_path: Ok(db_path),
+        }
+    }
+
+    /// `~/.rgaa/audits.db`. A missing home directory is not fatal at startup:
+    /// every save then reports it as `storage_error`.
+    pub fn from_home() -> Self {
+        Self {
+            db_path: rgaa_local_store::default_db_path().map_err(|e| e.to_string()),
+        }
+    }
+
+    /// SQLite is blocking: each call opens its own connection off the
+    /// async workers.
+    async fn with_store<T: Send + 'static>(
+        &self,
+        op: impl FnOnce(&rgaa_local_store::Storage) -> Result<T, rgaa_local_store::StorageError>
+            + Send
+            + 'static,
+    ) -> Result<T, String> {
+        let path = self.db_path.clone()?;
+        tokio::task::spawn_blocking(move || {
+            let store = rgaa_local_store::Storage::new(&path)?;
+            op(&store)
+        })
+        .await
+        .map_err(|e| format!("local audit storage task failed: {e}"))?
+        .map_err(|e| format!("local audit storage: {e}"))
+    }
+}
+
+impl AuditStorageService for LocalAuditStorage {
+    fn save_audit<'a>(
+        &'a self,
+        audit: &'a rgaa_core::AuditResult,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+        let audit = audit.clone();
+        Box::pin(async move {
+            self.with_store(move |store| store.save_audit(&audit).map(|_| ()))
+                .await
+        })
+    }
+
+    fn get_audit(
+        &self,
+        audit_id: &str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Option<rgaa_core::AuditResult>, String>>
+                + Send
+                + '_,
+        >,
+    > {
+        let audit_id = audit_id.to_owned();
+        Box::pin(async move {
+            self.with_store(move |store| store.get_audit(&audit_id))
+                .await
+        })
     }
 }
 
@@ -1326,7 +1413,7 @@ macro_rules! tool_router_impl {
 
                 #[tool(
                     name = "audit_url",
-                    description = "Run an RGAA audit on a URL using the orchestrator pipeline. `audit_type` selects the scope: rapide (25 criteria), complementaire (50) or complet (106, the default). `timeout_ms` sets the maximum duration for crawling and auditing (positive integer; default: 600000 ms / 10 minutes). Only in-scope criteria are evaluated — a rapide audit makes no LLM call for the other 81. Returns a summary (audit_type, taux_global, etat_conformite) and sampled_page_urls. A rapide audit never yields a conformity declaration. IMPORTANT: This returns a summary only — for per-criterion details with evidence, use the `analyze` tool on URLs from sampled_page_urls."
+                    description = "Run an RGAA audit on a URL using the orchestrator pipeline. `audit_type` selects the scope: rapide (25 criteria), complementaire (50) or complet (106, the default). `timeout_ms` sets the maximum duration for crawling and auditing (positive integer; default: 600000 ms / 10 minutes). Only in-scope criteria are evaluated — a rapide audit makes no LLM call for the other 81. Returns a summary (audit_id, audit_type, taux_global, etat_conformite), sampled_page_urls, and `stored`: when true the full result can be read back with `get_audit_result` using `audit_id`; when false, `storage_error` says why it was not saved. A rapide audit never yields a conformity declaration. IMPORTANT: This returns a summary only — for per-criterion details with evidence, use the `analyze` tool on URLs from sampled_page_urls."
                 )]
                 pub async fn audit_url(
                     &self,
@@ -1344,14 +1431,21 @@ macro_rules! tool_router_impl {
                     )
                         .await
                         .map_err(|e| McpFailure::execution(e).into_error_data())?;
-                    Ok(rmcp::handler::server::wrapper::Json(AuditUrlResult::from(
-                        result,
-                    )))
+                    // A failed save keeps the result in this response and says why
+                    // the id is not relisible (ADR 0009, NF-U3).
+                    let storage_error = self.storage_service.save_audit(&result).await.err();
+                    if let Some(error) = &storage_error {
+                        tracing::warn!(audit_id = %result.audit_id, error = %error, "audit not stored");
+                    }
+                    let mut summary = AuditUrlResult::from(result);
+                    summary.stored = storage_error.is_none();
+                    summary.storage_error = storage_error;
+                    Ok(rmcp::handler::server::wrapper::Json(summary))
                 }
 
                 #[tool(
                     name = "get_audit_result",
-                    description = "Retrieve a previously run audit by its ID."
+                    description = "Retrieve a previously run audit by the `audit_id` that `audit_url` returned with `stored: true`. Returns null when no audit with that ID is stored."
                 )]
                 pub async fn get_audit_result(
                     &self,

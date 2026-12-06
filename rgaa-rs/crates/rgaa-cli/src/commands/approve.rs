@@ -29,6 +29,24 @@ fn parse_whoami_sid(output: &str) -> Option<&str> {
     None
 }
 
+#[cfg(any(windows, test))]
+fn system_directory_length(length: u32, capacity: usize) -> Result<usize, CliError> {
+    let length = length as usize;
+    if length == 0 {
+        return Err(CliError::execution(format!(
+            "could not locate Windows system directory: {}",
+            std::io::Error::last_os_error()
+        )));
+    }
+    // A short buffer is not an API failure: the last OS error is unrelated.
+    if length >= capacity {
+        return Err(CliError::execution(format!(
+            "Windows system directory buffer too small (returned length {length}, capacity {capacity})"
+        )));
+    }
+    Ok(length)
+}
+
 #[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -42,14 +60,9 @@ fn windows_system_directory() -> Result<PathBuf, CliError> {
     let mut buffer = vec![0u16; 32_768];
     // SAFETY: the API writes at most `buffer.len()` UTF-16 units into this live writable buffer.
     let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
-    if length == 0 || length as usize >= buffer.len() {
-        return Err(CliError::execution(format!(
-            "could not locate Windows system directory: {}",
-            std::io::Error::last_os_error()
-        )));
-    }
+    let length = system_directory_length(length, buffer.len())?;
     Ok(PathBuf::from(std::ffi::OsString::from_wide(
-        &buffer[..length as usize],
+        &buffer[..length],
     )))
 }
 
@@ -316,6 +329,19 @@ mod tests {
             Some("S-1-5-21-42")
         );
         assert_eq!(parse_whoami_sid("\"User\",\"not-a-sid\""), None);
+    }
+
+    #[test]
+    fn separates_a_short_system_directory_buffer_from_an_api_failure() {
+        assert_eq!(system_directory_length(19, 20).unwrap(), 19);
+        for length in [20, 21] {
+            assert_eq!(
+                system_directory_length(length, 20).unwrap_err().to_string(),
+                format!("Windows system directory buffer too small (returned length {length}, capacity 20)")
+            );
+        }
+        let failure = system_directory_length(0, 20).unwrap_err().to_string();
+        assert!(failure.starts_with("could not locate Windows system directory: "));
     }
 
     #[cfg(windows)]

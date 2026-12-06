@@ -6,8 +6,6 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::net::TcpStream;
 use tokio::process::{Child, Command};
-use tokio::sync::mpsc;
-use tokio::sync::Semaphore;
 use tokio::time::{timeout, Instant};
 use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, WebSocketStream};
 use tracing::{info, warn};
@@ -303,6 +301,8 @@ const READINESS_PROBE_TIMEOUT_MS: u64 = 500;
 /// How long a freshly answered probe waits before confirming the child we spawned
 /// is still alive. A child that lost the port bind exits well inside this.
 const OWNERSHIP_SETTLE_MS: u64 = 150;
+/// Wait at most 30 seconds for another bridge to stop and return its lease before failing startup.
+const WORKER_BUDGET_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// How many ephemeral ports `start_server` tries before giving up. Each retry
 /// follows a port lost to another process between allocation and `obscura
@@ -331,7 +331,9 @@ impl<'a> WorkerLease<'a> {
         let mut count = in_use
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let workers = budget.saturating_sub(*count);
+        // Reserve at most half the process budget for a bridge so one long-lived
+        // MCP bridge cannot starve the separate bridge used by audit_url.
+        let workers = budget.saturating_sub(*count).min(budget.div_ceil(2));
         if workers == 0 {
             return None;
         }
@@ -705,12 +707,13 @@ impl Default for ObscuraBridge {
 }
 
 /// Resolves the `--workers` count for `obscura serve`: `env_val` parsed as a
-/// positive integer if present, else one worker per CPU.
+/// positive integer if present, else one worker per CPU (minimum two so a
+/// single-CPU process can run both its MCP and audit bridges).
 fn resolve_workers(env_val: Option<&str>, cpu_count: usize) -> usize {
     env_val
         .and_then(|v| v.parse::<usize>().ok())
         .filter(|w| *w > 0)
-        .unwrap_or(cpu_count)
+        .unwrap_or(cpu_count.max(2))
 }
 
 /// True when `OBSCURA_VERBOSE=1` was requested — drops `--quiet` and stops
@@ -1528,15 +1531,23 @@ impl ObscuraBridge {
         // is the budget for the whole process, not for each server: every
         // bridge on its own port starts its own server, and overlapping batches
         // must not multiply it. A server started while others run gets what is
-        // left of it. Report saturation immediately because a long-lived MCP
-        // server may hold its workers for the lifetime of the process.
+        // left of it, with at most half reserved per bridge. If all shares are
+        // occupied, wait briefly for a bridge to stop rather than failing at once.
         let cpu_count = std::thread::available_parallelism().map_or(1, |n| n.get());
         let budget = resolve_workers(std::env::var("OBSCURA_WORKERS").ok().as_deref(), cpu_count);
-        let lease = WorkerLease::acquire(&WORKERS_IN_USE, budget).ok_or_else(|| {
-            StartFailure::Fatal(format!(
-                "obscura worker budget exhausted ({budget} workers); retry after a running server stops"
-            ))
-        })?;
+        let started_waiting = std::time::Instant::now();
+        let lease = loop {
+            if let Some(lease) = WorkerLease::acquire(&WORKERS_IN_USE, budget) {
+                break lease;
+            }
+            if started_waiting.elapsed() >= WORKER_BUDGET_WAIT {
+                return Err(StartFailure::Fatal(format!(
+                    "obscura worker budget exhausted ({budget} workers) after waiting {} seconds",
+                    WORKER_BUDGET_WAIT.as_secs()
+                )));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        };
         let workers = lease.workers;
 
         // Silenced by default (`--quiet` + null stdio) defeated RUST_LOG/verbose
@@ -2446,28 +2457,19 @@ impl ObscuraBridge {
 
         // Fetch axe-core once for the whole batch.
         let axe_source = self.fetch_axe_source().await?;
-        let sem = Arc::new(Semaphore::new(concurrency));
-
-        let (tx, mut rx) = mpsc::channel(urls.len());
-
-        for url in urls {
-            let tx = tx.clone();
+        let url_count = urls.len();
+        let mut audits = futures_util::stream::iter(urls.into_iter().map(|url| {
             let axe = axe_source.clone();
-            let sem = Arc::clone(&sem);
             let this = self.clone();
-
-            tokio::spawn(async move {
-                let _permit = sem.acquire().await.expect("semaphore closed unexpectedly");
-
+            async move {
                 let result = this.run_axe_with_script(&url, &axe).await;
-                let _ = tx.send((url, result)).await;
-            });
-        }
+                (url, result)
+            }
+        }))
+        .buffer_unordered(concurrency);
 
-        drop(tx);
-
-        let mut results = HashMap::new();
-        while let Some((url, result)) = rx.recv().await {
+        let mut results = HashMap::with_capacity(url_count);
+        while let Some((url, result)) = audits.next().await {
             match result {
                 Ok(violations) => {
                     results.insert(url, violations);
@@ -2514,6 +2516,7 @@ impl ObscuraBridge {
                 .arg("--timeout")
                 .arg("60")
                 .arg("--quiet")
+                .kill_on_drop(true)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .output()
@@ -2591,6 +2594,7 @@ impl ObscuraBridge {
                 .arg("--timeout")
                 .arg("60")
                 .arg("--quiet")
+                .kill_on_drop(true)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .output()
@@ -4240,6 +4244,11 @@ mod tests {
     }
 
     #[test]
+    fn resolve_workers_defaults_to_two_for_a_single_cpu() {
+        assert_eq!(resolve_workers(None, 1), 2);
+    }
+
+    #[test]
     fn resolve_workers_honors_explicit_override() {
         assert_eq!(resolve_workers(Some("3"), 8), 3);
     }
@@ -4425,16 +4434,18 @@ mod tests {
     }
 
     #[test]
-    fn worker_budget_rejects_startup_until_capacity_is_released() {
+    fn two_bridges_share_the_worker_budget() {
         let in_use = std::sync::Mutex::new(0);
-        let first = WorkerLease::acquire(&in_use, 8).unwrap();
-        assert_eq!(first.workers, 8);
-        assert!(WorkerLease::acquire(&in_use, 8).is_none());
-        assert!(WorkerLease::acquire(&in_use, 6).is_none());
+        let first = WorkerLease::acquire(&in_use, 12).unwrap();
+        assert_eq!(first.workers, 6);
+        let second = WorkerLease::acquire(&in_use, 12)
+            .expect("a second bridge must receive its bounded share");
+        assert_eq!(second.workers, 6);
+        assert_eq!(*in_use.lock().unwrap(), 12);
 
+        drop(second);
         drop(first);
-        let next = WorkerLease::acquire(&in_use, 8).unwrap();
-        assert_eq!(next.workers, 8);
+        assert_eq!(*in_use.lock().unwrap(), 0);
     }
 
     #[test]
@@ -4621,9 +4632,12 @@ mod tests {
     /// Regression: dropping the bridge must stop the server *and* its forked
     /// workers. Killing only the parent used to leave the workers orphaned.
     #[cfg(target_os = "linux")]
-    #[ignore = "needs the pinned obscura binary"]
     #[tokio::test]
     async fn drop_stops_server_and_worker_processes() {
+        if !rgaa_test_corpus::e2e::enabled("drop_stops_server_and_worker_processes") {
+            return;
+        }
+
         fn children_of(pid: u32) -> Vec<u32> {
             std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
                 .unwrap_or_default()

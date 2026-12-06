@@ -161,6 +161,15 @@ mod tests {
     async fn shared_audit_policy_rejects_loopback_before_navigation() {
         assert!(validate_audit_url("http://127.0.0.1:8080/").await.is_err());
         assert!(validate_audit_url("http://[::1]/").await.is_err());
+        for url in [
+            "http://localhost/",
+            "http://metadata/",
+            "http://metadata.google.internal/",
+            "http://example.local/",
+            "http://example.internal/",
+        ] {
+            assert!(validate_audit_url(url).await.is_err(), "{url}");
+        }
     }
 
     #[tokio::test]

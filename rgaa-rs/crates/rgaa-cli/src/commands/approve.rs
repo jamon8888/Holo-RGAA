@@ -1,5 +1,34 @@
 use std::path::PathBuf;
 
+#[cfg(any(windows, test))]
+fn parse_whoami_sid(output: &str) -> Option<&str> {
+    let output = output.trim().strip_prefix('"')?;
+    let bytes = output.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] != b'"' {
+            index += 1;
+        } else if bytes.get(index + 1) == Some(&b'"') {
+            index += 2;
+        } else {
+            if bytes.get(index + 1) != Some(&b',') || bytes.get(index + 2) != Some(&b'"') {
+                return None;
+            }
+            let sid_start = index + 3;
+            let sid_end = output[sid_start..].find('"')? + sid_start;
+            let sid = &output[sid_start..sid_end];
+            let mut parts = sid.strip_prefix("S-")?.split('-');
+            if parts.all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+                && sid_end + 1 == bytes.len()
+            {
+                return Some(sid);
+            }
+            return None;
+        }
+    }
+    None
+}
+
 #[cfg(windows)]
 fn restrict_acl(path: &std::path::Path) -> Result<(), CliError> {
     use std::process::Command;
@@ -17,15 +46,7 @@ fn restrict_acl(path: &std::path::Path) -> Result<(), CliError> {
         return Err(CliError::execution("could not identify current user"));
     }
     let output = String::from_utf8_lossy(&whoami.stdout);
-    let sid = output
-        .split(|character: char| !character.is_ascii_alphanumeric() && character != '-')
-        .find(|field| {
-            field.starts_with("S-")
-                && !field[2..].is_empty()
-                && field[2..]
-                    .chars()
-                    .all(|character| character.is_ascii_digit() || character == '-')
-        })
+    let sid = parse_whoami_sid(&output)
         .ok_or_else(|| CliError::execution("could not read current user SID"))?;
     let reset = Command::new(system32.join("icacls.exe"))
         .arg(path)
@@ -262,6 +283,19 @@ mod tests {
         dir
     }
 
+    #[test]
+    fn parses_the_sid_field_from_whoami_csv() {
+        assert_eq!(
+            parse_whoami_sid("\"DOMAIN\\User, Name\",\"S-1-5-21-42\"\r\n"),
+            Some("S-1-5-21-42")
+        );
+        assert_eq!(
+            parse_whoami_sid("\"DOMAIN\\S-1-5-99\",\"S-1-5-21-42\""),
+            Some("S-1-5-21-42")
+        );
+        assert_eq!(parse_whoami_sid("\"User\",\"not-a-sid\""), None);
+    }
+
     #[cfg(windows)]
     #[test]
     fn restricts_existing_key_and_parent_acls() {
@@ -270,6 +304,41 @@ mod tests {
         std::fs::write(&path, [7u8; 32]).expect("write fixture");
 
         load_key(&path).expect("load key after ACL restriction");
+
+        let system32 =
+            std::path::PathBuf::from(std::env::var_os("SystemRoot").expect("SystemRoot"))
+                .join("System32");
+        let whoami = std::process::Command::new(system32.join("whoami.exe"))
+            .args(["/user", "/fo", "csv", "/nh"])
+            .output()
+            .expect("run whoami");
+        assert!(whoami.status.success());
+        let output = String::from_utf8_lossy(&whoami.stdout);
+        let sid = parse_whoami_sid(&output).expect("parse current user SID");
+        let acl_file = dir.path().join("acl.txt");
+        for target in [dir.path(), path.as_path()] {
+            let saved = std::process::Command::new(system32.join("icacls.exe"))
+                .arg(target)
+                .arg("/save")
+                .arg(&acl_file)
+                .output()
+                .expect("save ACL");
+            assert!(saved.status.success(), "icacls /save failed");
+            let saved = std::fs::read_to_string(&acl_file).expect("read saved ACL");
+            let dacl = saved
+                .lines()
+                .find_map(|line| line.find("D:").map(|index| &line[index + 2..]))
+                .expect("saved ACL has a DACL");
+            assert_eq!(
+                dacl.matches('(').count(),
+                1,
+                "unexpected ACL entries: {dacl}"
+            );
+            assert!(
+                dacl.contains(&format!(";FA;;;{sid})")),
+                "ACL does not grant Full Control to the current SID: {dacl}"
+            );
+        }
     }
 
     #[test]

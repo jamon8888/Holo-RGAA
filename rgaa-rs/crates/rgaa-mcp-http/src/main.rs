@@ -23,7 +23,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?
-        .block_on(run(cli.args))
+        .block_on(run(cli.args))?;
+    Ok(())
 }
 
 async fn run(args: McpServerArgs) -> Result<(), rgaa_mcp_http::ServeError> {

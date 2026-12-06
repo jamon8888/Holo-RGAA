@@ -1,5 +1,5 @@
 use rgaa_mcp::{
-    LazyObscuraBridge, NoOpStorageService, ObscuraAnalyzeService, ObscuraGuidedService,
+    LazyObscuraBridge, LocalAuditStorage, ObscuraAnalyzeService, ObscuraGuidedService,
     OrchestrationService, RegistryAnalysisService, RemediationServiceImpl, ToolServer,
 };
 use rmcp::{transport::io::stdio, ServiceExt};
@@ -31,7 +31,7 @@ async fn main() -> anyhow::Result<()> {
         Arc::new(RemediationServiceImpl::default()),
         Arc::new(ObscuraGuidedService::new(Arc::clone(&bridge))),
         Arc::new(OrchestrationService::new()),
-        Arc::new(NoOpStorageService),
+        Arc::new(LocalAuditStorage::from_home()),
         Arc::new(RegistryAnalysisService::with_bridge(bridge)),
     );
     service.serve(stdio()).await?.waiting().await?;

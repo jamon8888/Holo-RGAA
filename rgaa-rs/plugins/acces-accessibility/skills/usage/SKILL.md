@@ -31,7 +31,7 @@ skill, if installed. The boundary:
 | `verify_fix` | **yes** | no | re-analyse corrected pages and categorise the diff |
 | `igt` | **yes** | no | guided tests |
 | `audit_url` | **yes** | **yes** | crawl + full 106-criteria audit |
-| `get_audit_result` | no | no | projection of a stored audit — **inert**, see below |
+| `get_audit_result` | no | no | reads back an audit `audit_url` stored (`stored: true`) |
 
 **Only `audit_url` spends tokens.** Everything else is free. See
 [cost-control.md](references/cost-control.md).

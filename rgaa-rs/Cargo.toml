@@ -17,6 +17,7 @@ members = [
     "crates/rgaa-holo",
     "crates/rgaa-obscura",
     "crates/rgaa-storage",
+    "crates/rgaa-local-store",
     "crates/rgaa-orchestrator",
     "crates/rgaa-remediation",
     "crates/rgaa-agent",

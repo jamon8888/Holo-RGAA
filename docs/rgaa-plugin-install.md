@@ -55,13 +55,11 @@ claude plugin install rgaa-accessibility@holo-rgaa
 | App | What the installer does | Where |
 |---|---|---|
 | Claude Code (`claude` on `PATH`) | `claude plugin marketplace add` (this checkout, or `jamon8888/Holo-RGAA` under `curl \| bash`), then `claude plugin install rgaa-accessibility@holo-rgaa --scope user`. The plugin's `.mcp.json` starts `rgaa-mcp`; if the plugin cannot install, `rgaa-mcp` alone is registered with `claude mcp add --scope user`. | `~/.claude/` |
-| Claude Desktop (config folder present) | Merges an `rgaa-mcp` entry, with the absolute binary path, into `claude_desktop_config.json`; other servers and settings are kept, and a `.bak-rgaa` copy is written first. Restart Desktop afterwards. | macOS `~/Library/Application Support/Claude/`, Linux `~/.config/Claude/`, Windows `%APPDATA%\Claude\` |
+| Claude Desktop (config folder present) | Merges an `rgaa-mcp` entry, with the absolute binary path, into `claude_desktop_config.json`; other servers and settings are kept. Restart Desktop afterwards. | macOS `~/Library/Application Support/Claude/`, Linux `~/.config/Claude/`, Windows `%APPDATA%\Claude\` |
 
-It also creates `~/.config/rgaa/.env` (mode 0600) from `.env.example` when
-absent. `rgaa-cli`, `rgaa` and `rgaa-mcp` read it after any `.env` in the
-working directory, without overriding variables already set: that is how a
-server Claude Desktop starts, with no project directory, finds its LLM
-provider and key. Put them there.
+It also creates `~/.config/rgaa/.env` (directory mode 0700, file mode 0600)
+from `.env.example` when absent. See [installation.md](../installation.md#configuration-des-secrets)
+for the files read by each binary, their precedence, and key rotation.
 
 Earlier installers symlinked the plugin into `~/.claude/plugins/` and wrote
 `~/.claude/mcp.json`; Claude Code reads neither. The installer now removes the

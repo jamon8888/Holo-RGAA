@@ -14,6 +14,10 @@ AGENTS.local.md
 
 # Local environment / secrets
 .env
+llm.env
+compte.env
+license.toml
+approval.key
 
 # Generated from the server's own schemars output by
 # scripts/generate-ts-types.py. Not committed: `release.yml` regenerates from

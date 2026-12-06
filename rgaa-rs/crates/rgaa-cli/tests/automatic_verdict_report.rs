@@ -303,7 +303,7 @@ fn assert_cli_report_does_not_claim_conformance(audit: &AuditResult) {
     let directory = tempfile::tempdir().expect("temporary report directory");
     let input = directory.path().join("audit-bundle.json");
     let output = directory.path().join("report.html");
-    let mut bundle = AuditBundle::from(audit.clone());
+    let mut bundle = AuditBundle::try_from(audit.clone()).unwrap();
     // The current conversion stores each violation at both bundle and page
     // scope, while validation requires finding IDs to be unique globally.
     // Keep the page-scoped copies that the HTML renderer uses.
@@ -529,8 +529,11 @@ async fn four_page_mock_audit_keeps_predictions_evidence_and_human_review_separa
     assert!(manual_estimate
         .verdict_basis
         .contains(&VerdictBasis::ModelEstimate));
-    let report = rgaa_report::render(&AuditBundle::from(audit.clone()), ReportFormat::Html)
-        .expect("native report should render");
+    let report = rgaa_report::render(
+        &AuditBundle::try_from(audit.clone()).unwrap(),
+        ReportFormat::Html,
+    )
+    .expect("native report should render");
     assert!(report.contains("Couverture des verdicts automatiques"));
     assert!(report.contains(&format!("{:.1}%", audit.automatic_verdict_coverage_percent)));
     assert!(report.contains("estimation"));

@@ -33,12 +33,14 @@ plugins-all = [
 ]
 
 [dependencies]
+anyhow = { workspace = true }
 async-trait = "0.1"
 dotenvy = { workspace = true }
 futures-util = "0.3"
 rgaa-analysis = { path = "../rgaa-analysis", default-features = false }
 rgaa-brief = { path = "../rgaa-brief" }
 rgaa-catalogue = { path = "../rgaa-catalogue" }
+rgaa-leviers = { path = "../rgaa-leviers" }
 rgaa-opportunites = { path = "../rgaa-opportunites" }
 rgaa-plugins = { path = "../rgaa-plugins", default-features = false }
 rgaa-core = { path = "../rgaa-core" }

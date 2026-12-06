@@ -414,15 +414,22 @@ impl RgaaAgent {
                 .build()
         };
 
-        let provenance_tactical = config.provenance(config.model_tactical());
-        let provenance_reasoning = config.provenance(config.model_reasoning());
+        let agent_provenance = |model| {
+            let mut provenance = config.provenance(model);
+            // This agent serves both array and object prompts, so no fixed
+            // response schema is sent on this path.
+            provenance.response_format = ResponseFormat::None.as_str().to_string();
+            provenance
+        };
+        let provenance_tactical = agent_provenance(config.model_tactical());
+        let provenance_reasoning = agent_provenance(config.model_reasoning());
 
         tracing::info!(
             provider = %config.provider,
             base_url = %config.base_url,
             model_tactical = %config.model_tactical(),
             model_reasoning = %config.model_reasoning(),
-            temperature = params.temperature,
+            temperature = ?params.top_p.is_none().then_some(params.temperature),
             max_tokens = params.max_tokens,
             enable_thinking = ?params.enable_thinking,
             tactical_rpm = config.tactical_rpm,

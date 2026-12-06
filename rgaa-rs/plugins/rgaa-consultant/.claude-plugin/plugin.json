@@ -35,6 +35,24 @@
       "title": "Path to the obscura binary",
       "description": "Absolute path to the obscura browser binary, pinned to version 0.2.4. Required by analyze, igt, source_map and verify_fix — that is, by the whole remediation loop. Leave unset if obscura is already on PATH; a blank value here shadows any RGAA_OBSCURA_BIN set in .env. install.sh installs and version-checks it for you.",
       "required": false
+    },
+    "catalogue": {
+      "type": "file",
+      "title": "Catalogue des offres Compte",
+      "description": "Chemin du catalogue TOML validé de l’instance Compte.",
+      "required": false
+    },
+    "leviers": {
+      "type": "file",
+      "title": "Registre des leviers Compte",
+      "description": "Chemin du registre TOML des leviers de l’instance Compte.",
+      "required": false
+    },
+    "regles": {
+      "type": "file",
+      "title": "Règles d’opportunités Compte",
+      "description": "Chemin des règles TOML reliant constats et offres de l’instance Compte.",
+      "required": false
     }
   }
 }

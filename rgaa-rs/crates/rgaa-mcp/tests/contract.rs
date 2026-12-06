@@ -348,6 +348,72 @@ async fn analyze_handler_preserves_invalid_input_code() {
 }
 
 #[tokio::test]
+async fn analyze_handler_rejects_loopback_before_calling_the_service() {
+    let result = test_server()
+        .analyze(Parameters(AnalyzeRequest {
+            url: "http://127.0.0.1:8080/".into(),
+            config: Default::default(),
+            viewport_width: None,
+            viewport_height: None,
+        }))
+        .await;
+    let err = unwrap_err(result, "loopback must be refused");
+    assert_eq!(err.data.as_ref().unwrap()["code"], "POLICY_DENIED");
+}
+
+#[tokio::test]
+async fn analyze_handler_discards_results_from_a_private_final_url() {
+    struct Redirected;
+    impl AnalyzeService for Redirected {
+        fn analyze(
+            &self,
+            request: rgaa_obscura::AnalyzeRequest,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = Result<rgaa_obscura::AnalyzePageResult, McpFailure>,
+                    > + Send
+                    + '_,
+            >,
+        > {
+            Box::pin(async move {
+                Ok(rgaa_obscura::AnalyzePageResult {
+                    url: request.url,
+                    final_url: Some("http://169.254.169.254/latest/meta-data/".into()),
+                    findings: vec![rgaa_core::Finding::new("private-page")],
+                    evidence: Vec::new(),
+                    errors: Vec::new(),
+                    completed: true,
+                    duration_ms: 1,
+                    igt: None,
+                    obscura_version: None,
+                })
+            })
+        }
+    }
+
+    let server = ToolServer::new(
+        Arc::new(Redirected),
+        Arc::new(RemediationServiceImpl::default()),
+        Arc::new(PanickingGuided),
+        Arc::new(OrchestrationService::new()),
+        Arc::new(NoOpStorageService),
+    )
+    .with_license(Arc::new(rgaa_license::LicenseGate::unrestricted()));
+    let result = server
+        .analyze(Parameters(AnalyzeRequest {
+            url: "https://93.184.216.34/".into(),
+            config: Default::default(),
+            viewport_width: None,
+            viewport_height: None,
+        }))
+        .await;
+
+    let err = unwrap_err(result, "private final URL must be denied");
+    assert_eq!(err.data.as_ref().unwrap()["code"], "POLICY_DENIED");
+}
+
+#[tokio::test]
 async fn analyze_handler_distinguishes_execution_failure_and_redacts_secrets() {
     struct Failing;
     impl AnalyzeService for Failing {
@@ -375,7 +441,7 @@ async fn analyze_handler_distinguishes_execution_failure_and_redacts_secrets() {
     .with_license(Arc::new(rgaa_license::LicenseGate::unrestricted()));
     let result = server
         .analyze(Parameters(AnalyzeRequest {
-            url: "https://example.test".into(),
+            url: "https://93.184.216.34/".into(),
             config: Default::default(),
             viewport_width: None,
             viewport_height: None,
@@ -559,6 +625,7 @@ mod substrate_version {
     fn result(version: Option<&str>, igt: bool) -> AnalyzePageResult {
         AnalyzePageResult {
             url: "https://example.test".into(),
+            final_url: None,
             findings: Vec::new(),
             evidence: Vec::new(),
             errors: Vec::new(),

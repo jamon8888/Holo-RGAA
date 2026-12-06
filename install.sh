@@ -449,7 +449,7 @@ claude_desktop_config_path() {
 
 # Claude Desktop: merge an `rgaa-mcp` entry into claude_desktop_config.json.
 # Desktop starts servers with no shell PATH and no project directory, hence the
-# absolute binary path and the user-wide ~/.config/rgaa/.env the server reads.
+# absolute binary path and the user-wide configuration files the server reads.
 install_claude_desktop() {
     local config
     config="$(claude_desktop_config_path)"
@@ -461,7 +461,6 @@ install_claude_desktop() {
         warn "python3 is required to update ${config}; skipping Claude Desktop."
         return 0
     fi
-    [[ -f "$config" ]] && cp "$config" "${config}.bak-rgaa"
     if DESKTOP_CONFIG="$config" RGAA_MCP_BIN="${INSTALL_DIR}/rgaa-mcp" \
         RGAA_OBSCURA_BIN="${INSTALL_DIR}/obscura" DESKTOP_ACTION=add python3 - <<'PY'
 import json, os
@@ -483,7 +482,7 @@ PY
     then
         ok "Claude Desktop MCP server registered in ${config} (restart Claude Desktop)"
     else
-        warn "Could not update ${config}; a backup is at ${config}.bak-rgaa"
+        warn "Could not update ${config}; inspect it before retrying the installer."
     fi
 }
 
@@ -507,13 +506,13 @@ PY
 create_user_env() {
     local dir="${XDG_CONFIG_HOME:-${HOME}/.config}/rgaa"
     local env_file="${dir}/.env"
+    install -d -m 700 "$dir"
     if [[ -f "$env_file" ]]; then
         ok "User settings exist: ${env_file}"
         return 0
     fi
     local script_dir
     script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    mkdir -p "$dir"
     if [[ -f "${script_dir}/.env.example" ]]; then
         cp "${script_dir}/.env.example" "$env_file"
     elif ! curl -fsSL "https://raw.githubusercontent.com/${REPO}/master/.env.example" -o "$env_file"; then

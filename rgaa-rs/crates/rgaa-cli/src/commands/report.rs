@@ -58,11 +58,15 @@ fn load_from_file(path: &Path) -> Result<AuditBundle, CliError> {
     // accept it too so its output can be rendered without another audit.
     let bundle: AuditBundle = match serde_json::from_str(&raw) {
         Ok(bundle) => bundle,
-        Err(bundle_error) => serde_json::from_str::<rgaa_core::AuditResult>(&raw)
-            .map(AuditBundle::from)
-            .map_err(|_| {
-                CliError::invalid_input(format!("invalid audit bundle: {bundle_error}"))
-            })?,
+        Err(bundle_error) => match serde_json::from_str::<rgaa_core::AuditResult>(&raw) {
+            Ok(result) => AuditBundle::try_from(result)
+                .map_err(|error| CliError::invalid_input(error.to_string()))?,
+            Err(_) => {
+                return Err(CliError::invalid_input(format!(
+                    "invalid audit bundle: {bundle_error}"
+                )))
+            }
+        },
     };
     bundle
         .validate()

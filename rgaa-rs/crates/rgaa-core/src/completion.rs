@@ -271,7 +271,9 @@ impl CompletionParams {
 /// Built by whichever backend made the call, from the same
 /// [`CompletionParams`] it sent — not from the configuration a reader might
 /// re-resolve later, which may have moved on.
+/// Construct with [`Self::new`] so provider-specific provenance fields can grow.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct LlmProvenance {
     /// Provider preset the route resolved to (`myia`, `vllm`, `ollama`, …).
     pub provider: String,
@@ -280,8 +282,20 @@ pub struct LlmProvenance {
     /// Endpoint the request went to, so two runs of the same model on
     /// different boxes stay distinguishable.
     pub endpoint: String,
-    /// Effective sampling temperature.
-    pub temperature: f64,
+    /// Effective sampling temperature; absent when `top_p` replaces it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f64>,
+    /// Nucleus sampling when configured (suppresses temperature on the wire).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_p: Option<f64>,
+    /// Configured repetition penalties.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frequency_penalty: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presence_penalty: Option<f64>,
+    /// Configured best-effort deterministic seed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u32>,
     /// Effective completion budget.
     pub max_tokens: u32,
     /// Effective thinking flag; `None` when the request said nothing about
@@ -308,7 +322,11 @@ impl LlmProvenance {
             provider: provider.into(),
             model: model.into(),
             endpoint: endpoint.into(),
-            temperature: params.temperature,
+            temperature: params.top_p.is_none().then_some(params.temperature),
+            top_p: params.top_p,
+            frequency_penalty: params.frequency_penalty,
+            presence_penalty: params.presence_penalty,
+            seed: params.seed,
             max_tokens: params.max_tokens,
             enable_thinking: params.enable_thinking,
             response_format: params.response_format.as_str().to_string(),
@@ -328,8 +346,16 @@ impl LlmProvenance {
             .reasoning_effort
             .map_or("default", ReasoningEffort::as_str);
         format!(
-            "{}/{} temp={} max_tokens={} {thinking} reasoning_effort={effort} response_format={}",
-            self.provider, self.model, self.temperature, self.max_tokens, self.response_format
+            "{}/{} temp={:?} top_p={:?} frequency_penalty={:?} presence_penalty={:?} seed={:?} max_tokens={} {thinking} reasoning_effort={effort} response_format={}",
+            self.provider,
+            self.model,
+            self.temperature,
+            self.top_p,
+            self.frequency_penalty,
+            self.presence_penalty,
+            self.seed,
+            self.max_tokens,
+            self.response_format
         )
     }
 }

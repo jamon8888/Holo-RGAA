@@ -337,6 +337,39 @@ pub async fn get(
     Ok(Json(account_from_row(&row)?))
 }
 
+pub async fn list_assets(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<Actif>>, StatusCode> {
+    owned_account(&state, auth.org_id, id).await?;
+    let rows = sqlx::query("SELECT id, compte_id, type, valeur FROM actifs WHERE org_id = $1 AND compte_id = $2 ORDER BY created_at, id")
+        .bind(auth.org_id)
+        .bind(id)
+        .fetch_all(state.storage.pool())
+        .await
+        .map_err(|error| internal_error("list account assets", error))?;
+    rows.iter()
+        .map(|row| {
+            Ok(Actif {
+                id: row
+                    .try_get("id")
+                    .map_err(|error| internal_error("decode asset id", error))?,
+                compte_id: row
+                    .try_get("compte_id")
+                    .map_err(|error| internal_error("decode asset account", error))?,
+                type_actif: row
+                    .try_get("type")
+                    .map_err(|error| internal_error("decode asset type", error))?,
+                valeur: row
+                    .try_get("valeur")
+                    .map_err(|error| internal_error("decode asset value", error))?,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Json)
+}
+
 pub async fn list(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthContext>,

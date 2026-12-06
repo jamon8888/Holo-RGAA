@@ -347,6 +347,13 @@ impl BrowserWorker {
             // Let async IIFE resolve
             page.settle(5000).await;
 
+            let final_url = page.url();
+            if final_url.is_empty() {
+                return Err(ObscuraError::Navigation(
+                    "browser did not report the final URL".into(),
+                ));
+            }
+
             let violations_json =
                 page.evaluate(
                 r#"typeof __axeResult !== 'undefined' ? __axeResult : '{"violations":[],"incomplete":[]}'"#,
@@ -364,6 +371,7 @@ impl BrowserWorker {
 
             Ok::<_, ObscuraError>(AnalyzePageResult {
                 url: request.url.clone(),
+                final_url: Some(final_url),
                 findings,
                 evidence: Vec::new(),
                 errors: Vec::new(),

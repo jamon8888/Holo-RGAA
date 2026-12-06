@@ -7,7 +7,10 @@
       "env": {
         "RGAA_LLM_API_KEY": "${user_config.llm_api_key}",
         "RGAA_LICENSE_KEY": "${user_config.license_key}",
-        "RGAA_OBSCURA_BIN": "${user_config.obscura_bin}"
+        "RGAA_OBSCURA_BIN": "${user_config.obscura_bin}",
+        "RGAA_COMPTE_CATALOGUE": "${user_config.catalogue}",
+        "RGAA_COMPTE_LEVIERS": "${user_config.leviers}",
+        "RGAA_COMPTE_REGLES": "${user_config.regles}"
       }
     }
   },

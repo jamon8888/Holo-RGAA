@@ -283,7 +283,10 @@ pub fn build_app_with_api_keys(
         .route("/v1/comptes", post(compte::create).get(compte::list))
         .route("/v1/comptes/import", post(compte::import))
         .route("/v1/comptes/:id", get(compte::get))
-        .route("/v1/comptes/:id/actifs", post(compte::add_asset))
+        .route(
+            "/v1/comptes/:id/actifs",
+            post(compte::add_asset).get(compte::list_assets),
+        )
         .route("/v1/comptes/:id/mandat", post(compte::record_mandate))
         .route("/v1/comptes/:id/fin-suivi", post(compte::end_follow_up))
         .route_layer(middleware::from_fn_with_state(

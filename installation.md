@@ -10,6 +10,26 @@ ce que la CI exécute (`.github/workflows/ci.yml`). Quand la documentation exist
 (`CLAUDE.md`) décrit quelque chose qui n'est **pas** présent sur ce serveur, la
 section [Écarts constatés](#12-écarts-constatés-sur-le-serveur-de-référence) le dit.
 
+## Réglages recommandés pour Mistral Large 4
+
+Pour les audits RGAA avec `mistral-large-4`, ajouter ces valeurs au fichier
+`~/.config/rgaa/.env` utilisé par le CLI et les services :
+
+```dotenv
+RGAA_LLM_PROVIDER=mistral
+RGAA_LLM_MODEL=mistral-large-4
+RGAA_LLM_REASONING_EFFORT=medium
+RGAA_LLM_MAX_TOKENS=8192
+RGAA_LLM_TIMEOUT_SECS=240
+```
+
+`medium` est accepté par Mistral Large 4 (`low`, `medium` ou `high`); `none`
+n'est pas valide. Le raisonnement compte dans le budget de sortie et augmente
+la durée des lots. Ces réglages préservent une marge pour le verdict et sa
+justification; ils ne garantissent pas le résultat d'un audit sur un autre
+site ou avec un autre débit fournisseur. La variable de clé API n'est pas
+incluse ici : la fournir localement, sans la commiter.
+
 ---
 
 ## 0. Serveur de référence
@@ -270,6 +290,7 @@ cd Holo-RGAA
 
 ```bash
 cp .env.example .env
+chmod 600 .env
 $EDITOR .env
 ```
 
@@ -286,6 +307,54 @@ RGAA_REASONING_RPM=20
 Les autres fournisseurs (openai, openrouter, groq, ollama, vllm, etc.) sont documentés
 dans `.env.example`. Ne **jamais** commiter `.env`. Une variable déjà présente dans
 l'environnement (systemd, CI) l'emporte sur `.env`.
+
+### 5.2 Configuration des secrets
+
+`rgaa-mcp` (stdio, lancé par Claude Code ou Claude Desktop) charge le premier
+`.env` trouvé dans le répertoire courant ou ses parents, puis, dans
+`$XDG_CONFIG_HOME/rgaa` (par défaut `~/.config/rgaa`), `llm.env`, `compte.env`
+et enfin `.env` pour compatibilité. **La première valeur rencontrée gagne** :
+l'environnement du processus prime sur le `.env` du projet, qui prime sur
+`llm.env`, puis `compte.env`, puis l'ancien `.env` utilisateur. Un fichier
+utilisateur absent est ignoré; un fichier lisible par le groupe ou les autres
+utilisateurs sous Unix fait échouer le démarrage (`chmod 600`).
+Une valeur vide est ignorée et ne masque pas une valeur non vide d'un fichier
+moins prioritaire.
+
+Créez les fichiers privés avec :
+
+```bash
+install -d -m 700 "${XDG_CONFIG_HOME:-$HOME/.config}/rgaa"
+umask 077
+$EDITOR "${XDG_CONFIG_HOME:-$HOME/.config}/rgaa/llm.env"
+$EDITOR "${XDG_CONFIG_HOME:-$HOME/.config}/rgaa/compte.env"
+chmod 600 "${XDG_CONFIG_HOME:-$HOME/.config}/rgaa/llm.env" \
+  "${XDG_CONFIG_HOME:-$HOME/.config}/rgaa/compte.env"
+```
+
+`llm.env` contient la route et la clé du fournisseur (`MYIA_API_KEY`, la
+variable native du fournisseur ou `RGAA_LLM_API_KEY`). `compte.env` peut
+contenir `RGAA_LICENSE_KEY`. Ces deux fichiers ne sont lus que par `rgaa-mcp`;
+les autres binaires reçoivent leurs variables selon le tableau ci-dessous.
+
+| Binaire | Source de la clé / configuration vérifiée dans le code |
+|---|---|
+| `rgaa` (TUI) et `rgaa-cli` | Variables du processus, puis `.env` du projet (répertoire courant ou parent), puis `~/.config/rgaa/.env`; l’environnement déjà défini garde la priorité; exécutez `chmod 600 .env` après copie pour respecter le contrôle de permissions Unix. |
+| `rgaa-mcp` (stdio) | Variables du processus, `.env` du projet, puis `llm.env`, `compte.env`, `.env` sous `$XDG_CONFIG_HOME/rgaa` (détails et priorité ci-dessus). |
+| `rgaa-api` | Variables du processus et `.env` du répertoire courant ou d’un parent; licence via `RGAA_LICENSE_KEY` ou `~/.config/rgaa/license.toml`. |
+| `rgaa-mcp-http` | Variables du processus uniquement; le binaire ne charge pas de fichier dotenv. Configurez-les dans l’unité systemd ou son `EnvironmentFile`. |
+
+**Rotation** : créez une nouvelle clé chez le fournisseur, remplacez la valeur
+dans `llm.env` (ou dans la source d’environnement du service), redémarrez le
+processus concerné et vérifiez une requête, puis révoquez l’ancienne clé. Les
+clés `RGAA_LICENSE_KEY` se renouvellent auprès de l’émetteur de licence et se
+remplacent dans `compte.env` ou la source d’environnement concernée.
+
+Ne versionnez jamais `.env`, `llm.env`, `compte.env`, les fichiers de licence,
+les clés d’approbation ni les exports ou journaux contenant des valeurs
+secrètes. Le dépôt ignore `.env`; les autres noms doivent rester sous le
+répertoire de configuration utilisateur. Le dépôt ignore aussi `llm.env`,
+`compte.env`, `license.toml` et `approval.key`.
 
 ---
 

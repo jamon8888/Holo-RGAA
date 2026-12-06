@@ -1758,14 +1758,16 @@ macro_rules! tool_router_impl {
                 pub async fn list_audits(
                     &self,
                     request: rmcp::handler::server::wrapper::Parameters<ListAuditsInput>,
-                ) -> Result<rmcp::handler::server::wrapper::Json<Vec<rgaa_local_store::AuditSummary>>, ErrorData> {
+                ) -> Result<rmcp::handler::server::wrapper::Json<Vec<AuditSummaryDto>>, ErrorData> {
                     self.admit("list_audits")?;
                     let input = request.0;
                     let results = self.storage_service
                         .list_audits(input.limit.clamp(1, 200), input.offset)
                         .await
                         .map_err(|e| McpFailure::execution(e).into_error_data())?;
-                    Ok(rmcp::handler::server::wrapper::Json(results))
+                    Ok(rmcp::handler::server::wrapper::Json(
+                        results.into_iter().map(AuditSummaryDto::from).collect(),
+                    ))
                 }
 
                 #[tool(

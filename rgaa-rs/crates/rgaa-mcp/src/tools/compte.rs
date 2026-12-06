@@ -274,6 +274,12 @@ async fn read_catalogue_file(path: &str, max_bytes: usize) -> Result<String, Mcp
     {
         options.custom_flags(no_follow_flag());
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
     let file = options
         .open(path_ref)
         .await
@@ -960,6 +966,32 @@ origine = "verdict_automatique"
             .await
             .is_err());
         assert!(read_catalogue_file(directory.to_str().expect("path"), 7)
+            .await
+            .is_err());
+        std::fs::remove_dir_all(directory).expect("remove fixture directory");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn configured_catalogue_files_do_not_follow_reparse_points() {
+        use std::os::windows::fs::symlink_file;
+
+        let directory = std::env::temp_dir().join(format!(
+            "rgaa-compte-brief-file-fixture-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).expect("fixture directory");
+        let regular = directory.join("regular.toml");
+        let link = directory.join("link.toml");
+        std::fs::write(&regular, "fixture").expect("regular fixture file");
+        if symlink_file(&regular, &link).is_err() {
+            std::fs::remove_dir_all(directory).expect("remove fixture directory");
+            return;
+        }
+        assert!(read_catalogue_file(regular.to_str().expect("path"), 7)
+            .await
+            .is_ok());
+        assert!(read_catalogue_file(link.to_str().expect("path"), 7)
             .await
             .is_err());
         std::fs::remove_dir_all(directory).expect("remove fixture directory");

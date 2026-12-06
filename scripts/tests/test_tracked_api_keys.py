@@ -43,6 +43,15 @@ class TrackedApiKeyContractTests(unittest.TestCase):
 
         self.assertNotEqual(self.run_checker().returncode, 0)
 
+    def test_fails_closed_on_a_blob_above_the_scan_limit(self):
+        path = self.repo / "large.bin"
+        path.write_bytes(b"0" * (16 * 1024 * 1024 + 1))
+        subprocess.run(["git", "add", str(path)], cwd=self.repo, check=True)
+
+        result = self.run_checker()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("too large to scan safely", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

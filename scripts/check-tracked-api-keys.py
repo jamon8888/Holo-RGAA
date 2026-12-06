@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Reject common real API-key shapes in files tracked by Git."""
 
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+
+# shortcut: blobs above 16 MiB fail closed; raise this only after adding chunked regex scanning.
+MAX_BLOB_SIZE = 16 * 1024 * 1024
 
 
 PATTERNS = (
@@ -26,7 +30,9 @@ def main() -> int:
     # storing any real credential in the repository.
     synthetic = b"sk-" + b"A" * 40
     assert find_api_key(synthetic), "secret detector missed its synthetic self-check"
+    assert find_api_key(b"sk-" + b"A" * 24), "secret detector missed its minimum length"
     assert find_api_key(b"MISTRAL_API_KEY=" + b"F" * 32), "Mistral key self-check failed"
+    assert find_api_key(b"MISTRAL_API_KEY=" + b"AbCdEfGh" * 3), "Mistral key self-check missed uppercase"
 
     index_entries = subprocess.run(
         ["git", "ls-files", "--stage", "-z"], check=True, capture_output=True
@@ -40,29 +46,43 @@ def main() -> int:
         mode, oid, stage = metadata.split()
         if stage != b"0":
             continue
-        entries.append((Path(raw_path.decode()), oid.decode()))
+        entries.append((Path(os.fsdecode(raw_path)), oid.decode()))
 
     # Read the index blobs so staged content is checked and symlinks are not followed.
-    result = subprocess.run(
-        ["git", "cat-file", "--batch"],
-        input="".join(f"{oid}\n" for _, oid in entries).encode(),
-        check=True,
-        capture_output=True,
-    ).stdout
-    offset = 0
-    for path, oid in entries:
-        header_end = result.index(b"\n", offset)
-        _, object_type, size = result[offset:header_end].split()
-        offset = header_end + 1
-        length = int(size)
-        content = result[offset : offset + length]
-        offset += length + 1
-        if object_type != b"blob":
-            continue
-        match = find_api_key(content)
-        if match:
-            line = content.count(b"\n", 0, match.start()) + 1
-            failures.append(f"{path}:{line}: remove or rotate the API key")
+    with subprocess.Popen(
+        ["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as process:
+        assert process.stdin is not None and process.stdout is not None
+        for path, oid in entries:
+            process.stdin.write(f"{oid}\n".encode())
+            process.stdin.flush()
+            header = process.stdout.readline().split()
+            if len(header) != 3:
+                print("Could not read a tracked Git blob.", file=sys.stderr)
+                return 1
+            _, object_type, size = header
+            try:
+                length = int(size)
+            except ValueError:
+                print("Could not read a tracked Git blob size.", file=sys.stderr)
+                return 1
+            if length > MAX_BLOB_SIZE:
+                print(f"Tracked blob is too large to scan safely: {path}", file=sys.stderr)
+                return 1
+            content = process.stdout.read(length)
+            if len(content) != length or process.stdout.read(1) != b"\n":
+                print(f"Could not read tracked Git blob: {path}", file=sys.stderr)
+                return 1
+            if object_type != b"blob":
+                continue
+            match = find_api_key(content)
+            if match:
+                line = content.count(b"\n", 0, match.start()) + 1
+                failures.append(f"{path}:{line}: remove or rotate the API key")
+        process.stdin.close()
+        if process.wait() != 0:
+            print("Could not scan tracked Git blobs.", file=sys.stderr)
+            return 1
 
     if failures:
         print("Tracked API-key-shaped value(s) found:", file=sys.stderr)

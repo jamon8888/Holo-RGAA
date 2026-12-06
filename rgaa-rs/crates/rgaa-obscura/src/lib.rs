@@ -112,7 +112,9 @@ fn escape_js_string(s: &str) -> String {
         .replace('\r', "\\r")
 }
 
-fn current_page_url(response: &serde_json::Value) -> Result<&str, &'static str> {
+fn extract_current_url_from_cdp_response(
+    response: &serde_json::Value,
+) -> Result<&str, &'static str> {
     response
         .pointer("/result/value")
         .and_then(serde_json::Value::as_str)
@@ -1209,7 +1211,7 @@ impl ObscuraBridge {
             .capture_evidence(ws, session_id, request, &violations, screenshot_writer)
             .await?;
         let igt = self.run_igt_keyboard(ws, session_id, request).await;
-        let current_url = current_page_url(&Self::cdp_send_session(
+        let current_url = extract_current_url_from_cdp_response(&Self::cdp_send_session(
             ws,
             session_id,
             "Runtime.evaluate",
@@ -4183,12 +4185,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn current_page_url_rejects_empty_values() {
+    fn extract_current_url_from_cdp_response_handles_valid_and_empty() {
         assert_eq!(
-            current_page_url(&serde_json::json!({"result": {"value": "https://example.test/"}})),
+            extract_current_url_from_cdp_response(&serde_json::json!({
+                "result": {"value": "https://example.test/"}
+            })),
             Ok("https://example.test/")
         );
-        assert!(current_page_url(&serde_json::json!({"result": {"value": ""}})).is_err());
+        assert!(extract_current_url_from_cdp_response(&serde_json::json!({
+            "result": {"value": ""}
+        }))
+        .is_err());
     }
 
     /// A substrate path that cannot exist, so a start attempt stops at the

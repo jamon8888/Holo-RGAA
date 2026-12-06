@@ -257,6 +257,21 @@ fn parse_brief_date(value: &str) -> Result<chrono::NaiveDate, McpFailure> {
         .map_err(|_| McpFailure::invalid("brief dates must use YYYY-MM-DD"))
 }
 
+/// Ouvre sans suivre un lien placé sur le dernier composant du chemin.
+async fn open_no_follow(path: &Path) -> std::io::Result<tokio::fs::File> {
+    let mut options = tokio::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        options.custom_flags(no_follow_flag());
+    }
+    #[cfg(windows)]
+    {
+        options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
+    options.open(path).await
+}
+
 async fn read_catalogue_file(path: &str, max_bytes: usize) -> Result<String, McpFailure> {
     let path_ref = Path::new(path);
     let metadata = tokio::fs::symlink_metadata(path_ref)
@@ -268,18 +283,7 @@ async fn read_catalogue_file(path: &str, max_bytes: usize) -> Result<String, Mcp
             "configured opportunity files must be regular files under the size limit",
         ));
     }
-    let mut options = tokio::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        options.custom_flags(no_follow_flag());
-    }
-    #[cfg(windows)]
-    {
-        options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
-    }
-    let file = options
-        .open(path_ref)
+    let file = open_no_follow(path_ref)
         .await
         .map_err(|_| McpFailure::execution("cannot read configured opportunity catalogue files"))?;
     let metadata = file
@@ -989,6 +993,26 @@ origine = "verdict_automatique"
         assert!(read_catalogue_file(link.to_str().expect("path"), 7)
             .await
             .is_err());
+        std::fs::remove_dir_all(directory).expect("remove fixture directory");
+    }
+
+    // `read_catalogue_file` refuse un lien avant de l'ouvrir : seule l'ouverture
+    // directe prouve le drapeau qui couvre un remplacement entre les deux.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn configured_catalogue_files_do_not_follow_reparse_points_at_open() {
+        use std::os::windows::fs::symlink_file;
+
+        let directory =
+            std::env::temp_dir().join(format!("rgaa-compte-open-fixture-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("fixture directory");
+        let regular = directory.join("regular.toml");
+        let link = directory.join("link.toml");
+        std::fs::write(&regular, "fixture").expect("regular fixture file");
+        symlink_file(&regular, &link).expect("symlink fixture");
+        let file = open_no_follow(&link).await.expect("open the link itself");
+        assert!(!file.metadata().await.expect("handle metadata").is_file());
+        drop(file);
         std::fs::remove_dir_all(directory).expect("remove fixture directory");
     }
 

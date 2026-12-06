@@ -30,6 +30,112 @@ fn parse_whoami_sid(output: &str) -> Option<&str> {
 }
 
 #[cfg(windows)]
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    #[link_name = "ConvertStringSecurityDescriptorToSecurityDescriptorW"]
+    fn convert_string_security_descriptor_to_security_descriptor_w(
+        descriptor: *const u16,
+        revision: u32,
+        security_descriptor: *mut *mut std::ffi::c_void,
+        size: *mut u32,
+    ) -> i32;
+    #[link_name = "GetSecurityDescriptorDacl"]
+    fn get_security_descriptor_dacl(
+        security_descriptor: *mut std::ffi::c_void,
+        dacl_present: *mut i32,
+        dacl: *mut *mut std::ffi::c_void,
+        dacl_defaulted: *mut i32,
+    ) -> i32;
+    #[link_name = "SetNamedSecurityInfoW"]
+    fn set_named_security_info_w(
+        object_name: *const u16,
+        object_type: u32,
+        security_info: u32,
+        owner: *mut std::ffi::c_void,
+        group: *mut std::ffi::c_void,
+        dacl: *mut std::ffi::c_void,
+        sacl: *mut std::ffi::c_void,
+    ) -> u32;
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    #[link_name = "LocalFree"]
+    fn local_free(memory: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+}
+
+#[cfg(windows)]
+fn apply_restricted_acl(path: &std::path::Path, sid: &str) -> Result<(), CliError> {
+    use std::os::windows::ffi::OsStrExt;
+
+    let is_directory = std::fs::metadata(path)
+        .map_err(|error| CliError::execution(format!("{}: {error}", path.display())))?
+        .is_dir();
+    let inheritance = if is_directory { "OICI" } else { "" };
+    let descriptor = format!("D:P(A;{inheritance};FA;;;{sid})");
+    let descriptor: Vec<u16> = descriptor.encode_utf16().chain(Some(0)).collect();
+    let mut security_descriptor = std::ptr::null_mut();
+    // SAFETY: both pointers reference live writable/terminated buffers with the API's declared types.
+    let converted = unsafe {
+        convert_string_security_descriptor_to_security_descriptor_w(
+            descriptor.as_ptr(),
+            1,
+            &mut security_descriptor,
+            std::ptr::null_mut(),
+        )
+    };
+    if converted == 0 {
+        return Err(CliError::execution(format!(
+            "could not build approval key ACL: {}",
+            std::io::Error::last_os_error()
+        )));
+    }
+
+    let mut dacl_present = 0;
+    let mut dacl = std::ptr::null_mut();
+    let mut dacl_defaulted = 0;
+    // SAFETY: security_descriptor came from the successful converter above; output pointers are valid.
+    let dacl_result = unsafe {
+        get_security_descriptor_dacl(
+            security_descriptor,
+            &mut dacl_present,
+            &mut dacl,
+            &mut dacl_defaulted,
+        )
+    };
+    let result = if dacl_result == 0 {
+        Err(std::io::Error::last_os_error())
+    } else if dacl_present == 0 || dacl.is_null() {
+        Err(std::io::Error::other("security descriptor has no DACL"))
+    } else {
+        let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        // SAFETY: path is NUL-terminated and all other pointers are either null or the valid DACL above.
+        let status = unsafe {
+            set_named_security_info_w(
+                path.as_ptr(),
+                1,
+                0x0000_0004 | 0x8000_0000,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                dacl,
+                std::ptr::null_mut(),
+            )
+        };
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::from_raw_os_error(status as i32))
+        }
+    };
+    // SAFETY: the converter allocated this descriptor with LocalAlloc, so LocalFree owns it.
+    unsafe { local_free(security_descriptor) };
+    result.map_err(|error| {
+        CliError::execution(format!("could not restrict approval key ACL: {error}"))
+    })
+}
+
+#[cfg(windows)]
 fn restrict_acl(path: &std::path::Path) -> Result<(), CliError> {
     use std::process::Command;
 
@@ -48,28 +154,7 @@ fn restrict_acl(path: &std::path::Path) -> Result<(), CliError> {
     let output = String::from_utf8_lossy(&whoami.stdout);
     let sid = parse_whoami_sid(&output)
         .ok_or_else(|| CliError::execution("could not read current user SID"))?;
-    let reset = Command::new(system32.join("icacls.exe"))
-        .arg(path)
-        .arg("/reset")
-        .output()
-        .map_err(|error| {
-            CliError::execution(format!("could not reset approval key ACL: {error}"))
-        })?;
-    if !reset.status.success() {
-        return Err(CliError::execution("could not reset approval key ACL"));
-    }
-    let restrict = Command::new(system32.join("icacls.exe"))
-        .arg(path)
-        .args(["/inheritance:r", "/grant:r"])
-        .arg(format!("*{sid}:(F)"))
-        .output()
-        .map_err(|error| {
-            CliError::execution(format!("could not restrict approval key ACL: {error}"))
-        })?;
-    if !restrict.status.success() {
-        return Err(CliError::execution("could not restrict approval key ACL"));
-    }
-    Ok(())
+    apply_restricted_acl(path, sid)
 }
 
 use rgaa_remediation::{ApprovalKey, PatchProposal};
@@ -335,7 +420,14 @@ mod tests {
                 "unexpected ACL entries: {dacl}"
             );
             assert!(
-                dacl.contains(&format!(";FA;;;{sid})")),
+                dacl.contains(&format!(
+                    "{}{sid})",
+                    if target.is_dir() {
+                        ";OICI;FA;;;"
+                    } else {
+                        ";FA;;;"
+                    }
+                )),
                 "ACL does not grant Full Control to the current SID: {dacl}"
             );
         }

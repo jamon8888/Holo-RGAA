@@ -142,12 +142,18 @@ fn plugin_id_for(
 /// Un finding du bundle global est rattaché par URL et critère ; un finding
 /// porté par la page l'est déjà par la page, seul le critère doit concord.
 fn has_finding(bundle: &AuditBundle, page: &PageAudit, criterion_id: &str) -> bool {
-    page.findings
-        .iter()
-        .any(|finding| finding.criterion_id.as_deref() == Some(criterion_id))
-        || bundle.findings.iter().any(|finding| {
-            finding.criterion_id.as_deref() == Some(criterion_id) && finding.url == page.url
-        })
+    page.findings.iter().any(|finding| {
+        finding
+            .criterion_id
+            .as_ref()
+            .is_some_and(|id| id.referential() == "rgaa" && id.id() == criterion_id)
+    }) || bundle.findings.iter().any(|finding| {
+        finding
+            .criterion_id
+            .as_ref()
+            .is_some_and(|id| id.referential() == "rgaa" && id.id() == criterion_id)
+            && finding.url == page.url
+    })
 }
 
 fn has_evidence(criterion: &CriterionResult) -> bool {
@@ -329,7 +335,7 @@ mod tests {
             ],
             findings: vec![{
                 let mut finding = Finding::new("finding-1");
-                finding.criterion_id = Some("1.2".into());
+                finding.criterion_id = Some("1.2".parse().unwrap());
                 finding.url = url.into();
                 finding.rule = "rgaa-1.2".into();
                 finding.target = "#main".into();
@@ -446,7 +452,7 @@ mod tests {
             duration_ms: 0,
         });
         let mut finding = Finding::new("finding-global");
-        finding.criterion_id = Some("2.1".into());
+        finding.criterion_id = Some("2.1".parse().unwrap());
         finding.url = url.into();
         finding.rule = "rgaa-2.1".into();
         finding.target = "#main".into();

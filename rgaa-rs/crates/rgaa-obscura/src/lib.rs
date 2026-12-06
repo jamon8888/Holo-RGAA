@@ -72,7 +72,7 @@ pub use guided::{
     GuidedRunResult, GuidedStep, GuidedTest, TerminationReason,
 };
 pub use results::{AnalyzePageResult, IgtElement, IgtIssue, IgtResult, IgtResults, ObscuraError};
-use rgaa_core::{CriterionStatus, Finding, FindingFingerprint};
+use rgaa_core::{CriterionStatus, Finding, FindingFingerprint, QualifiedId};
 use rgaa_rules::AxeMapper;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -259,7 +259,11 @@ fn findings_from_axe(
                 let mut finding =
                     Finding::new(format!("rgaa-{criterion_id}-{}-{node_index}", violation.id));
                 finding.rule = violation.id.clone();
-                finding.criterion_id = (criterion_id != "unmapped").then(|| criterion_id.clone());
+                finding.criterion_id = if criterion_id == "unmapped" {
+                    None
+                } else {
+                    Some(parse_mapped_criterion_id(criterion_id)?)
+                };
                 finding.url = url.into();
                 finding.target = target;
                 finding.html = Some(node.html.clone());
@@ -284,6 +288,12 @@ fn findings_from_axe(
         )
     });
     Ok(findings)
+}
+
+fn parse_mapped_criterion_id(id: &str) -> Result<QualifiedId, ObscuraError> {
+    id.parse().map_err(|error| {
+        ObscuraError::Evaluation(format!("invalid mapped criterion ID `{id}`: {error}"))
+    })
 }
 
 /// Per-request bound on the readiness probe, so one stalled connection cannot
@@ -4502,6 +4512,12 @@ mod tests {
     }
 
     #[test]
+    fn invalid_mapped_criterion_id_returns_an_error_without_panicking() {
+        let error = parse_mapped_criterion_id("invalid/id").unwrap_err();
+        assert!(error.to_string().contains("invalid/id"));
+    }
+
+    #[test]
     fn axe_findings_preserve_context_and_have_stable_order() {
         let payload = serde_json::json!([{
             "id": "image-alt",
@@ -4522,7 +4538,7 @@ mod tests {
             .find(|finding| finding.target == "#a")
             .expect("target preserved");
         assert_eq!(finding.html.as_deref(), Some("<img id=\"a\">"));
-        assert_eq!(finding.criterion_id.as_deref(), Some("1.1"));
+        assert_eq!(finding.criterion_id.as_ref().map(|id| id.id()), Some("1.1"));
         assert_eq!(finding.source, "axe-core");
         assert_eq!(finding.evidence, evidence);
     }
@@ -4559,7 +4575,8 @@ mod tests {
             let kept = findings
                 .iter()
                 .find(|finding| {
-                    finding.target == "#kept" && finding.criterion_id.as_deref() == Some("1.1")
+                    finding.target == "#kept"
+                        && finding.criterion_id.as_ref().map(|id| id.id()) == Some("1.1")
                 })
                 .expect("untouched finding is still reported");
             FindingFingerprint::from_finding(kept)

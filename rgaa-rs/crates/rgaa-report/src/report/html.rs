@@ -266,6 +266,7 @@ fn write_html_findings(html: &mut String, bundle: &AuditBundle) {
         };
         let severity_text = finding.severity.as_deref().unwrap_or("unknown");
         let description = finding.description.as_deref().unwrap_or("N/A");
+        let criterion_id = finding.criterion_id.as_ref().map(|id| id.finding_wire_id());
 
         let _ = writeln!(
             html,
@@ -276,7 +277,7 @@ fn write_html_findings(html: &mut String, bundle: &AuditBundle) {
                     <td><span class="severity {}">{}</span></td>
                     <td>{}</td>
                 </tr>"#,
-            finding.criterion_id.as_deref().unwrap_or("N/A"),
+            criterion_id.as_deref().unwrap_or("N/A"),
             finding.rule,
             escape_html(&finding.target),
             severity_class,
@@ -762,7 +763,7 @@ mod tests {
 
         let mut finding = Finding::new("finding-1");
         finding.rule = "image-alt".into();
-        finding.criterion_id = Some("1.1".into());
+        finding.criterion_id = Some("1.1".parse().unwrap());
         finding.url = "https://example.test".into();
         finding.target = "#main img".into();
         finding.status = CriterionStatus::Fail;
@@ -772,7 +773,7 @@ mod tests {
 
         let mut finding2 = Finding::new("finding-2");
         finding2.rule = "color-contrast".into();
-        finding2.criterion_id = Some("1.3".into());
+        finding2.criterion_id = Some("1.3".parse().unwrap());
         finding2.url = "https://example.test".into();
         finding2.target = "#content".into();
         finding2.status = CriterionStatus::NeedsReview;

@@ -231,8 +231,9 @@ fn attach(
         .map(|finding| {
             let cited = finding
                 .criterion_id
-                .as_deref()
-                .and_then(|id| citations.get(id))
+                .as_ref()
+                .filter(|id| id.referential() == "rgaa")
+                .and_then(|id| citations.get(id.id()))
                 .cloned()
                 .unwrap_or_default();
             VerifiedFindingDto {
@@ -241,4 +242,29 @@ fn attach(
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_rgaa_findings_receive_citations_indexed_by_bare_criterion_id() {
+        let citations = HashMap::from([(
+            "test-1",
+            vec![CitationDto::Referentiel {
+                test_id: "rgaa:test-1".into(),
+                referentiel_version: "test".into(),
+            }],
+        )]);
+        let mut rgaa = rgaa_core::Finding::new("rgaa");
+        rgaa.criterion_id = Some("rgaa:test-1".parse().unwrap());
+        let mut rgesn = rgaa_core::Finding::new("rgesn");
+        rgesn.criterion_id = Some("rgesn:test-1".parse().unwrap());
+
+        let attached = attach(vec![rgaa, rgesn], &citations);
+
+        assert_eq!(attached[0].citations.len(), 1);
+        assert!(attached[1].citations.is_empty());
+    }
 }

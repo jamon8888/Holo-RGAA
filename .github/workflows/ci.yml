@@ -200,6 +200,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: Install protoc (for lance-encoding)
+        run: |
+          $v = "28.3"
+          curl -sSL -o protoc.zip "https://github.com/protocolbuffers/protobuf/releases/download/v$v/protoc-$v-win64.zip"
+          Expand-Archive protoc.zip -DestinationPath protoc
+          "PROTOC=$pwd\protoc\bin\protoc.exe" >> $env:GITHUB_ENV
+          & "$pwd\protoc\bin\protoc.exe" --version
+        shell: pwsh
       - run: cargo test -p rgaa-mcp --lib configured_catalogue_files_do_not_follow_reparse_points
 
   build-and-test:

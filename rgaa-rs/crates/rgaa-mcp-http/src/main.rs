@@ -9,21 +9,27 @@ struct Cli {
     args: McpServerArgs,
 }
 
-#[tokio::main]
-async fn main() -> Result<(), rgaa_mcp_http::ServeError> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !std::env::args_os().any(|argument| {
         matches!(
             argument.to_str(),
             Some("--help" | "-h" | "--version" | "-V")
         )
     }) {
-        rgaa_mcp_http::load_mcp_secrets()?;
+        // SAFETY: this runs synchronously before Tokio creates worker threads.
+        unsafe { rgaa_mcp_http::load_mcp_secrets()? };
     }
     let cli = Cli::parse();
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(run(cli.args))
+}
 
+async fn run(args: McpServerArgs) -> Result<(), rgaa_mcp_http::ServeError> {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .init();
 
-    rgaa_mcp_http::run(cli.args).await
+    rgaa_mcp_http::run(args).await
 }

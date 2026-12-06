@@ -770,8 +770,13 @@ pub fn default_tool_server() -> ToolServer {
 }
 
 /// Charge les sources de configuration et d'identifiant du serveur HTTP.
-pub fn load_mcp_secrets() -> Result<(), ServeError> {
-    rgaa_mcp::secrets::load_mcp_secrets(true)
+///
+/// # Safety
+///
+/// À appeler avant de créer des threads ou de leur donner accès à l'environnement du processus.
+pub unsafe fn load_mcp_secrets() -> Result<(), ServeError> {
+    // SAFETY: the caller guarantees process environment is not accessed concurrently.
+    unsafe { rgaa_mcp::secrets::load_mcp_secrets(true) }
         .map_err(|error| ServeError::Configuration(error.into_boxed_dyn_error()))
 }
 

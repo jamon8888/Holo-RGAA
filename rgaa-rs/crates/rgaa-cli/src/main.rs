@@ -88,8 +88,7 @@ enum Action {
     Export(ExportCommand),
 }
 
-#[tokio::main]
-async fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let smtp_environment: Vec<_> = SMTP_ENV_VARS
         .into_iter()
         .map(|name| (name, std::env::var_os(name)))
@@ -99,12 +98,6 @@ async fn main() {
         std::env::var_os("RGAA_APPROVAL_KEY_FILE"),
         rgaa_license::LicenseCache::default_dir().map(|dir| dir.join("approval.key")),
     );
-    // Loads `.env` from the working directory (or any parent) so a local
-    // checkout is configured by that one file. Variables already present in
-    // the real environment always win, so a container or systemd unit keeps
-    // precedence over a stray `.env`. Deliberately in the binary only: a
-    // library must never reach for the filesystem behind its caller.
-    // MCP loads its permission-checked configuration before Clap reads env-backed flags.
     let is_mcp_server = std::env::args_os().any(|argument| argument == "mcp-server");
     let is_help = std::env::args_os().any(|argument| {
         matches!(
@@ -113,11 +106,10 @@ async fn main() {
         )
     });
     if is_mcp_server && !is_help {
-        if let Err(error) = rgaa_mcp_http::load_mcp_secrets() {
-            eprintln!("{error}");
-            std::process::exit(1);
-        }
+        // SAFETY: this runs synchronously before Tokio creates worker threads.
+        unsafe { rgaa_mcp_http::load_mcp_secrets()? };
     }
+    // Dotenv and secret loading mutate process environment, so finish before Tokio creates workers.
     if !is_mcp_server {
         let _ = dotenvy::dotenv();
     }
@@ -138,6 +130,14 @@ async fn main() {
         }
     }
 
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(run(delivery_key_file));
+    Ok(())
+}
+
+async fn run(delivery_key_file: Option<PathBuf>) {
     let cli = Cli::parse();
     let log_file = match &cli.command {
         #[cfg(feature = "dev-explore")]

@@ -112,6 +112,14 @@ fn escape_js_string(s: &str) -> String {
         .replace('\r', "\\r")
 }
 
+fn current_page_url(response: &serde_json::Value) -> Result<&str, &'static str> {
+    response
+        .pointer("/result/value")
+        .and_then(serde_json::Value::as_str)
+        .filter(|url| !url.is_empty())
+        .ok_or("CDP returned no current page URL")
+}
+
 /// Turn a criterion ID like `"11.4"` into a valid JS identifier fragment
 /// (`"11_4"`): anything that isn't `[A-Za-z0-9_]` becomes `_`.
 fn sanitize_js_identifier(id: &str) -> String {
@@ -1201,16 +1209,13 @@ impl ObscuraBridge {
             .capture_evidence(ws, session_id, request, &violations, screenshot_writer)
             .await?;
         let igt = self.run_igt_keyboard(ws, session_id, request).await;
-        let current_url = Self::cdp_send_session(
+        let current_url = current_page_url(&Self::cdp_send_session(
             ws,
             session_id,
             "Runtime.evaluate",
             serde_json::json!({"expression": "location.href", "returnByValue": true}),
         )
-        .await?
-        .pointer("/result/value")
-        .and_then(serde_json::Value::as_str)
-        .ok_or("CDP returned no current page URL")?
+        .await?)?
         .to_owned();
         Ok((raw, evidence, igt, current_url))
     }
@@ -4176,6 +4181,15 @@ impl Drop for ObscuraBridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn current_page_url_rejects_empty_values() {
+        assert_eq!(
+            current_page_url(&serde_json::json!({"result": {"value": "https://example.test/"}})),
+            Ok("https://example.test/")
+        );
+        assert!(current_page_url(&serde_json::json!({"result": {"value": ""}})).is_err());
+    }
 
     /// A substrate path that cannot exist, so a start attempt stops at the
     /// version check instead of spawning a real server.

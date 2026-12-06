@@ -276,8 +276,6 @@ async fn read_catalogue_file(path: &str, max_bytes: usize) -> Result<String, Mcp
     }
     #[cfg(windows)]
     {
-        use std::os::windows::fs::OpenOptionsExt;
-
         options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
     }
     let file = options

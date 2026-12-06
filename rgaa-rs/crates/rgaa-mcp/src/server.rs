@@ -1237,7 +1237,7 @@ macro_rules! tool_router_impl {
                     let value = compte_request(reqwest::Method::POST, "/v1/comptes/import", Some(serde_json::to_value(input).map_err(|_| McpFailure::invalid("invalid import input").into_error_data())?)).await.map_err(McpFailure::into_error_data)?;
                     Ok(rmcp::handler::server::wrapper::Json(value))
                 }
-                #[tool(name = "compte_brief", description = "Assemble the deterministic Markdown account brief from the instance account record, structured current and previous observations, and already evaluated opportunities. No price or opportunity calculation occurs here.")]
+                #[tool(name = "compte_brief", description = "Assemble the deterministic Markdown account brief from the instance account record, structured current and previous observations, and caller references to opportunity rules, assets and evidence hashes. Opportunities, offers and validated prices are resolved from the instance catalogue; caller-supplied offer, price and validation fields are rejected.")]
                 pub async fn compte_brief(&self, request: rmcp::handler::server::wrapper::Parameters<CompteBriefInput>) -> Result<String, ErrorData> {
                     compte_brief(request.0).await.map_err(McpFailure::into_error_data)
                 }

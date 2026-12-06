@@ -65,7 +65,7 @@ Le serveur enregistre actuellement ces 18 outils :
 | `compte_create` | Crée un compte en tant que prospect (`nom: String`) ; sa conversion en client reste une action humaine. |
 | `compte_add_asset` | Ajoute un actif URL, domaine ou dépôt (`compte_id: String`, `type_actif: String`, `valeur: String`). |
 | `compte_import` | Importe jusqu'à 1 000 comptes depuis une liste d'URLs ou un CSV à colonne `url` (`urls: Option<Vec<String>>`, `csv: Option<String>` ; un seul des deux). |
-| `compte_brief` | Produit un brief Markdown déterministe à partir du compte, des observations structurées et des opportunités évaluées ; ne calcule ni prix ni opportunités (`CompteBriefInput -> String`). |
+| `compte_brief` | Produit un brief Markdown déterministe à partir du compte, des observations structurées et de références (`regle_id`, actif, preuves) évaluées depuis le catalogue de l’instance ; les champs offre, prix et validation fournis par l’appelant sont refusés (`CompteBriefInput -> String`). |
 
 Les outils Compte requièrent une instance configurée avec `RGAA_COMPTE_BASE_URL`
 et `RGAA_COMPTE_API_KEY`. Aucun outil ne crée de mandat ni ne met fin au suivi :

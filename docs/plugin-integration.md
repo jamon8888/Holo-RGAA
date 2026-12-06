@@ -226,11 +226,26 @@ verify against `#[tool(name = ...)]` in
 | `compte_create` | `CompteCreateInput` (`nom: String`) | `Json<Value>`; create an account as a prospect; conversion to client remains a human action |
 | `compte_add_asset` | `CompteAddAssetInput` (`compte_id: String`, `type_actif: String`, `valeur: String`) | `Json<Value>`; add a URL, domain (`domaine`) or repository (`depot`) asset |
 | `compte_import` | `CompteImportInput` (`urls: Option<Vec<String>>`, `csv: Option<String>`) | `Json<Value>`; import up to 1,000 accounts using exactly one URL list or one-column CSV with a `url` header |
-| `compte_brief` | `CompteBriefInput` | `String`; assemble deterministic Markdown from the instance account record, structured observations and already evaluated opportunities; no price or opportunity calculation |
+| `compte_brief` | `CompteBriefInput` (`opportunites: [{regle_id, actif, preuves}]`) | `String`; resolves opportunities from the configured instance catalogue, levers and rules, then calls `evaluate`; caller-supplied offers, prices and validations are rejected |
 
 The Compte tools require an instance configured with `RGAA_COMPTE_BASE_URL`
-and `RGAA_COMPTE_API_KEY`. There is deliberately no tool to create a mandate
+and `RGAA_COMPTE_API_KEY`. Configure the optional `catalogue`, `leviers` and
+`regles` file paths in the `rgaa-accessibility` plugin's `userConfig` (the
+shared engine plugin required by `rgaa-compte`); `${user_config.KEY}`
+substitution places them in the stdio server's `RGAA_COMPTE_CATALOGUE`,
+`RGAA_COMPTE_LEVIERS` and `RGAA_COMPTE_REGLES` environment variables. Claude
+Code documents this substitution for MCP server configs and environment
+delivery to stdio processes in its [plugin manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference#reference-a-saved-value).
+If none of the three paths is configured, `compte_brief` succeeds without
+opportunities and states that no instance catalogue is configured; a partial
+configuration is an error. Each file is size-bounded and must be a regular
+non-symlink file. There is deliberately no tool to create a mandate
 or end follow-up: these are human actions under R12/F-CPT-2.
+
+`compte_brief` verifies that every referenced asset belongs to the account
+through `GET /v1/comptes/{id}/actifs`. The evidence fingerprints on opportunity
+references are still supplied by the caller and are not verified against an
+audit source; this limitation remains until F-ASN-3 (#622).
 
 Two things clients get wrong:
 

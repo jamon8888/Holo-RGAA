@@ -178,6 +178,7 @@ Audit https://example.com for RGAA compliance and report the global rate.
 | `remediate` | Generate fix proposals for failing criteria |
 | `igt` | Run guided accessibility test (keyboard, focus) |
 | `get_audit_result` | Retrieve a stored audit by ID |
+| `list_audits` | List stored audit summaries, newest first |
 | `list_criteria` | List all 106 RGAA criteria |
 
 ### Codex plugin

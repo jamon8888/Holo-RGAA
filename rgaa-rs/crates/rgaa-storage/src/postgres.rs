@@ -149,9 +149,9 @@ impl Storage for PostgresStorage {
             ON CONFLICT (id) DO NOTHING
             "#,
         )
-        .bind(audit_uuid)
+        .bind(&id)
         .bind(&audit.url)
-        .bind(data)
+        .bind(&data)
         .bind(audit.taux_global)
         .bind(&audit.etat_conformite)
         .bind(org_id)
@@ -161,8 +161,13 @@ impl Storage for PostgresStorage {
         if written.rows_affected() == 0 {
             return match self.get_audit_for_org(org_id, &id).await? {
                 None => Err(StorageError::NotFound(id)),
-                Some(existing) if serde_json::to_value(existing)? == data => Ok(id),
-                Some(_) => Err(StorageError::Conflict(id)),
+                Some(existing) => {
+                    if serde_json::to_value(existing)? == data {
+                        Ok(id)
+                    } else {
+                        Err(StorageError::Conflict(id))
+                    }
+                }
             };
         }
 
@@ -177,9 +182,10 @@ impl Storage for PostgresStorage {
         let Ok(id) = Uuid::parse_str(id) else {
             return Ok(None);
         };
+        let id = id.to_string();
         let row: Option<(sqlx::types::Json<AuditResult>,)> =
             sqlx::query_as("SELECT data FROM audits WHERE id = $1 AND org_id = $2")
-                .bind(id)
+                .bind(&id)
                 .bind(org_id)
                 .fetch_optional(&self.pool)
                 .await?;

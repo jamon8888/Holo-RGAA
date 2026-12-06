@@ -1102,6 +1102,8 @@ pub struct InstanceAuditStorage {
     api_key: String,
 }
 
+const INSTANCE_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 impl InstanceAuditStorage {
     pub fn new(base_url: &str, api_key: String) -> Result<Self, String> {
         let mut base_url =
@@ -1118,8 +1120,12 @@ impl InstanceAuditStorage {
             let path = format!("{}/", base_url.path());
             base_url.set_path(&path);
         }
+        let client = reqwest::Client::builder()
+            .timeout(INSTANCE_REQUEST_TIMEOUT)
+            .build()
+            .map_err(|_| "instance_http_client_initialization_failed".to_owned())?;
         Ok(Self {
-            client: reqwest::Client::new(),
+            client,
             base_url,
             api_key,
         })
@@ -1696,6 +1702,8 @@ macro_rules! tool_router_impl {
                     let input = request.0;
                     let timeout_ms = resolve_audit_url_timeout(input.timeout_ms)
                         .map_err(McpFailure::into_error_data)?;
+                    let deadline = tokio::time::Instant::now()
+                        + std::time::Duration::from_millis(timeout_ms);
                     let config = input.config.unwrap_or_default().into();
                     let result = run_audit_with_timeout(
                         timeout_ms,
@@ -1706,7 +1714,15 @@ macro_rules! tool_router_impl {
                         .map_err(|e| McpFailure::execution(e).into_error_data())?;
                     // A failed save keeps the result in this response and says why
                     // the id is not relisible (ADR 0009, NF-U3).
-                    let storage_error = self.storage_service.save_audit(&result).await.err();
+                    let storage_error = match tokio::time::timeout_at(
+                        deadline,
+                        self.storage_service.save_audit(&result),
+                    )
+                    .await
+                    {
+                        Ok(result) => result.err(),
+                        Err(_) => Some("storage_timeout".to_owned()),
+                    };
                     if let Some(error) = &storage_error {
                         tracing::warn!(audit_id = %result.audit_id, error = %error, "audit not stored");
                     }

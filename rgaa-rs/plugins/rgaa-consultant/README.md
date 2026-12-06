@@ -119,7 +119,7 @@ skill warns about photosensitive content before any replay. See `SPEC.md` and
 
 ## MCP Server
 
-The plugin declares `rgaa-mcp` (stdio transport), exposing **18 tools**: twelve
+The plugin declares `rgaa-mcp` (stdio transport), exposing **19 tools**: thirteen
 RGAA tools and six Compte tools. Its marketplace id is `rgaa-accessibility`;
 `rgaa-compte` and `acces-accessibility` depend on it and share this server
 process. Every accessibility skill reaches for the RGAA tools first; the `rgaa`
@@ -130,6 +130,7 @@ CLI is a fallback for when no MCP session is available, not the primary path.
 | `analyze` | `AnalyzeRequest -> AnalyzeResponse` | Per-criterion findings for one page, with evidence and justification. |
 | `audit_url` | `AuditUrlInput -> AuditUrlResult` | Whole-site audit through the orchestrator. Returns a **summary only** (`taux_global`, `etat_conformite`, `sampled_page_urls`). |
 | `get_audit_result` | `GetAuditInput -> Option<AuditResultDto>` | Retrieve a previously run audit by `audit_id`. |
+| `list_audits` | `ListAuditsInput -> Vec<AuditSummary>` | List stored audit summaries, newest first; `limit` defaults to 50 and is clamped to 1–200, with an `offset` for pagination. |
 | `get_test_methodology` | `GetTestMethodologyRequest -> GetTestMethodologyResponse` | The official RGAA verification method for one test key (e.g. `1.2.3`), from `RGAA/methodologies.json` at the pinned upstream commit. Skills cite this instead of describing a method from memory. |
 | `lint_static` | `LintStaticRequest -> LintStaticResponse` | Lint HTML, JSX/TSX or Vue **source** for missing `alt`, unlabelled form controls and nameless buttons/links — no browser, no build. Sub-millisecond per file, so it suits an edit loop. A first pass over source, **not** a conformance verdict: use `analyze` on a rendered page for that. |
 | `list_analysis_plugins` | `() -> ListAnalysisPluginsResponse` | Compiled analysis plugins, their RGAA tests, required models and whether each model is cached. Call this **before** `run_analysis_plugin`; a missing model is reported as `present: false`. |

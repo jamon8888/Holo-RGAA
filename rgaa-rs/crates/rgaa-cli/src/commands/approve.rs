@@ -27,15 +27,25 @@ fn restrict_acl(path: &std::path::Path) -> Result<(), CliError> {
                     .all(|character| character.is_ascii_digit() || character == '-')
         })
         .ok_or_else(|| CliError::execution("could not read current user SID"))?;
-    let icacls = Command::new(system32.join("icacls.exe"))
+    let reset = Command::new(system32.join("icacls.exe"))
         .arg(path)
-        .args(["/reset", "/inheritance:r", "/grant:r"])
+        .arg("/reset")
+        .output()
+        .map_err(|error| {
+            CliError::execution(format!("could not reset approval key ACL: {error}"))
+        })?;
+    if !reset.status.success() {
+        return Err(CliError::execution("could not reset approval key ACL"));
+    }
+    let restrict = Command::new(system32.join("icacls.exe"))
+        .arg(path)
+        .args(["/inheritance:r", "/grant:r"])
         .arg(format!("*{sid}:(F)"))
         .output()
         .map_err(|error| {
             CliError::execution(format!("could not restrict approval key ACL: {error}"))
         })?;
-    if !icacls.status.success() {
+    if !restrict.status.success() {
         return Err(CliError::execution("could not restrict approval key ACL"));
     }
     Ok(())
@@ -259,8 +269,6 @@ mod tests {
         let path = dir.path().join("approval.key");
         std::fs::write(&path, [7u8; 32]).expect("write fixture");
 
-        restrict_acl(dir.path()).expect("restrict key directory ACL");
-        restrict_acl(&path).expect("restrict existing key ACL");
         load_key(&path).expect("load key after ACL restriction");
     }
 

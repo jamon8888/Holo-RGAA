@@ -191,6 +191,17 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all -- --check
 
+  windows-catalogue:
+    name: Windows catalogue reparse guard
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: rgaa-rs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - run: cargo test -p rgaa-mcp --lib configured_catalogue_files_do_not_follow_reparse_points
+
   build-and-test:
     name: Build & Test
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}

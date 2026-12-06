@@ -113,9 +113,8 @@ long-lived should set the environment variable instead (systemd
 
 `rgaa-mcp-http` (and `rgaa mcp-server`) accepts a shared bearer token via
 `--auth-token` / `RGAA_MCP_TOKEN`, plus the Origin check described above —
-see [HTTP transport](#http-transport). Both are off by default, which is
-only safe while the server is bound to loopback and no untrusted process
-shares the machine.
+see [HTTP transport](#http-transport). The token is optional on loopback;
+starting on any other address without a non-blank token exits with an error.
 
 `rgaa-mcp` (stdio) has no authentication and needs none: it talks to the
 process that spawned it.

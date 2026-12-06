@@ -256,7 +256,7 @@ impl McpFailure {
         self.code.as_str()
     }
     /// Map a domain error from the audit pipeline to its MCP failure class.
-    /// `RgaaError` has no policy variant, so no case maps to `PolicyDenied`.
+    /// Egress and licence failures map to `PolicyDenied`.
     #[allow(dead_code)]
     fn from_rgaa_error(err: rgaa_core::RgaaError) -> Self {
         use rgaa_core::RgaaError;
@@ -271,7 +271,7 @@ impl McpFailure {
             | RgaaError::Analysis { .. } => Self::invalid(err.to_string()),
             RgaaError::UnsupportedSchemaVersion(_) => Self::unsupported(err.to_string()),
             RgaaError::IncompleteEvidence(_) => Self::incomplete(err.to_string()),
-            RgaaError::License(_) => Self::policy(err.to_string()),
+            RgaaError::Egress(_) | RgaaError::License(_) => Self::policy(err.to_string()),
             RgaaError::Llm { .. }
             | RgaaError::RateLimited { .. }
             | RgaaError::Timeout { .. }
@@ -294,6 +294,16 @@ impl McpFailure {
             _ => ErrorData::internal_error(message, data),
         }
     }
+}
+
+async fn validate_analyze_egress(url: &str) -> Result<(), McpFailure> {
+    rgaa_orchestrator::egress::validate_audit_url(url)
+        .await
+        .map_err(|_| McpFailure::policy("URL must resolve only to a public address"))
+}
+
+fn require_final_url(final_url: Option<&str>) -> Result<&str, McpFailure> {
+    final_url.ok_or_else(|| McpFailure::policy("browser did not report the final URL"))
 }
 
 const SECRET_KEYS: &[&str] = &[
@@ -1166,13 +1176,18 @@ impl ToolServer {
             Ok(domain) => domain,
             Err(failure) => return Err(FileFailure::Failed(failure.message)),
         };
-        match tokio::time::timeout(
-            budget,
-            self.analyze_service
-                .analyze_with_screenshot_writer(domain, screenshot_writer),
-        )
-        .await
-        {
+        if let Err(failure) = validate_analyze_egress(&domain.url).await {
+            return Err(FileFailure::Failed(failure.message));
+        }
+        let analysis = async {
+            let result = self
+                .analyze_service
+                .analyze_with_screenshot_writer(domain, screenshot_writer)
+                .await?;
+            validate_analyze_egress(require_final_url(result.final_url.as_deref())?).await?;
+            Ok::<_, McpFailure>(result)
+        };
+        match tokio::time::timeout(budget, analysis).await {
             Err(_) => Err(FileFailure::TimedOut),
             Ok(Err(failure)) => Err(FileFailure::Failed(failure.message)),
             Ok(Ok(result)) => Ok(result.findings),
@@ -1239,9 +1254,17 @@ macro_rules! tool_router_impl {
                         .0
                         .to_domain()
                         .map_err(McpFailure::into_error_data)?;
+                    validate_analyze_egress(&domain.url)
+                        .await
+                        .map_err(McpFailure::into_error_data)?;
                     let result = self
                         .analyze_service
                         .analyze_with_screenshot_writer(domain, screenshot_writer)
+                        .await
+                        .map_err(McpFailure::into_error_data)?;
+                    let final_url = require_final_url(result.final_url.as_deref())
+                        .map_err(McpFailure::into_error_data)?;
+                    validate_analyze_egress(final_url)
                         .await
                         .map_err(McpFailure::into_error_data)?;
                     if !result.completed && result.errors.is_empty() {
@@ -1590,6 +1613,12 @@ impl ServerHandler for ToolServer {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_final_url_is_denied() {
+        let failure = require_final_url(None).unwrap_err();
+        assert_eq!(failure.code(), "POLICY_DENIED");
+    }
 
     struct CaptureProbe;
 

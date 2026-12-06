@@ -4,7 +4,6 @@ use axum::{
     Json,
 };
 use serde::{Deserialize, Serialize};
-use std::net::IpAddr;
 use std::sync::Arc;
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
@@ -499,7 +498,7 @@ fn map_storage_error(error: StorageError) -> StatusCode {
 
 /// Longest URL accepted for an audit. Longer values are refused before any
 /// DNS lookup or crawl work.
-pub const MAX_AUDIT_URL_LEN: usize = 2048;
+pub const MAX_AUDIT_URL_LEN: usize = rgaa_orchestrator::egress::MAX_AUDIT_URL_LEN;
 
 /// `true` for every address that must never be reached from an audit: loopback,
 /// RFC1918 and unique-local, link-local (which includes the 169.254.169.254
@@ -514,54 +513,9 @@ pub const MAX_AUDIT_URL_LEN: usize = 2048;
 /// This is a 400, not a 500: the caller supplied an unreachable or forbidden
 /// target. A `url::Url` parse failure is the same class of user error.
 pub async fn validate_audit_url(raw: &str) -> Result<(), StatusCode> {
-    if raw.is_empty() || raw.len() > MAX_AUDIT_URL_LEN {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    let parsed = url::Url::parse(raw).map_err(|_| StatusCode::BAD_REQUEST)?;
-    if !matches!(parsed.scheme(), "http" | "https")
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
-    {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    let port = parsed
-        .port_or_known_default()
-        .ok_or(StatusCode::BAD_REQUEST)?;
-
-    match parsed.host() {
-        Some(url::Host::Ipv4(v4)) => {
-            if is_forbidden_ip(IpAddr::V4(v4)) {
-                return Err(StatusCode::BAD_REQUEST);
-            }
-        }
-        Some(url::Host::Ipv6(v6)) => {
-            if is_forbidden_ip(IpAddr::V6(v6)) {
-                return Err(StatusCode::BAD_REQUEST);
-            }
-        }
-        Some(url::Host::Domain(host)) => {
-            if forbidden_domain(host) {
-                return Err(StatusCode::BAD_REQUEST);
-            }
-            // `lookup_host` resolves via the system resolver without making
-            // a request to the target. Fail closed on any resolution error.
-            let addresses = tokio::net::lookup_host((host, port))
-                .await
-                .map_err(|_| StatusCode::BAD_REQUEST)?;
-            let mut saw_one = false;
-            for addr in addresses {
-                saw_one = true;
-                if is_forbidden_ip(addr.ip()) {
-                    return Err(StatusCode::BAD_REQUEST);
-                }
-            }
-            if !saw_one {
-                return Err(StatusCode::BAD_REQUEST);
-            }
-        }
-        None => return Err(StatusCode::BAD_REQUEST),
-    }
-    Ok(())
+    rgaa_orchestrator::egress::validate_audit_url(raw)
+        .await
+        .map_err(|_| StatusCode::BAD_REQUEST)
 }
 
 // ---- incoming bundle validation ------------------------------------------

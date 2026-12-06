@@ -1211,13 +1211,15 @@ impl ObscuraBridge {
             .capture_evidence(ws, session_id, request, &violations, screenshot_writer)
             .await?;
         let igt = self.run_igt_keyboard(ws, session_id, request).await;
-        let current_url = extract_current_url_from_cdp_response(&Self::cdp_send_session(
-            ws,
-            session_id,
-            "Runtime.evaluate",
-            serde_json::json!({"expression": "location.href", "returnByValue": true}),
-        )
-        .await?)?
+        let current_url = extract_current_url_from_cdp_response(
+            &Self::cdp_send_session(
+                ws,
+                session_id,
+                "Runtime.evaluate",
+                serde_json::json!({"expression": "location.href", "returnByValue": true}),
+            )
+            .await?,
+        )?
         .to_owned();
         Ok((raw, evidence, igt, current_url))
     }

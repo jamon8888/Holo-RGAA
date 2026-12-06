@@ -196,7 +196,7 @@ le travail est compté dans les exigences.
 | Modes IA `Off`, `Byok`, `Managed` ; fournisseurs multiples | **[code]** repris | `rgaa-core/src/provider.rs` (`LlmMode`) |
 | Réponses LLM enregistrées et rejouées en CI (échec dur si absent) | **[code]** repris | `rgaa-holo/src/cassette.rs` |
 | Rapports PDF, déclarations 12 pays ; **aucune marque blanche** (logo, couleurs) | **[code]** ; marque blanche **neuve** (F-VEI-3) | `rgaa-report` |
-| **Harnais d'évaluation agentique** | **Absent** | `plugins/rgaa-consultant/tests/README-eval.md` |
+| **Harnais d'évaluation agentique complet** | **Partiel** : rejeu cassette-only des réponses LLM et vérification d'invariants dans `rgaa-test-corpus` ; le verdict final de l'agent et les prix catalogue ne sont pas évalués | `plugins/rgaa-consultant/tests/README-eval.md` |
 | Évaluation des plugins par SkillEvaluator 1.3.1 sans clé | **[mesure]** du 2026-12-02 : skills de `rgaa-consultant` (16), `acces-accessibility` et `rgaa-codex` chargées par les 7 agents profilés ; qualité 86–93/100 ; Tier 1 sur `skills/audit` 9/9, 4 remarques de schéma ; **non câblée en CI** | ADR 0006 |
 | Collecte DNS (MX / TXT), certificat TLS, analyse de dépôts, documents PDF, données d'organisation | **Absents** | — |
 

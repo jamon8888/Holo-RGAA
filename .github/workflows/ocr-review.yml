@@ -13,6 +13,11 @@ on:
         description: SHA de tête de la PR
         required: true
 
+# Une nouvelle revue de PR rend l'ancienne inutile, y compris en dispatch manuel.
+concurrency:
+  group: ocr-review-${{ github.event.pull_request.number || inputs.pr_number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
   pull-requests: write

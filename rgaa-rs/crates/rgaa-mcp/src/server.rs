@@ -1805,25 +1805,30 @@ mod tests {
             .expect("first analyze succeeds");
         assert!(first.completed, "analyze failed: {:?}", first.errors);
         let (parent, workers) = {
+            fn children_of(pid: u32) -> Vec<u32> {
+                std::fs::read_dir(format!("/proc/{pid}/task"))
+                    .expect("process threads")
+                    .filter_map(Result::ok)
+                    .flat_map(|thread| {
+                        std::fs::read_to_string(thread.path().join("children"))
+                            .unwrap_or_default()
+                            .split_whitespace()
+                            .filter_map(|child| child.parse::<u32>().ok())
+                            .collect::<Vec<_>>()
+                    })
+                    .collect()
+            }
+
             let parent_pid = std::process::id();
-            let children =
-                std::fs::read_to_string(format!("/proc/{parent_pid}/task/{parent_pid}/children"))
-                    .expect("test child processes");
-            let server_pid = children
-                .split_whitespace()
-                .filter_map(|pid| pid.parse::<u32>().ok())
+            let server_pid = children_of(parent_pid)
+                .into_iter()
                 .find(|pid| {
                     std::fs::read_to_string(format!("/proc/{pid}/cmdline")).is_ok_and(|cmdline| {
                         cmdline.contains("serve") && cmdline.contains("--port")
                     })
                 })
                 .expect("Obscura server child");
-            let workers =
-                std::fs::read_to_string(format!("/proc/{server_pid}/task/{server_pid}/children"))
-                    .unwrap_or_default()
-                    .split_whitespace()
-                    .filter_map(|pid| pid.parse::<u32>().ok())
-                    .collect::<Vec<_>>();
+            let workers = children_of(server_pid);
             assert!(!workers.is_empty(), "expected Obscura workers");
             (server_pid, workers)
         };

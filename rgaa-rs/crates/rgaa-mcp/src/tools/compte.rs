@@ -981,12 +981,14 @@ origine = "verdict_automatique"
         std::fs::create_dir_all(&directory).expect("fixture directory");
         let regular = directory.join("regular.toml");
         let link = directory.join("link.toml");
-        std::fs::write(&regular, "fixture").expect("regular fixture file");
+        let fixture = "fixture";
+        let max_bytes = fixture.len();
+        std::fs::write(&regular, fixture).expect("regular fixture file");
         symlink_file(&regular, &link).expect("symlink fixture");
-        assert!(read_catalogue_file(regular.to_str().expect("path"), 7)
+        assert!(read_catalogue_file(regular.to_str().expect("path"), max_bytes)
             .await
             .is_ok());
-        assert!(read_catalogue_file(link.to_str().expect("path"), 7)
+        assert!(read_catalogue_file(link.to_str().expect("path"), max_bytes)
             .await
             .is_err());
         std::fs::remove_dir_all(directory).expect("remove fixture directory");

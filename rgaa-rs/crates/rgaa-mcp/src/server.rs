@@ -1724,6 +1724,7 @@ fn resolve_audit_url_timeout(timeout_ms: Option<u64>) -> Result<u64, McpFailure>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::Ordering;
 
     #[tokio::test]
     async fn audit_url_timeout_stops_a_slow_audit() {

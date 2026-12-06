@@ -1,5 +1,46 @@
 use std::path::PathBuf;
 
+#[cfg(windows)]
+fn restrict_acl(path: &std::path::Path) -> Result<(), CliError> {
+    use std::process::Command;
+
+    let system_root = std::env::var_os("SystemRoot")
+        .ok_or_else(|| CliError::execution("SystemRoot is unavailable"))?;
+    let system32 = std::path::PathBuf::from(system_root).join("System32");
+    let whoami = Command::new(system32.join("whoami.exe"))
+        .args(["/user", "/fo", "csv", "/nh"])
+        .output()
+        .map_err(|error| {
+            CliError::execution(format!("could not identify current user: {error}"))
+        })?;
+    if !whoami.status.success() {
+        return Err(CliError::execution("could not identify current user"));
+    }
+    let output = String::from_utf8_lossy(&whoami.stdout);
+    let sid = output
+        .split(|character: char| !character.is_ascii_alphanumeric() && character != '-')
+        .find(|field| {
+            field.starts_with("S-")
+                && !field[2..].is_empty()
+                && field[2..]
+                    .chars()
+                    .all(|character| character.is_ascii_digit() || character == '-')
+        })
+        .ok_or_else(|| CliError::execution("could not read current user SID"))?;
+    let icacls = Command::new(system32.join("icacls.exe"))
+        .arg(path)
+        .args(["/reset", "/inheritance:r", "/grant:r"])
+        .arg(format!("*{sid}:(F)"))
+        .output()
+        .map_err(|error| {
+            CliError::execution(format!("could not restrict approval key ACL: {error}"))
+        })?;
+    if !icacls.status.success() {
+        return Err(CliError::execution("could not restrict approval key ACL"));
+    }
+    Ok(())
+}
+
 use rgaa_remediation::{ApprovalKey, PatchProposal};
 
 use crate::commands::{write_output, CommonArgs};
@@ -44,8 +85,9 @@ fn check_key_parent(path: &std::path::Path) -> Result<(), CliError> {
         }
     }
     #[cfg(not(unix))]
-    // shortcut: Windows ACL ownership and write access are not inspected; add ACL checks if Windows key paths are supported.
     let _ = metadata;
+    #[cfg(windows)]
+    restrict_acl(parent)?;
     Ok(())
 }
 
@@ -101,6 +143,8 @@ pub(crate) fn load_key(path: &std::path::Path) -> Result<ApprovalKey, CliError> 
             )));
         }
     }
+    #[cfg(windows)]
+    restrict_acl(path)?;
     let bytes = std::fs::read(path).map_err(|e| {
         CliError::execution(format!(
             "{}: approval impossible without an existing key: {e}",
@@ -166,7 +210,7 @@ fn write_key_atomically_with(
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or_else(|| std::path::Path::new("."));
-    // shortcut: Windows temp files inherit the parent DACL; enforce a current-user-only ACL when a supported API is available.
+    // The parent ACL is restricted before this private temporary file is created.
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
     write(temp.as_file_mut(), bytes)?;
     temp.as_file().sync_all()?;
@@ -206,6 +250,18 @@ mod tests {
             std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         }
         dir
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn restricts_existing_key_and_parent_acls() {
+        let dir = tempfile::tempdir().expect("create test directory");
+        let path = dir.path().join("approval.key");
+        std::fs::write(&path, [7u8; 32]).expect("write fixture");
+
+        restrict_acl(dir.path()).expect("restrict key directory ACL");
+        restrict_acl(&path).expect("restrict existing key ACL");
+        load_key(&path).expect("load key after ACL restriction");
     }
 
     #[test]

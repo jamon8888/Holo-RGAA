@@ -310,13 +310,19 @@ mod tests {
             tokio::task::yield_now().await;
         }
 
-        let abort_on_drop = AbortCrawlOnDrop(crawl_handle.abort_handle());
-        assert!(tokio::time::timeout(Duration::from_millis(1), async move {
-            let _abort_on_drop = abort_on_drop;
-            std::future::pending::<()>().await;
-        })
-        .await
-        .is_err());
+        {
+            let abort_on_drop = AbortCrawlOnDrop(crawl_handle.abort_handle());
+            let call_future = async move {
+                let _abort_on_drop = abort_on_drop;
+                std::future::pending::<()>().await;
+            };
+            tokio::pin!(call_future);
+            tokio::select! {
+                biased;
+                () = &mut call_future => panic!("call future should remain pending"),
+                () = tokio::task::yield_now() => (),
+            }
+        }
         assert!(crawl_handle.await.unwrap_err().is_cancelled());
     }
 }

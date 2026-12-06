@@ -8,6 +8,47 @@ use crate::CliError;
 /// Environment variable that overrides where the approval key lives.
 const KEY_FILE_ENV: &str = "RGAA_APPROVAL_KEY_FILE";
 
+fn check_key_parent(path: &std::path::Path) -> Result<(), CliError> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    let metadata = std::fs::symlink_metadata(parent).map_err(|e| {
+        CliError::execution(format!(
+            "{}: cannot inspect approval key directory: {e}",
+            parent.display()
+        ))
+    })?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(CliError::execution(format!(
+            "{}: approval key parent must be a directory, not a symbolic link",
+            parent.display()
+        )));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        // SAFETY: getuid reads the real user ID and has no pointer arguments or side effects.
+        if metadata.uid() != unsafe { libc::getuid() } {
+            return Err(CliError::execution(format!(
+                "{}: approval key directory must be owned by the current user",
+                parent.display()
+            )));
+        }
+        if metadata.permissions().mode() & 0o022 != 0 {
+            return Err(CliError::execution(format!(
+                "{}: approval key directory is writable by group or others; restrict it with `chmod 700 {}`",
+                parent.display(),
+                parent.display()
+            )));
+        }
+    }
+    #[cfg(not(unix))]
+    // shortcut: Windows ACL ownership and write access are not inspected; add ACL checks if Windows key paths are supported.
+    let _ = metadata;
+    Ok(())
+}
+
 /// Arguments for `approve`: the human step that turns a proposal into an approval token.
 #[derive(Debug, clap::Args)]
 pub struct ApproveArgs {
@@ -36,6 +77,7 @@ pub(crate) fn default_key_path() -> Result<PathBuf, CliError> {
 }
 
 pub(crate) fn load_key(path: &std::path::Path) -> Result<ApprovalKey, CliError> {
+    check_key_parent(path)?;
     let metadata = std::fs::symlink_metadata(path).map_err(|e| {
         CliError::execution(format!(
             "{}: approval impossible without an existing key: {e}",
@@ -85,8 +127,20 @@ fn load_or_create_key(path: &std::path::Path) -> Result<ApprovalKey, CliError> {
     getrandom::getrandom(&mut bytes)
         .map_err(|e| CliError::execution(format!("no randomness: {e}")))?;
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            let mut builder = std::fs::DirBuilder::new();
+            builder
+                .recursive(true)
+                .mode(0o700)
+                .create(dir)
+                .map_err(io)?;
+        }
+        #[cfg(not(unix))]
         std::fs::create_dir_all(dir).map_err(io)?;
     }
+    check_key_parent(path)?;
     write_key_atomically(path, &bytes).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             CliError::execution(format!("{}: approval key already exists", path.display()))
@@ -144,9 +198,19 @@ fn token_for(proposal_id: &str, proposal_hash: &str, key: &ApprovalKey) -> Strin
 mod tests {
     use super::*;
 
+    fn private_tempdir() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        dir
+    }
+
     #[test]
     fn key_is_created_once_and_private() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_tempdir();
         let path = dir.path().join("approval.key");
         let a = load_or_create_key(&path).unwrap();
         let b = load_or_create_key(&path).unwrap();
@@ -164,7 +228,7 @@ mod tests {
 
     #[test]
     fn interrupted_key_write_leaves_no_final_file() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_tempdir();
         let path = dir.path().join("approval.key");
 
         let error = write_key_atomically_with(&path, &[7u8; 32], |file, bytes| {
@@ -179,7 +243,7 @@ mod tests {
 
     #[test]
     fn partial_existing_key_is_preserved_and_rejected() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_tempdir();
         let path = dir.path().join("approval.key");
         std::fs::write(&path, [7u8; 12]).unwrap();
 
@@ -192,7 +256,7 @@ mod tests {
     fn refuses_group_or_other_readable_key_without_exposing_its_contents() {
         use std::os::unix::fs::PermissionsExt;
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_tempdir();
         let path = dir.path().join("approval.key");
         let secret = b"this key must never appear in the error";
         std::fs::write(&path, [secret.as_slice(), &[0; 8]].concat()).unwrap();
@@ -205,8 +269,53 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn refuses_group_or_other_writable_key_parent_and_accepts_private_parent() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = private_tempdir();
+        let parent = dir.path().join("parent");
+        std::fs::create_dir(&parent).unwrap();
+        let path = parent.join("approval.key");
+        std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o777)).unwrap();
+
+        let error = load_or_create_key(&path).unwrap_err().to_string();
+        assert!(error.contains("writable by group or others"));
+        assert!(!path.exists());
+
+        std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).unwrap();
+        load_or_create_key(&path).unwrap();
+        std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(load_key(&path)
+            .unwrap_err()
+            .to_string()
+            .contains("writable by group or others"));
+        std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(load_key(&path).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn creates_key_parent_with_private_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = private_tempdir();
+        let path = dir.path().join("nested").join("approval.key");
+        load_or_create_key(&path).unwrap();
+
+        assert_eq!(
+            std::fs::metadata(path.parent().unwrap())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn refuses_symbolic_link_key() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_tempdir();
         let target = dir.path().join("target.key");
         let link = dir.path().join("approval.key");
         std::fs::write(&target, [7u8; 32]).unwrap();

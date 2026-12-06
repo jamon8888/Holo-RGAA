@@ -59,6 +59,9 @@ getrandom = { workspace = true }
 tempfile = "3"
 lettre = { version = "0.11.25", default-features = false, features = ["smtp-transport", "builder", "rustls-tls"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 rgaa-agent = { path = "../rgaa-agent" }
 rgaa-holo = { path = "../rgaa-holo" }

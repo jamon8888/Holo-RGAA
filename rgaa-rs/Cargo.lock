@@ -8446,6 +8446,7 @@ dependencies = [
 name = "rgaa-mcp"
 version = "0.2.0"
 dependencies = [
+ "anyhow",
  "async-trait",
  "cap-std",
  "chrono",
@@ -8458,6 +8459,7 @@ dependencies = [
  "rgaa-catalogue",
  "rgaa-core",
  "rgaa-explore",
+ "rgaa-leviers",
  "rgaa-license",
  "rgaa-linter",
  "rgaa-obscura",

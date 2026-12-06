@@ -25,6 +25,8 @@ pub enum RgaaError {
     Crawl(String),
     #[error("Browser error: {0}")]
     Browser(String),
+    #[error("Egress policy denied URL: {0}")]
+    Egress(String),
     #[error("Axe-core error: {0}")]
     AxeCore(String),
     #[error("LLM API error: {0}")]

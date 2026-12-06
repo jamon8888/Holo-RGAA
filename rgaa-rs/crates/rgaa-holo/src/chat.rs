@@ -83,6 +83,30 @@ impl ChatBackend {
         self.transport.endpoint = endpoint.into();
         self
     }
+
+    /// Opt in to returning accessible Mistral thinking blocks separately
+    /// from the verdict through [`Self::evaluate_with_diagnostics`].
+    #[must_use]
+    pub fn with_thinking_diagnostics(mut self) -> Self {
+        self.transport.capture_thinking = true;
+        self
+    }
+
+    /// Evaluates a prompt and returns optional thinking as a separate
+    /// diagnostic artifact. The verdict always comes from final `text`.
+    ///
+    /// # Errors
+    /// Returns [`RgaaError`] when model calls are disabled or the transport
+    /// cannot complete or parse the response.
+    pub async fn evaluate_with_diagnostics(
+        &self,
+        prompt: &str,
+    ) -> Result<(HoloResponse, Option<String>), RgaaError> {
+        self.guard()?;
+        self.transport
+            .complete_with_diagnostics(ChatTransport::text_messages(prompt))
+            .await
+    }
 }
 
 #[async_trait]
@@ -197,6 +221,40 @@ mod tests {
             "{req}"
         );
         assert!(req.contains("gpt-4o-mini"), "{req}");
+    }
+
+    #[tokio::test]
+    async fn configured_diagnostics_are_returned_separately_only_after_opt_in() {
+        let fixture = include_str!("../tests/fixtures/mistral-thinking.json");
+        let disabled_server = spawn_mock_server(fixture);
+        let settings = settings(&[
+            ("RGAA_LLM_PROVIDER", "ollama"),
+            ("RGAA_LLM_MODEL", "fake-model"),
+        ]);
+        let disabled = ChatBackend::new(&settings)
+            .unwrap()
+            .with_endpoint(disabled_server.url());
+        let (response, diagnostic) = disabled
+            .evaluate_with_diagnostics("offline fixture")
+            .await
+            .unwrap();
+        assert_eq!(response.verdict, "fail");
+        assert!(diagnostic.is_none());
+
+        let enabled_server = spawn_mock_server(fixture);
+        let enabled = ChatBackend::new(&settings)
+            .unwrap()
+            .with_endpoint(enabled_server.url())
+            .with_thinking_diagnostics();
+        let (response, diagnostic) = enabled
+            .evaluate_with_diagnostics("offline fixture")
+            .await
+            .unwrap();
+        assert_eq!(response.verdict, "fail");
+        assert_eq!(
+            diagnostic.as_deref(),
+            Some("Brouillon : {\"verdict\":\"pass\",\"confidence\":0.2,\"justification\":\"diagnostic seulement\"}")
+        );
     }
 
     /// The body of the recorded request, as JSON.
@@ -317,7 +375,7 @@ mod tests {
 
         // …and the same values are what provenance reports.
         let p = backend.provenance();
-        assert_eq!(p.temperature, 0.0);
+        assert_eq!(p.temperature, Some(0.0));
         assert_eq!(p.max_tokens, 777);
         assert_eq!(p.provider, "vllm");
         assert_eq!(p.model, "m");

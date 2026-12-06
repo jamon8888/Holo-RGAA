@@ -1,6 +1,6 @@
 //! Identifiant d'un élément dans un référentiel connu.
 
-use std::{fmt, str::FromStr};
+use std::{borrow::Cow, fmt, str::FromStr};
 
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
@@ -37,6 +37,16 @@ impl QualifiedId {
     }
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    /// Wire spelling used by legacy Finding outputs: bare for RGAA, qualified otherwise.
+    #[must_use]
+    pub fn finding_wire_id(&self) -> Cow<'_, str> {
+        if self.referential == "rgaa" {
+            Cow::Borrowed(&self.id)
+        } else {
+            Cow::Owned(self.to_string())
+        }
     }
 }
 

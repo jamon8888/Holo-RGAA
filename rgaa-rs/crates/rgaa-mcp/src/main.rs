@@ -5,22 +5,10 @@ use rgaa_mcp::{
 use rmcp::{transport::io::stdio, ServiceExt};
 use std::sync::Arc;
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Loads `.env` from the working directory (or any parent) so a local
-    // checkout is configured by that one file. Variables already present in
-    // the real environment always win, so a container or systemd unit keeps
-    // precedence over a stray `.env`. Deliberately in the binary only: a
-    // library must never reach for the filesystem behind its caller.
-    let _ = dotenvy::dotenv();
-    // Then the user-wide file `install.sh` creates, for runs started outside a
-    // project (Claude Desktop spawns rgaa-mcp with no useful cwd). Never
-    // overrides a variable already set.
-    if let Some(dir) = rgaa_license::LicenseCache::default_dir() {
-        let _ = dotenvy::from_path(dir.join(".env"));
-    }
+mod secrets;
 
-    // Help and version must not start the stdio server.
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("rgaa-mcp: RGAA MCP server over stdio");
@@ -30,6 +18,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.iter().any(|a| a == "--version" || a == "-V") {
         println!("rgaa-mcp {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
+    }
+    // Project settings first; then split user files, with the legacy `.env`
+    // last. Existing process environment variables keep priority throughout.
+    // Deliberately in the binary only: a library must never read caller files.
+    secrets::load_project_env()?;
+    if let Some(dir) = rgaa_license::LicenseCache::default_dir() {
+        secrets::load_secret_files([
+            dir.join("llm.env"),
+            dir.join("compte.env"),
+            dir.join(".env"),
+        ])?;
     }
 
     tracing_subscriber::fmt()

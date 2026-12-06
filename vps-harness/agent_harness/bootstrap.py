@@ -173,7 +173,7 @@ def bootstrap(mode: str, runner: "Runner") -> dict:
         "status": "error" if counts["errors"] else "ok",
         "agents": agents,
         "summary": counts,
-        "note": "check is read-only; apply backs up before each write and is idempotent.",
+        "note": "check is read-only; apply backs up recognized non-secret configs before each write and is idempotent.",
     }
 
 

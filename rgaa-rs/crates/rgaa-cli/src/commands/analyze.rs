@@ -180,7 +180,7 @@ fn render_output(result: &rgaa_core::AuditResult, format: &str) -> Result<String
         "json" => serde_json::to_string_pretty(result)
             .map_err(|error| CliError::execution(error.to_string())),
         "table" => Ok(render_table(result)),
-        "html" => Ok(render_html(result)),
+        "html" => render_html(result),
         other => Err(CliError::invalid_input(format!(
             "unsupported format '{other}'"
         ))),
@@ -233,9 +233,10 @@ fn render_table(result: &rgaa_core::AuditResult) -> String {
     out
 }
 
-fn render_html(result: &rgaa_core::AuditResult) -> String {
-    let bundle = rgaa_core::AuditBundle::from(result.clone());
-    rgaa_report::report::html::generate_html_report(&bundle)
+fn render_html(result: &rgaa_core::AuditResult) -> Result<String, CliError> {
+    let bundle = rgaa_core::AuditBundle::try_from(result.clone())
+        .map_err(|error| CliError::execution(error.to_string()))?;
+    Ok(rgaa_report::report::html::generate_html_report(&bundle))
 }
 
 fn resolve_url(

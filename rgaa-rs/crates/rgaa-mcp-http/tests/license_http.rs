@@ -107,12 +107,34 @@ async fn free_tier_lints_but_analyze_is_402_with_the_licence_error() {
     assert_eq!(body["id"], 2);
     assert!(body.get("result").is_none(), "{body}");
     assert_eq!(body["error"]["code"], -32002);
+    assert!(body["error"]["message"]
+        .as_str()
+        .unwrap()
+        .starts_with("tool `analyze`:"));
     assert_eq!(body["error"]["data"]["code"], "feature_not_in_tier");
     assert_eq!(body["error"]["data"]["required_tier"], "professional");
     assert_eq!(
         body["error"]["data"]["upgrade_url"],
         "https://example.test/upgrade"
     );
+}
+
+#[tokio::test]
+async fn source_map_refusal_names_tool_and_feature_over_http() {
+    let addr = spawn(free_gate(), None).await;
+    let refused = post(
+        addr,
+        &call(3, "source_map", json!({"source_root":".","findings":[]})),
+    )
+    .await;
+
+    assert_eq!(refused.status().as_u16(), 402);
+    let body: Value = refused.json().await.expect("json");
+    assert!(body["error"]["message"]
+        .as_str()
+        .unwrap()
+        .starts_with("tool `source_map`:"));
+    assert_eq!(body["error"]["data"]["feature"], "remediation");
 }
 
 #[tokio::test]

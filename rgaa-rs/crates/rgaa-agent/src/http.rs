@@ -41,7 +41,10 @@ impl HttpClientExt for LlmHttpClient {
         T: Into<Bytes> + WasmCompatSend,
         U: From<Bytes> + WasmCompatSend + 'static,
     {
-        let response = self.0.send::<T, Bytes>(req);
+        let req = req.map(Into::into);
+        let (parts, body) = req.into_parts();
+        let req = Request::from_parts(parts, remove_null_temperature(body));
+        let response = self.0.send::<Bytes, Bytes>(req);
         async move {
             let (parts, body) = response.await?.into_parts();
             let body: LazyBody<U> =
@@ -71,6 +74,22 @@ impl HttpClientExt for LlmHttpClient {
     {
         self.0.send_streaming(req)
     }
+}
+
+/// `rig` serializes an unset temperature as JSON null when `top_p` is used;
+/// OpenAI-compatible APIs expect the mutually exclusive field to be omitted.
+fn remove_null_temperature(body: Bytes) -> Bytes {
+    let Ok(mut json) = serde_json::from_slice::<Value>(&body) else {
+        return body;
+    };
+    if json.get("temperature") != Some(&Value::Null) {
+        return body;
+    }
+    let Some(object) = json.as_object_mut() else {
+        return body;
+    };
+    object.remove("temperature");
+    serde_json::to_vec(&json).map_or(body, Bytes::from)
 }
 
 /// Rewrites every list-shaped `choices[].message.content` to the
@@ -134,6 +153,27 @@ mod tests {
             content_of(flatten_content(Bytes::from(body.to_string()))),
             json!("")
         );
+    }
+
+    #[test]
+    fn recorded_thinking_fixture_flattens_to_final_text_only() {
+        let body = Bytes::from_static(include_bytes!(
+            "../../rgaa-holo/tests/fixtures/mistral-thinking.json"
+        ));
+        let flattened = flatten_content(body);
+        let content = content_of(flattened);
+        assert!(content.as_str().unwrap().contains("\"verdict\":\"fail\""));
+        assert!(!content.as_str().unwrap().contains("diagnostic seulement"));
+    }
+
+    #[test]
+    fn recorded_truncated_fixture_stays_truncated_and_cannot_use_thinking() {
+        let body = Bytes::from_static(include_bytes!(
+            "../../rgaa-holo/tests/fixtures/mistral-truncated.json"
+        ));
+        let content = content_of(flatten_content(body));
+        assert_eq!(content, json!("{\"verdict\":\"fail\",\"confidence\":0.9,"));
+        assert!(!content.as_str().unwrap().contains("raisonnement factice"));
     }
 
     #[test]

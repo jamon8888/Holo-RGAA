@@ -1,19 +1,45 @@
-//! Final-URL guard for browser captures.
+//! Shared audit URL policy and final-URL guard for browser captures.
 //!
 //! The API checks the URL it is given, but a public page can redirect the browser to a
 //! private address (cloud metadata, an internal service). The page context records the URL
 //! the browser ended on (`page.url`); a capture that ended somewhere private is dropped before
 //! its content can reach a result.
 //!
-//! shortcut: this checks where the page ended, not the sub-requests it made on the way, and a
-//! host that answers "public" here and "private" to the browser is not caught. Block private
-//! ranges at the network level where the browser runs; this is the second line.
+//! shortcut: Obscura's audit path does not wire a pre-request CDP interception hook, so a public
+//! URL that redirects or loads subresources from private addresses can reach them before this
+//! final-URL check drops the capture. DNS can also change between validation and browser connect.
+//! Add browser-side interception or connection pinning when the substrate exposes a safe hook.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::time::Duration;
 
+use rgaa_core::RgaaError;
 use rgaa_spider::{forbidden_domain, is_forbidden_ip};
+
+/// Longest URL accepted for an audit.
+pub const MAX_AUDIT_URL_LEN: usize = 2048;
+
+/// Shared initial-URL policy for `/audit` and MCP `analyze`.
+///
+/// # Errors
+/// Returns [`RgaaError::Egress`] when the URL is malformed, too long, contains credentials,
+/// uses a non-HTTP(S) scheme, or resolves to a non-public address.
+#[must_use = "validate the URL before navigating the browser"]
+pub async fn validate_audit_url(raw: &str) -> rgaa_core::Result<()> {
+    if raw.is_empty() || raw.len() > MAX_AUDIT_URL_LEN {
+        return Err(RgaaError::Egress("audit URL is not public".into()));
+    }
+    let url = url::Url::parse(raw).map_err(|_| RgaaError::Egress("invalid audit URL".into()))?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || !final_url_is_public(raw).await
+    {
+        return Err(RgaaError::Egress("audit URL is not public".into()));
+    }
+    Ok(())
+}
 
 /// One DNS lookup must not hold a batch for long: a resolver that does not answer is treated
 /// like one that refuses (fail closed).
@@ -110,7 +136,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn drops_a_capture_that_was_redirected_to_a_private_address() {
+    async fn drops_a_public_url_capture_that_redirected_to_a_private_address() {
         let mut contexts = HashMap::from([
             (
                 "https://public.example/".to_string(),
@@ -129,6 +155,12 @@ mod tests {
         assert!(!contexts.contains_key("https://public.example/"));
         assert!(contexts.contains_key("https://1.1.1.1/"));
         assert!(contexts.contains_key("https://no-final.example/"));
+    }
+
+    #[tokio::test]
+    async fn shared_audit_policy_rejects_loopback_before_navigation() {
+        assert!(validate_audit_url("http://127.0.0.1:8080/").await.is_err());
+        assert!(validate_audit_url("http://[::1]/").await.is_err());
     }
 
     #[tokio::test]

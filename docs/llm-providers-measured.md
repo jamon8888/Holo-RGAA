@@ -26,6 +26,12 @@ failed every batch with `ProviderResponseError: status 200 OK` (strategy note
 B.3). `rgaa_agent::http::LlmHttpClient` now keeps only the `text` blocks
 before rig decodes the body; reasoning is never read as a verdict.
 
+`ChatBackend::with_thinking_diagnostics()` opts a direct `rgaa-holo` caller
+into a separate thinking artifact from `evaluate_with_diagnostics()`. Ordinary
+evaluation does not return it. The `rig` agent path normalizes the response to
+final `text` before decoding and does not expose the thinking artifact. Audit
+verdicts and justifications use final text on both paths.
+
 ## NVIDIA NIM (`integrate.api.nvidia.com`)
 
 | Setting | Value | Why |

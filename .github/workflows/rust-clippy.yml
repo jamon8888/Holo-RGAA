@@ -7,6 +7,11 @@
 # More details at https://github.com/rust-lang/rust-clippy
 # and https://rust-lang.github.io/rust-clippy/
 
+# Remplace les analyses obsolètes d'une PR, tout en gardant les runs de branche.
+concurrency:
+  group: rust-clippy-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 name: rust-clippy analyze
 
 on:

@@ -4,7 +4,7 @@
 |---|---|
 | **Statut** | **v1 brouillon** (2026-12-04). Document chapeau : il **réunit** le [PRD Europe](PRD-holo-rgaa-europe.md) (socle d'audit, pilote M1) et le [PRD Holo Compte](PRD-holo-compte-agences-esn.md) (agences et ESN), et y ajoute l'**état réel du code mesuré le 2026-12-04**. Il ne réécrit pas leurs exigences : il les range dans un modèle commun et dit lesquelles passent en premier. Les questions encore ouvertes restent ouvertes (§14). |
 | **Portée** | Vision, modèle de plateforme, architecture, ordre des domaines, état réel et dette bloquante, jalons. |
-| **Entrées** | PRD Europe v3 · PRD Holo Compte v1.8 · [domaines cibles](domaines-cibles-et-ameliorations.md) · [socle d'audits métiers](socle-audits-metiers-agences-esn.md) · cartes Wayfinder ([PRD unique](../wayfinder/map-prd-unique-v3.1.md), [Holo Compte](../wayfinder/map-holo-compte.md)) · ADR 0004 à 0007 · [rapport de débogage du 2026-12-04](../audits/bugs-rgaa-mcp-2026-12-04.md) · **issues et PR GitHub ouvertes au 2026-12-04** (149 issues, PR #616 ; `origin/master` @ `be38f8d`), rapprochées en §7, §8 et l'annexe A. |
+| **Entrées** | PRD Europe v3 · PRD Holo Compte v1.8 · [domaines cibles](domaines-cibles-et-ameliorations.md) · [socle d'audits métiers](socle-audits-metiers-agences-esn.md) · cartes Wayfinder ([PRD unique](../wayfinder/map-prd-unique-v3.1.md), [Holo Compte](../wayfinder/map-holo-compte.md)) · ADR 0004 à 0006 · [rapport de débogage du 2026-12-04](../audits/bugs-rgaa-mcp-2026-12-04.md) · **issues et PR GitHub ouvertes au 2026-12-04** (149 issues, PR #616 ; `origin/master` @ `be38f8d`), rapprochées en §7, §8 et l'annexe A. |
 | **Vocabulaire** | `GLOSSARY.md`, plus les termes de ce document : *Cycle*, *Étape du cycle*, *Domaine*, *Famille de domaines*, *Visibilité du site*, *Mode Local*, *Mode Instance*. |
 
 Convention de preuve, reprise du PRD Europe : **[code]** constaté dans le dépôt · **[mesure]** mesuré · **[débogage]** constaté pendant le débogage du 2026-12-04 · **[recherche]** note de recherche · **[hypothèse]** à valider · **[ouvert]** sans réponse.
@@ -25,7 +25,7 @@ Convention de preuve, reprise du PRD Europe : **[code]** constaté dans le dép�
 
 | ID | Décision | Pourquoi |
 |---|---|---|
-| **U-1** | **Un cycle commun à tous les domaines** : Capturer → Auditer → Évaluer → Recommander → Remédier → Vérifier → Suivre. Les outils MCP sont **les verbes du cycle** ; le **domaine est un paramètre**, ouvert par la licence. Voir [ADR 0007](../adr/0007-un-cycle-commun-le-domaine-en-parametre.md), qui précise l'ADR 0005. | Onze jeux d'outils `a11y.*`, `deliv.*`… multiplient les skills, les tests et les erreurs d'agent ; une agence vend un parcours, pas onze outils |
+| **U-1** | **Un cycle commun à tous les domaines** : Capturer → Auditer → Évaluer → Recommander → Remédier → Vérifier → Suivre. Les outils MCP sont **les verbes du cycle** ; le **domaine est un paramètre**, ouvert par la licence. Le brouillon d'ADR 0007 qui la formalisait a été abandonné (PR #649, contradiction non résolue avec l'ADR 0005). | Onze jeux d'outils `a11y.*`, `deliv.*`… multiplient les skills, les tests et les erreurs d'agent ; une agence vend un parcours, pas onze outils |
 | **U-2** | **La première famille de domaines est la « Visibilité du site »** : accessibilité (existant), éco-conception RGESN, performance structurelle, SEO technique et lisibilité par les moteurs IA. | Une seule capture les nourrit toutes ; c'est la vague V1 des [domaines cibles](domaines-cibles-et-ameliorations.md) §6 ; le RGESN est le référentiel le plus proche du RGAA ([socle](socle-audits-metiers-agences-esn.md) §5). Le développement a **déjà commencé dans ce sens** : #608 à #612 ouvertes le 2026-12-04, PR #616 (capture réseau), #615 fusionnée (identifiants qualifiés) |
 | **U-3** | **Un seul contrat de stockage, deux modes** : *Mode Local* (SQLite au schéma aligné sur Postgres, palier gratuit) et *Mode Instance* (API + Postgres de l'instance, Confort). Le même contrat sert le MCP stdio, le MCP HTTP, le CLI et le TUI. | Constat [débogage] : aujourd'hui, le MCP n'enregistre rien, le TUI a son SQLite et l'API son Postgres, sans lien |
 | **U-4** | **Un plugin socle déclare le moteur une seule fois** ; les plugins de domaine et le plugin Compte n'ont pas de `.mcp.json`. | Constat [débogage] : deux plugins installés lancent deux moteurs, chacun avec son budget de navigateurs |
@@ -340,7 +340,6 @@ Nouvelles :
 | [PRD Europe](PRD-holo-rgaa-europe.md) | Reste la référence du socle d'audit et du pilote M1 |
 | [PRD Holo Compte](PRD-holo-compte-agences-esn.md) | Reste la référence du Compte et des domaines ; §12 lu avec le §12 de ce document |
 | [Domaines cibles](domaines-cibles-et-ameliorations.md) | Source de la famille Visibilité (V1) |
-| [ADR 0007](../adr/0007-un-cycle-commun-le-domaine-en-parametre.md) | Décision U-1 |
 | [Spec onboarding](../superpowers/specs/2026-12-04-onboarding-parcours-agence-design.md) | Mise en œuvre de F-PAR-1 à 3 et d'une partie de F-ASN-3 |
 | [Rapport de débogage](../audits/bugs-rgaa-mcp-2026-12-04.md) | Source de §7 et de F-ASN |
 | Cartes Wayfinder | Ce PRD alimente prd-12 (PRD unique) ; il ne la ferme pas |

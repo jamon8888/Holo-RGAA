@@ -1,5 +1,175 @@
 use std::path::PathBuf;
 
+#[cfg(any(windows, test))]
+fn parse_whoami_sid(output: &str) -> Option<&str> {
+    let output = output.trim().strip_prefix('"')?;
+    let bytes = output.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] != b'"' {
+            index += 1;
+        } else if bytes.get(index + 1) == Some(&b'"') {
+            index += 2;
+        } else {
+            if bytes.get(index + 1) != Some(&b',') || bytes.get(index + 2) != Some(&b'"') {
+                return None;
+            }
+            let sid_start = index + 3;
+            let sid_end = output[sid_start..].find('"')? + sid_start;
+            let sid = &output[sid_start..sid_end];
+            let mut parts = sid.strip_prefix("S-")?.split('-');
+            if parts.all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+                && sid_end + 1 == bytes.len()
+            {
+                return Some(sid);
+            }
+            return None;
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+const SDDL_REVISION_1: u32 = 1;
+#[cfg(windows)]
+const SE_FILE_OBJECT: u32 = 1;
+#[cfg(windows)]
+const DACL_SECURITY_INFORMATION: u32 = 0x0000_0004;
+#[cfg(windows)]
+const PROTECTED_DACL_SECURITY_INFORMATION: u32 = 0x8000_0000;
+
+#[cfg(windows)]
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    #[link_name = "ConvertStringSecurityDescriptorToSecurityDescriptorW"]
+    fn convert_string_security_descriptor_to_security_descriptor_w(
+        descriptor: *const u16,
+        revision: u32,
+        security_descriptor: *mut *mut std::ffi::c_void,
+        size: *mut u32,
+    ) -> i32;
+    #[link_name = "GetSecurityDescriptorDacl"]
+    fn get_security_descriptor_dacl(
+        security_descriptor: *mut std::ffi::c_void,
+        dacl_present: *mut i32,
+        dacl: *mut *mut std::ffi::c_void,
+        dacl_defaulted: *mut i32,
+    ) -> i32;
+    #[link_name = "SetNamedSecurityInfoW"]
+    fn set_named_security_info_w(
+        object_name: *const u16,
+        object_type: u32,
+        security_info: u32,
+        owner: *mut std::ffi::c_void,
+        group: *mut std::ffi::c_void,
+        dacl: *mut std::ffi::c_void,
+        sacl: *mut std::ffi::c_void,
+    ) -> u32;
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    #[link_name = "LocalFree"]
+    fn local_free(memory: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+}
+
+#[cfg(windows)]
+fn apply_restricted_acl(path: &std::path::Path, sid: &str) -> Result<(), CliError> {
+    use std::os::windows::ffi::OsStrExt;
+
+    let is_directory = std::fs::metadata(path)
+        .map_err(|error| CliError::execution(format!("{}: {error}", path.display())))?
+        .is_dir();
+    let inheritance = if is_directory { "OICI" } else { "" };
+    let descriptor = format!("D:P(A;{inheritance};FA;;;{sid})");
+    let descriptor: Vec<u16> = descriptor.encode_utf16().chain(Some(0)).collect();
+    let mut security_descriptor = std::ptr::null_mut();
+    // SAFETY: both pointers reference live writable/terminated buffers with the API's declared types.
+    let converted = unsafe {
+        convert_string_security_descriptor_to_security_descriptor_w(
+            descriptor.as_ptr(),
+            SDDL_REVISION_1,
+            &mut security_descriptor,
+            std::ptr::null_mut(),
+        )
+    };
+    if converted == 0 {
+        return Err(CliError::execution(format!(
+            "could not build approval key ACL: {}",
+            std::io::Error::last_os_error()
+        )));
+    }
+
+    let mut dacl_present = 0;
+    let mut dacl = std::ptr::null_mut();
+    let mut dacl_defaulted = 0;
+    // SAFETY: security_descriptor came from the successful converter above; output pointers are valid.
+    let dacl_result = unsafe {
+        get_security_descriptor_dacl(
+            security_descriptor,
+            &mut dacl_present,
+            &mut dacl,
+            &mut dacl_defaulted,
+        )
+    };
+    let result = if dacl_result == 0 {
+        Err(std::io::Error::last_os_error())
+    } else if dacl_present == 0 || dacl.is_null() {
+        Err(std::io::Error::other("security descriptor has no DACL"))
+    } else {
+        let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        // SAFETY: path is NUL-terminated and all other pointers are either null or the valid DACL above.
+        let status = unsafe {
+            set_named_security_info_w(
+                path.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                dacl,
+                std::ptr::null_mut(),
+            )
+        };
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::from_raw_os_error(status as i32))
+        }
+    };
+    // SAFETY: the converter allocated this descriptor with LocalAlloc, so LocalFree owns it.
+    if !unsafe { local_free(security_descriptor) }.is_null() {
+        // Read GetLastError before the logging machinery can overwrite it.
+        let error = std::io::Error::last_os_error();
+        tracing::warn!(%error, "could not free approval key security descriptor");
+    }
+    result.map_err(|error| {
+        CliError::execution(format!("could not restrict approval key ACL: {error}"))
+    })
+}
+
+#[cfg(windows)]
+fn restrict_acl(path: &std::path::Path) -> Result<(), CliError> {
+    use std::process::Command;
+
+    let system_root = std::env::var_os("SystemRoot")
+        .ok_or_else(|| CliError::execution("SystemRoot is unavailable"))?;
+    let system32 = std::path::PathBuf::from(system_root).join("System32");
+    let whoami = Command::new(system32.join("whoami.exe"))
+        .args(["/user", "/fo", "csv", "/nh"])
+        .output()
+        .map_err(|error| {
+            CliError::execution(format!("could not identify current user: {error}"))
+        })?;
+    if !whoami.status.success() {
+        return Err(CliError::execution("could not identify current user"));
+    }
+    let output = String::from_utf8_lossy(&whoami.stdout);
+    let sid = parse_whoami_sid(&output)
+        .ok_or_else(|| CliError::execution("could not read current user SID"))?;
+    apply_restricted_acl(path, sid)
+}
+
 use rgaa_remediation::{ApprovalKey, PatchProposal};
 
 use crate::commands::{write_output, CommonArgs};
@@ -44,8 +214,9 @@ fn check_key_parent(path: &std::path::Path) -> Result<(), CliError> {
         }
     }
     #[cfg(not(unix))]
-    // shortcut: Windows ACL ownership and write access are not inspected; add ACL checks if Windows key paths are supported.
     let _ = metadata;
+    #[cfg(windows)]
+    restrict_acl(parent)?;
     Ok(())
 }
 
@@ -101,6 +272,8 @@ pub(crate) fn load_key(path: &std::path::Path) -> Result<ApprovalKey, CliError> 
             )));
         }
     }
+    #[cfg(windows)]
+    restrict_acl(path)?;
     let bytes = std::fs::read(path).map_err(|e| {
         CliError::execution(format!(
             "{}: approval impossible without an existing key: {e}",
@@ -166,7 +339,7 @@ fn write_key_atomically_with(
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or_else(|| std::path::Path::new("."));
-    // shortcut: Windows temp files inherit the parent DACL; enforce a current-user-only ACL when a supported API is available.
+    // The parent ACL is restricted before this private temporary file is created.
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
     write(temp.as_file_mut(), bytes)?;
     temp.as_file().sync_all()?;
@@ -206,6 +379,71 @@ mod tests {
             std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         }
         dir
+    }
+
+    #[test]
+    fn parses_the_sid_field_from_whoami_csv() {
+        assert_eq!(
+            parse_whoami_sid("\"DOMAIN\\User, Name\",\"S-1-5-21-42\"\r\n"),
+            Some("S-1-5-21-42")
+        );
+        assert_eq!(
+            parse_whoami_sid("\"DOMAIN\\S-1-5-99\",\"S-1-5-21-42\""),
+            Some("S-1-5-21-42")
+        );
+        assert_eq!(parse_whoami_sid("\"User\",\"not-a-sid\""), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn restricts_existing_key_and_parent_acls() {
+        let dir = tempfile::tempdir().expect("create test directory");
+        let path = dir.path().join("approval.key");
+        std::fs::write(&path, [7u8; 32]).expect("write fixture");
+
+        load_key(&path).expect("load key after ACL restriction");
+
+        let system32 =
+            std::path::PathBuf::from(std::env::var_os("SystemRoot").expect("SystemRoot"))
+                .join("System32");
+        let whoami = std::process::Command::new(system32.join("whoami.exe"))
+            .args(["/user", "/fo", "csv", "/nh"])
+            .output()
+            .expect("run whoami");
+        assert!(whoami.status.success());
+        let output = String::from_utf8_lossy(&whoami.stdout);
+        let sid = parse_whoami_sid(&output).expect("parse current user SID");
+        let acl_file = dir.path().join("acl.txt");
+        for target in [dir.path(), path.as_path()] {
+            let saved = std::process::Command::new(system32.join("icacls.exe"))
+                .arg(target)
+                .arg("/save")
+                .arg(&acl_file)
+                .output()
+                .expect("save ACL");
+            assert!(saved.status.success(), "icacls /save failed");
+            let saved = std::fs::read_to_string(&acl_file).expect("read saved ACL");
+            let dacl = saved
+                .lines()
+                .find_map(|line| line.find("D:").map(|index| &line[index + 2..]))
+                .expect("saved ACL has a DACL");
+            assert_eq!(
+                dacl.matches('(').count(),
+                1,
+                "unexpected ACL entries: {dacl}"
+            );
+            assert!(
+                dacl.contains(&format!(
+                    "{}{sid})",
+                    if target.is_dir() {
+                        ";OICI;FA;;;"
+                    } else {
+                        ";FA;;;"
+                    }
+                )),
+                "ACL does not grant Full Control to the current SID: {dacl}"
+            );
+        }
     }
 
     #[test]

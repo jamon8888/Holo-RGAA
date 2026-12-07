@@ -12,6 +12,8 @@ path = "src/main.rs"
 [dependencies]
 dotenvy = { workspace = true }
 rgaa-core = { path = "../rgaa-core" }
+rgaa-catalogue = { path = "../rgaa-catalogue" }
+rgaa-opportunites = { path = "../rgaa-opportunites" }
 rgaa-storage = { path = "../rgaa-storage" }
 rgaa-orchestrator = { path = "../rgaa-orchestrator" }
 rgaa-license = { path = "../rgaa-license", features = ["axum"] }

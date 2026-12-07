@@ -138,7 +138,11 @@ fn apply_restricted_acl(path: &std::path::Path, sid: &str) -> Result<(), CliErro
         }
     };
     // SAFETY: the converter allocated this descriptor with LocalAlloc, so LocalFree owns it.
-    unsafe { local_free(security_descriptor) };
+    if !unsafe { local_free(security_descriptor) }.is_null() {
+        // Read GetLastError before the logging machinery can overwrite it.
+        let error = std::io::Error::last_os_error();
+        tracing::warn!(%error, "could not free approval key security descriptor");
+    }
     result.map_err(|error| {
         CliError::execution(format!("could not restrict approval key ACL: {error}"))
     })

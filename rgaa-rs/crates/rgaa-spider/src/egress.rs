@@ -4,7 +4,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 /// Resolves only public destinations. The returned addresses are the ones reqwest connects to,
 /// so a later DNS answer cannot rebind the request to a private host.
-pub(crate) struct PublicResolver;
+pub struct PublicResolver;
 
 impl Resolve for PublicResolver {
     fn resolve(&self, name: Name) -> Resolving {
@@ -91,7 +91,9 @@ fn forbidden_v4(ip: Ipv4Addr) -> bool {
         || octets[0] >= 240
 }
 
-pub(crate) fn public_http_url(raw: &str) -> bool {
+/// `false` si l'URL n'est pas HTTP(S), porte des identifiants ou vise une destination interdite.
+/// Ne résout pas les noms : à compléter par [`PublicResolver`].
+pub fn public_http_url(raw: &str) -> bool {
     let Ok(url) = url::Url::parse(raw) else {
         return false;
     };

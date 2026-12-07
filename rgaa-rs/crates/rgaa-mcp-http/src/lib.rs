@@ -628,6 +628,16 @@ async fn call_tool(server: &ToolServer, params: CallToolRequestParams) -> Result
                 ErrorData::internal_error(format!("serialize compte_brief response: {e}"), None)
             })?
         }
+        "compte_proposer_levier" => {
+            let req: rgaa_mcp::CompteProposerLevierInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.compte_proposer_levier(Parameters(req)).await?;
+            serde_json::to_value(resp).map_err(|e| {
+                ErrorData::internal_error(
+                    format!("serialize compte_proposer_levier response: {e}"),
+                    None,
+                )
+            })?
+        }
         other => {
             return Err(ErrorData::invalid_params(
                 format!("unknown tool: {other}"),
@@ -836,6 +846,7 @@ fn is_loopback(host: &str) -> bool {
         || host.parse::<std::net::IpAddr>().is_ok_and(|ip| match ip {
             std::net::IpAddr::V4(ip) => ip.is_loopback(),
             std::net::IpAddr::V6(ip) => {
+                // `to_ipv4` recognizes IPv4-mapped IPv6 addresses, not arbitrary IPv6 addresses.
                 ip.is_loopback() || ip.to_ipv4().is_some_and(|ip| ip.is_loopback())
             }
         })
@@ -1240,6 +1251,7 @@ mod auth_tests {
         assert!(is_loopback("::1"));
         assert!(is_loopback("[::1]"));
         assert!(is_loopback("::ffff:127.0.0.1"));
+        assert!(is_loopback("::ffff:127.255.255.255"));
         assert!(!is_loopback("::ffff:192.168.1.10"));
         assert!(!is_loopback("0.0.0.0"));
         assert!(!is_loopback("192.168.1.10"));

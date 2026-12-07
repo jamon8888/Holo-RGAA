@@ -5,6 +5,7 @@ use crate::tools::igt::IgtResultsDto;
 use rgaa_core::{AuditType, CrawlConfig};
 
 pub const DEFAULT_AUDIT_URL_TIMEOUT_MS: u64 = 600_000;
+pub const MAX_AUDIT_URL_TIMEOUT_MS: u64 = 24 * 60 * 60 * 1_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct AuditUrlInput {
@@ -14,7 +15,7 @@ pub struct AuditUrlInput {
     pub audit_type: AuditType,
     #[serde(default)]
     pub config: Option<CrawlConfigInput>,
-    /// Positive millisecond limit for the full crawl and site audit (default: 600_000). This is separate from analyze's per-page `config.timeout_ms`, which defaults to 30_000 ms during MCP-to-domain conversion.
+    /// Millisecond limit for the full crawl and site audit (default: 600_000; maximum: 86_400_000). This is separate from analyze's per-page `config.timeout_ms`, which defaults to 30_000 ms during MCP-to-domain conversion.
     #[serde(default)]
     pub timeout_ms: Option<u64>,
 }

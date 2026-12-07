@@ -338,7 +338,7 @@ pub(crate) fn load_key(path: &std::path::Path) -> Result<ApprovalKey, CliError> 
 }
 
 /// Loads the reviewer's key, creating it (32 random bytes, mode 0600) on first use.
-fn load_or_create_key(path: &std::path::Path) -> Result<ApprovalKey, CliError> {
+pub(crate) fn load_or_create_key(path: &std::path::Path) -> Result<ApprovalKey, CliError> {
     let io = |e: std::io::Error| CliError::execution(format!("{}: {e}", path.display()));
     if path.exists() {
         // Preserve partial keys for manual recovery; load_key rejects them without replacing the secret.

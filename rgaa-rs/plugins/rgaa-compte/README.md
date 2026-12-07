@@ -20,4 +20,30 @@ Dans la configuration du plugin `rgaa-accessibility` (dépendance installée ave
 
 Pour `compte_brief`, l'appelant fournit les actifs concernés, les passages et constats, ainsi que les références d'opportunité (`regle_id`, `actif`, empreintes de preuve) ; le nom, le statut et `mandat_present` sont lus depuis l'API de l'instance. Les passages et constats restent fournis par l'appelant : le branchement aux bundles d'audit n'est pas encore livré.
 
+## Suivi des opportunités et tableau de bord agence
+
+L'agence saisit le cycle de vie directement sur l'API de son instance ; aucun outil MCP n'écrit un statut.
+
+- `POST /v1/comptes/{id}/opportunites` : `regle_id`, `offre_id`, `actif`, `levier_id`, `preuves` (empreintes `sha256:` suivies de 64 caractères hexadécimaux). Aucun montant n'est accepté.
+- `GET /v1/comptes/{id}/opportunites`.
+- `POST /v1/comptes/{id}/opportunites/{opportunite_id}/etat` : `etat` (`presentee`, `devis`, `gagnee`, `perdue`) et `motif_perte`, obligatoire pour `perdue`. Seul chemin : proposée → présentée → devis → gagnée ou perdue.
+- `GET /v1/comptes/tableau-de-bord` : O2 (`devis / presentees`) et jusqu'à trois offres phares, classées par fréquence × taux de gain parmi les offres encore validées au catalogue et gagnées au moins une fois. `offres_phares` vaut `null` si l'API n'a pas de variable `RGAA_COMPTE_CATALOGUE` (chemin du catalogue TOML).
+
 Un mandat et une clôture de suivi sont des actions humaines. Le modèle peut lire le statut et la présence du mandat, mais ne peut ni créer ni modifier un mandat, ni clôturer le suivi. Aucune action active ni aucun e-mail n'est envoyé.
+
+## Veille réglementaire : proposer, puis revoir (F-VEI-5, R13)
+
+`compte_proposer_levier` dépose une proposition (`ajout`, `modification` ou `retrait`) avec la page consultée (`source_url`) et sa date (`consulte_le`). Elle est écrite dans `<registre>.propositions/` et ne change pas le registre publié. Une proposition sans source, ou qui casserait les invariants du registre, est refusée. Le serveur MCP doit pouvoir écrire dans le dossier du registre.
+
+La décision est une commande humaine, hors du client agent, signée avec la clé du relecteur (`approval.key`, la même que pour `rgaa audit approve`) :
+
+```text
+rgaa leviers --registre leviers.toml list
+rgaa leviers --registre leviers.toml show <id>
+rgaa leviers --registre leviers.toml approve <id> --reviewer <compte> --regles regles.toml
+rgaa leviers --registre leviers.toml reject <id> --reviewer <compte> --reason "<motif>"
+```
+
+`<id>` est l'empreinte SHA-256 de la proposition : le contenu approuvé est celui qui a été affiché. L'approbation écrit le levier avec `date_revue_humaine` au jour même et conserve les commentaires du registre ; une proposition dont le levier a changé entre-temps est refusée. `--regles` empêche de retirer un levier qu'une règle d'opportunité utilise.
+
+Limites : le nom du relecteur est déclaré, pas authentifié, et la clé en fichier protège des outils MCP, pas d'un agent disposant d'un shell (F-CTL-3, #573). L'agent de veille lui-même (recherche web) n'est pas livré.

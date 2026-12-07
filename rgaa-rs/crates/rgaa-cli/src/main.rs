@@ -41,6 +41,8 @@ enum TopCommand {
     Metrics(MetricsArgs),
     #[command(about = "Export commands")]
     Export(ExportArgs),
+    /// Review the lever proposals and publish the approved ones (the human step).
+    Leviers(rgaa_cli::commands::leviers::LeviersArgs),
     /// Hand off a deliverable only after its signed approval is verified.
     Deliver(rgaa_cli::commands::deliver::DeliverArgs),
     /// Serve the RGAA tools over MCP (HTTP + SSE, or stdio).
@@ -105,9 +107,13 @@ async fn main() {
     // precedence over a stray `.env`. Deliberately in the binary only: a
     // library must never reach for the filesystem behind its caller.
     // MCP loads its permission-checked configuration before Clap reads env-backed flags.
-    let is_mcp_server = std::env::args().any(|argument| argument == "mcp-server");
-    let is_help = std::env::args()
-        .any(|argument| matches!(argument.as_str(), "--help" | "-h" | "--version" | "-V"));
+    let is_mcp_server = std::env::args_os().any(|argument| argument == "mcp-server");
+    let is_help = std::env::args_os().any(|argument| {
+        matches!(
+            argument.to_str(),
+            Some("--help" | "-h" | "--version" | "-V")
+        )
+    });
     if is_mcp_server && !is_help {
         if let Err(error) = rgaa_mcp_http::load_mcp_secrets() {
             eprintln!("{error}");
@@ -142,6 +148,7 @@ async fn main() {
         TopCommand::Audit(args) => args.command.common().log_file.clone(),
         TopCommand::Export(args) => args.command.common().log_file.clone(),
         TopCommand::Deliver(_) => None,
+        TopCommand::Leviers(_) => None,
         // Internal pilot metrics do not open an audit monitoring log.
         TopCommand::Metrics(_) => None,
         TopCommand::McpServer(_) => None,
@@ -164,6 +171,9 @@ async fn main() {
         },
         TopCommand::Audit(args) => Action::Audit(args.command),
         TopCommand::Export(args) => Action::Export(args.command),
+        TopCommand::Leviers(args) => {
+            exit_with(rgaa_cli::commands::leviers::run(args, delivery_key_file));
+        }
         TopCommand::Deliver(args) => {
             // No audit log here, but key-loading warnings must still be seen.
             tracing_subscriber::fmt()

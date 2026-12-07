@@ -191,6 +191,26 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all -- --check
 
+  windows-catalogue:
+    name: Windows catalogue reparse guard
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: rgaa-rs
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: Install protoc (for lance-encoding)
+        run: |
+          $v = "28.3"
+          curl -sSL -o protoc.zip "https://github.com/protocolbuffers/protobuf/releases/download/v$v/protoc-$v-win64.zip"
+          Expand-Archive protoc.zip -DestinationPath protoc
+          "PROTOC=$pwd\protoc\bin\protoc.exe" >> $env:GITHUB_ENV
+          & "$pwd\protoc\bin\protoc.exe" --version
+        shell: pwsh
+      - run: cargo test -p rgaa-mcp --lib configured_catalogue_files_do_not_follow_reparse_points
+
   # The approval-key ACL code is `#[cfg(windows)]`: no Linux job compiles it.
   windows-approval-key:
     name: Windows approval key ACL
@@ -533,8 +553,14 @@ jobs:
         # (`with_ephemeral_port`) qui rend ça possible, et la faire exercer par
         # la CI est la meilleure garde contre son retour à un port fixe.
         run: |
-          filter='binary(/^criterion_.+_coverage$/) + binary(=alt_carriers) + binary(=network_capture)'
+          filter='binary(/^criterion_.+_coverage$/) + binary(=alt_carriers) + binary(=network_capture) + binary(=keyboard_focus)'
           cargo nextest run -p rgaa-obscura --no-tests=fail --test-threads 2 -E "$filter"
+          # Cycle de vie : il faut des processus enfants. Obscura n'en crée qu'à
+          # partir de 2 workers, et un pont reçoit au plus la moitié du budget.
+          OBSCURA_WORKERS=4 cargo nextest run -p rgaa-mcp --no-tests=fail --test-threads 1 \
+            -E 'test(lazy_obscura_restarts_after_server_is_stopped)'
+          OBSCURA_WORKERS=4 cargo nextest run -p rgaa-obscura --no-tests=fail --test-threads 1 \
+            -E 'test(stop_server_stops_server_and_worker_processes)'
       - name: Run registry fixture classification
         env:
           RUN_E2E: "1"

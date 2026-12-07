@@ -30,12 +30,15 @@ fn parse_whoami_sid(output: &str) -> Option<&str> {
 }
 
 #[cfg(any(windows, test))]
-fn validate_system_directory_length(length: u32, capacity: usize) -> Result<usize, CliError> {
+fn validate_system_directory_length(
+    length: u32,
+    capacity: usize,
+    api_error: std::io::Error,
+) -> Result<usize, CliError> {
     let length = length as usize;
     if length == 0 {
         return Err(CliError::execution(format!(
-            "could not locate Windows system directory: {}",
-            std::io::Error::last_os_error()
+            "could not locate Windows system directory: {api_error}"
         )));
     }
     // A short buffer is not an API failure: the last OS error is unrelated.
@@ -60,7 +63,9 @@ fn windows_system_directory() -> Result<PathBuf, CliError> {
     let mut buffer = vec![0u16; 32_768];
     // SAFETY: the API writes at most `buffer.len()` UTF-16 units into this live writable buffer.
     let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
-    let length = validate_system_directory_length(length, buffer.len())?;
+    // Read the OS error right after the call; the validator takes it so tests stay deterministic.
+    let length =
+        validate_system_directory_length(length, buffer.len(), std::io::Error::last_os_error())?;
     Ok(PathBuf::from(std::ffi::OsString::from_wide(
         &buffer[..length],
     )))
@@ -333,19 +338,25 @@ mod tests {
 
     #[test]
     fn separates_a_short_system_directory_buffer_from_an_api_failure() {
-        assert_eq!(validate_system_directory_length(19, 20).unwrap(), 19);
+        assert_eq!(
+            validate_system_directory_length(19, 20, std::io::Error::other("unused")).unwrap(),
+            19
+        );
         for length in [20, 21] {
             assert_eq!(
-                validate_system_directory_length(length, 20)
+                validate_system_directory_length(length, 20, std::io::Error::other("unused"))
                     .unwrap_err()
                     .to_string(),
                 format!("Windows system directory buffer too small (returned length {length}, capacity 20)")
             );
         }
-        let failure = validate_system_directory_length(0, 20)
+        let failure = validate_system_directory_length(0, 20, std::io::Error::other("api failed"))
             .unwrap_err()
             .to_string();
-        assert!(failure.starts_with("could not locate Windows system directory: "));
+        assert_eq!(
+            failure,
+            "could not locate Windows system directory: api failed"
+        );
     }
 
     #[cfg(windows)]

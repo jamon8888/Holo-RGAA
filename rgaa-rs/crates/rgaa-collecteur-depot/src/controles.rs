@@ -124,7 +124,22 @@ fn vulnerables(inventaire: &Inventaire, requete: &RequeteVulnerabilites) -> Verd
         RequeteVulnerabilites::NonAutorisee => {
             revoir("requête tierce non autorisée par le mandat".into())
         }
-        RequeteVulnerabilites::Echec { motif } => revoir(format!("requête OSV en échec: {motif}")),
+        RequeteVulnerabilites::Echec {
+            vulnerabilites,
+            motif,
+        } => {
+            if vulnerabilites.is_empty() {
+                revoir(format!("requête OSV en échec: {motif}"))
+            } else {
+                (
+                    CriterionStatus::Fail,
+                    format!(
+                        "{} paquet(s) vulnérable(s) (requête incomplète)",
+                        vulnerabilites.len()
+                    ),
+                )
+            }
+        }
         RequeteVulnerabilites::Faite {
             vulnerabilites,
             non_interrogees,

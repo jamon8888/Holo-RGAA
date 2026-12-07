@@ -333,3 +333,102 @@ async fn client_reel_contre_un_serveur_local() {
     assert!(client.poster(&url, &corps).await.is_err());
     serveur.join().unwrap();
 }
+
+#[tokio::test]
+async fn revue_index_prive_inclusions_epinglage_et_echec_partiel() {
+    let depot = tempfile::tempdir().unwrap();
+    let ecrire = |chemin: &str, texte: &str| fs::write(depot.path().join(chemin), texte).unwrap();
+    ecrire(
+        "package.json",
+        r#"{"dependencies":{"vue":"2.7.16","x":"^1.0.0"}}"#,
+    );
+    ecrire(
+        "requirements.txt",
+        "-ihttps://prive.invalid/simple\n-r requirements-dev.txt\n-r absent.txt\n",
+    );
+    ecrire("requirements-dev.txt", "interne==1.2.3\n");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(fixture("rust"), depot.path().join("libs")).unwrap();
+
+    let inventaire = CollecteurDepot::inventorier(depot.path()).unwrap();
+    let vue = inventaire
+        .dependances
+        .iter()
+        .find(|d| d.nom == "vue")
+        .unwrap();
+    assert_eq!(vue.version.as_deref(), Some("2.7.16"));
+    let x = inventaire
+        .dependances
+        .iter()
+        .find(|d| d.nom == "x")
+        .unwrap();
+    assert_eq!(x.version, None);
+    let interne = inventaire
+        .dependances
+        .iter()
+        .find(|d| d.nom == "interne")
+        .unwrap();
+    assert_eq!(interne.origine, Origine::Autre);
+    let motifs: Vec<_> = inventaire
+        .lacunes
+        .iter()
+        .map(|l| l.motif.as_str())
+        .collect();
+    assert!(motifs
+        .iter()
+        .any(|m| m.starts_with("inclusion non suivie: absent.txt")));
+    assert_eq!(
+        motifs
+            .iter()
+            .filter(|m| m.contains("lien symbolique"))
+            .count(),
+        usize::from(cfg!(unix))
+    );
+
+    // Un échec en cours de pagination garde les vulnérabilités déjà trouvées.
+    struct Coupe(Mutex<u8>);
+    impl ClientHttp for Coupe {
+        async fn poster(&self, _: &str, corps: &Value) -> Result<Value, String> {
+            let mut appels = self.0.lock().unwrap();
+            *appels += 1;
+            if *appels > 1 {
+                return Err("coupé".into());
+            }
+            let n = corps["queries"].as_array().unwrap().len();
+            let mut resultats = vec![json!({}); n];
+            resultats[0] = json!({"vulns": [{"id": "TEST-1"}], "next_page_token": "p2"});
+            Ok(json!({ "results": resultats }))
+        }
+    }
+    let mandat = Mandat {
+        vulnerabilites_tierces: true,
+    };
+    let rapport = auditer(depot.path(), mandat, &Coupe(Mutex::new(0)), date())
+        .await
+        .unwrap();
+    assert_eq!(
+        statut(&rapport, "depot.vulnerabilites"),
+        CriterionStatus::Fail
+    );
+
+    // La ligne la plus précise l'emporte, quel que soit l'ordre.
+    let ligne = |v: &str, fin: &str| {
+        format!(
+            r#"{{ produit = "npm:vue", version = "{v}", fin = "{fin}", source = "https://example.invalid/s" }}"#
+        )
+    };
+    for fins in [
+        [ligne("2", "2030-01-01"), ligne("2.7", "2020-01-01")],
+        [ligne("2.7", "2020-01-01"), ligne("2", "2030-01-01")],
+    ] {
+        let table = FinsDeVie::charger(&format!(
+            "schema_version = 1\nreleve_le = \"2026-12-06\"\nfins = [{}, {}]",
+            fins[0], fins[1]
+        ))
+        .unwrap();
+        assert_eq!(
+            table.evaluer(&inventaire, date())[0].etat,
+            EtatFin::Depassee
+        );
+    }
+}

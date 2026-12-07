@@ -60,6 +60,8 @@ pub enum RequeteVulnerabilites {
     NonAutorisee,
     Echec {
         motif: String,
+        /// Trouvées avant l'échec : elles restent valides.
+        vulnerabilites: Vec<Vulnerabilite>,
     },
     Faite {
         interrogees: usize,
@@ -102,29 +104,35 @@ pub(crate) async fn interroger<C: ClientHttp>(
             }
         }
     }
-    match chercher(paquets.iter().cloned().collect(), client).await {
-        Ok(trouvees) => RequeteVulnerabilites::Faite {
+    let mut trouvees = BTreeMap::new();
+    let resultat = chercher(paquets.iter().cloned().collect(), client, &mut trouvees).await;
+    let vulnerabilites = trouvees
+        .into_iter()
+        .map(|((ecosysteme, nom, version), ids)| Vulnerabilite {
+            ecosysteme,
+            nom,
+            version,
+            ids: ids.into_iter().collect(),
+        })
+        .collect();
+    match resultat {
+        Ok(()) => RequeteVulnerabilites::Faite {
             interrogees: paquets.len(),
             non_interrogees: ecartes.len(),
-            vulnerabilites: trouvees
-                .into_iter()
-                .map(|((ecosysteme, nom, version), ids)| Vulnerabilite {
-                    ecosysteme,
-                    nom,
-                    version,
-                    ids: ids.into_iter().collect(),
-                })
-                .collect(),
+            vulnerabilites,
         },
-        Err(motif) => RequeteVulnerabilites::Echec { motif },
+        Err(motif) => RequeteVulnerabilites::Echec {
+            motif,
+            vulnerabilites,
+        },
     }
 }
 
 async fn chercher<C: ClientHttp>(
     paquets: Vec<Paquet>,
     client: &C,
-) -> Result<BTreeMap<Paquet, BTreeSet<String>>, String> {
-    let mut trouvees: BTreeMap<Paquet, BTreeSet<String>> = BTreeMap::new();
+    trouvees: &mut BTreeMap<Paquet, BTreeSet<String>>,
+) -> Result<(), String> {
     let mut attente: Vec<(Paquet, Option<String>)> =
         paquets.into_iter().map(|p| (p, None)).collect();
 
@@ -169,7 +177,7 @@ async fn chercher<C: ClientHttp>(
             }
         }
         if suite.is_empty() {
-            return Ok(trouvees);
+            return Ok(());
         }
         attente = suite;
     }

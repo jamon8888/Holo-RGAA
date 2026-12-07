@@ -132,7 +132,11 @@ impl CollecteurDepot {
                 let chemin = format!("{prefixe}{nom}");
                 let genre = entree.file_type()?;
                 let reconnu = manifestes::est_reconnu(&nom);
-                if genre.is_dir() {
+                if genre.is_symlink() && !reconnu && !NON_PRIS_EN_CHARGE.contains(&nom.as_str()) {
+                    if entree.path().is_dir() && !DOSSIERS_IGNORES.contains(&nom.as_str()) {
+                        lacunes.push(lacune(&chemin, "lien symbolique vers un dossier non suivi"));
+                    }
+                } else if genre.is_dir() {
                     if !DOSSIERS_IGNORES.contains(&nom.as_str()) {
                         match fs::read_dir(entree.path()) {
                             Ok(sous) => dossiers.push((format!("{chemin}/"), sous)),

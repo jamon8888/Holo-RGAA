@@ -96,12 +96,17 @@ impl FinsDeVie {
                 if !produits.contains(produit.as_str()) {
                     return None;
                 }
+                // Plusieurs lignes peuvent couvrir une version : la plus précise l'emporte,
+                // quel que soit l'ordre du fichier.
                 let ligne = d.version.as_deref().and_then(|v| {
-                    self.fins.iter().find(|f| {
-                        f.produit == produit
-                            && v.strip_prefix(&f.version)
-                                .is_some_and(|r| r.is_empty() || r.starts_with('.'))
-                    })
+                    self.fins
+                        .iter()
+                        .filter(|f| {
+                            f.produit == produit
+                                && v.strip_prefix(&f.version)
+                                    .is_some_and(|r| r.is_empty() || r.starts_with('.'))
+                        })
+                        .max_by_key(|f| f.version.len())
                 });
                 let etat = match ligne.and_then(|l| bornes(&l.fin)) {
                     Some((_, dernier)) if date > dernier => EtatFin::Depassee,

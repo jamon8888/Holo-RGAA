@@ -109,12 +109,12 @@ fn ajouter_transitives(directes: &mut Vec<Dependance>, verrouillees: Vec<Dependa
     let vues: BTreeSet<_> = directes
         .iter()
         .filter(|d| d.source_version == Some(SourceVersion::Verrou))
-        .map(|d| (d.ecosysteme, d.nom.clone(), d.version.clone()))
+        .map(|d| (d.ecosysteme, d.nom.clone(), d.version.clone(), d.origine))
         .collect();
     directes.extend(
-        verrouillees
-            .into_iter()
-            .filter(|d| !vues.contains(&(d.ecosysteme, d.nom.clone(), d.version.clone()))),
+        verrouillees.into_iter().filter(|d| {
+            !vues.contains(&(d.ecosysteme, d.nom.clone(), d.version.clone(), d.origine))
+        }),
     );
 }
 
@@ -122,6 +122,12 @@ pub(crate) fn analyser(textes: &Textes, lacunes: &mut Vec<Lacune>) -> Vec<Depend
     let mut tomls = BTreeMap::new();
     let mut jsons = BTreeMap::new();
     let mut dependances = Vec::new();
+    // Un index privé déclaré dans un fichier vaut pour tout le dépôt : les inclusions et les
+    // fichiers voisins ne le répètent pas.
+    let index_prive = textes
+        .iter()
+        .filter(|(c, _)| est_requirements(decouper(c).1))
+        .any(|(_, t)| declare_index(t));
 
     for (chemin, texte) in textes {
         let (_, nom) = decouper(chemin);
@@ -138,7 +144,14 @@ pub(crate) fn analyser(textes: &Textes, lacunes: &mut Vec<Lacune>) -> Vec<Depend
         } else if nom == "pom.xml" {
             None
         } else {
-            requirements(chemin, texte, &mut dependances, lacunes);
+            requirements(
+                chemin,
+                texte,
+                &mut dependances,
+                lacunes,
+                index_prive,
+                textes,
+            );
             None
         };
         if let Some(erreur) = erreur {
@@ -177,7 +190,7 @@ fn origine_cargo(paquet: &Toml) -> Origine {
     match texte(paquet, "source") {
         Some(s)
             if s == "registry+https://github.com/rust-lang/crates.io-index"
-                || s.starts_with("sparse+https://index.crates.io") =>
+                || s == "sparse+https://index.crates.io/" =>
         {
             Origine::Registre
         }
@@ -341,6 +354,8 @@ fn npm(jsons: &BTreeMap<&str, Json>, dependances: &mut Vec<Dependance>) {
                     directe(Ecosysteme::Npm, reel, Some(contrainte), section, chemin);
                 if contrainte.contains(['/', ':']) && !contrainte.starts_with("npm:") {
                     dependance.origine = Origine::Autre;
+                } else {
+                    epingler(&mut dependance, Some(contrainte).filter(|c| est_exacte(c)));
                 }
                 if let Some(entree) = verrou.and_then(|(v, interne)| entree_npm(v, interne, alias))
                 {
@@ -536,6 +551,8 @@ fn maven(textes: &Textes, dependances: &mut Vec<Dependance>, lacunes: &mut Vec<L
                 proprietes.insert(format!("project.{cle}"), v);
             }
         }
+        // Un dépôt déclaré dans le POM peut servir des artefacts privés.
+        let depots_declares = enfant(projet, "repositories").is_some();
         let interpoler = |brut: &str| -> String {
             brut.strip_prefix("${")
                 .and_then(|c| c.strip_suffix('}'))
@@ -577,7 +594,7 @@ fn maven(textes: &Textes, dependances: &mut Vec<Dependance>, lacunes: &mut Vec<L
                     .and_then(|g| valeur(*g, "version"))
             });
             let mut dependance = directe(Ecosysteme::Maven, &coordonnees, brute, portee, chemin);
-            if internes.contains(&coordonnees) || portee == "system" {
+            if internes.contains(&coordonnees) || portee == "system" || depots_declares {
                 dependance.origine = Origine::Autre;
             }
             let version = brute.map(interpoler).filter(|v| {
@@ -645,18 +662,24 @@ fn exigence(ligne: &str, portee: &str, manifeste: &str) -> Option<Dependance> {
     Some(dependance)
 }
 
+/// `-i URL`, `-iURL`, `--index-url`, `--extra-index-url` : avec un index privé, on ne sait plus
+/// ce qui vient de PyPI.
+fn declare_index(texte: &str) -> bool {
+    texte.lines().any(|l| {
+        let l = l.trim_start();
+        l.starts_with("-i") || l.starts_with("--index-url") || l.starts_with("--extra-index-url")
+    })
+}
+
 fn requirements(
     chemin: &str,
     texte: &str,
     dependances: &mut Vec<Dependance>,
     lacunes: &mut Vec<Lacune>,
+    index_prive: bool,
+    textes: &Textes,
 ) {
-    let (_, portee) = decouper(chemin);
-    // Avec un index privé, on ne sait plus ce qui vient de PyPI.
-    let index_prive = texte.lines().any(|l| {
-        let l = l.trim_start();
-        l.starts_with("-i ") || l.starts_with("--index-url") || l.starts_with("--extra-index-url")
-    });
+    let (dossier, portee) = decouper(chemin);
     let texte = texte.replace("\\\r\n", " ").replace("\\\n", " ");
     for ligne in texte.lines() {
         let ligne = ligne.split(" #").next().unwrap_or_default();
@@ -669,8 +692,9 @@ fn requirements(
             .find_map(|o| ligne.strip_prefix(o));
         if let Some(cible) = inclusion {
             let cible = cible.trim_start_matches('=').trim();
-            // Une cible `requirements*.txt` est déjà lue par le parcours du dépôt.
-            if !est_requirements(decouper(cible).1) || cible.contains("..") {
+            // Une cible `requirements*.txt` déjà collectée est lue par le parcours du dépôt.
+            let lue = textes.contains_key(&format!("{dossier}{}", cible.trim_start_matches("./")));
+            if !est_requirements(decouper(cible).1) || cible.contains("..") || !lue {
                 lacunes.push(lacune(
                     chemin,
                     format!("inclusion non suivie: {}", sans_secret(cible)),

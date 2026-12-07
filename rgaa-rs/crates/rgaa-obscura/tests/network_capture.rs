@@ -144,7 +144,12 @@ fn serve() -> (u16, std::thread::JoinHandle<()>) {
                 } else {
                     "no-store"
                 };
-            let head = format!("HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: {cache}\r\nConnection: close\r\n\r\n", body.len());
+            let set_cookie = if file == "network-capture-cookies.html" {
+                "Set-Cookie: par_entete=secret-entete; Path=/; HttpOnly\r\n"
+            } else {
+                ""
+            };
+            let head = format!("HTTP/1.1 200 OK\r\n{set_cookie}Content-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: {cache}\r\nConnection: close\r\n\r\n", body.len());
             let _ = stream
                 .write_all(head.as_bytes())
                 .and_then(|_| stream.write_all(&body));
@@ -405,4 +410,43 @@ async fn measure_request_served_from_cache_event_under_obscura_024() {
         serde_json::json!({"targetId":target_id}),
     )
     .await;
+}
+
+#[tokio::test]
+async fn cookies_are_captured_without_values_and_do_not_leak_between_captures() {
+    if !rgaa_test_corpus::e2e::enabled("network_capture_cookies") {
+        return;
+    }
+    let _guard = E2E_LOCK.lock().await;
+    rgaa_test_corpus::e2e::allow_private_network();
+    let (port, _server) = serve();
+    let mut bridge = ObscuraBridge::new()
+        .with_ephemeral_port()
+        .expect("port CDP éphémère");
+    bridge.start_server().await.expect("serveur Obscura");
+    let allowed = |host: &str| host == "127.0.0.1";
+    let capture = bridge
+        .capture_network_with_cookies(
+            &format!("http://127.0.0.1:{port}/network-capture-cookies.html"),
+            Some(&allowed),
+        )
+        .await
+        .expect("capture avec cookies");
+    let cookies = capture.cookies.expect("Obscura expose ses cookies");
+    assert_eq!(
+        cookies.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+        ["par_entete", "par_script"],
+        "cookies attendus: {cookies:#?}"
+    );
+    assert!(!format!("{cookies:?}").contains("secret-"));
+
+    let next = bridge
+        .capture_network_with_cookies(&format!("http://127.0.0.1:{port}/"), Some(&allowed))
+        .await
+        .expect("capture suivante");
+    assert_eq!(
+        next.cookies,
+        Some(Vec::new()),
+        "contexte neuf à chaque capture"
+    );
 }

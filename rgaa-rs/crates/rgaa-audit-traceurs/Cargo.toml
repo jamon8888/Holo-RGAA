@@ -1,0 +1,18 @@
+[package]
+name = "rgaa-audit-traceurs"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Inventaire minimum des traceurs appelés avant consentement (F-AUD-7)"
+rust-version.workspace = true
+
+[dependencies]
+rgaa-core = { path = "../rgaa-core" }
+rgaa-obscura = { path = "../rgaa-obscura" }
+reqwest = { version = "0.12", default-features = false }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+
+[dev-dependencies]
+toml = { workspace = true }

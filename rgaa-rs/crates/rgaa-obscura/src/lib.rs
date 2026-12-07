@@ -59,6 +59,46 @@ pub struct NetworkRequest {
     pub response_headers: HashMap<String, String>,
 }
 
+/// One cookie present after a page load. Values are deliberately never read.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct CapturedCookie {
+    pub name: String,
+    pub domain: String,
+    pub path: String,
+    pub secure: bool,
+    pub http_only: bool,
+    /// Whether the cookie expires with the browser session.
+    pub session: bool,
+}
+
+/// Requests and cookies of one page loaded in a fresh browser context.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NetworkCapture {
+    pub requests: Vec<NetworkRequest>,
+    /// `None` when the browser did not return its cookie jar.
+    pub cookies: Option<Vec<CapturedCookie>>,
+}
+
+fn captured_cookies(result: &serde_json::Value) -> Option<Vec<CapturedCookie>> {
+    let text = |cookie: &serde_json::Value, key: &str| cookie[key].as_str().map(str::to_owned);
+    let mut cookies = result["cookies"]
+        .as_array()?
+        .iter()
+        .map(|cookie| {
+            Some(CapturedCookie {
+                name: text(cookie, "name")?,
+                domain: text(cookie, "domain")?,
+                path: text(cookie, "path")?,
+                secure: cookie["secure"].as_bool()?,
+                http_only: cookie["httpOnly"].as_bool()?,
+                session: cookie["session"].as_bool()?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    cookies.sort_by(|a, b| (&a.domain, &a.name, &a.path).cmp(&(&b.domain, &b.name, &b.path)));
+    Some(cookies)
+}
+
 pub use config::{
     AdvancedRulePolicy, AnalyzeConfig, AnalyzeRequest, CookieReference, CookieSameSite,
     NeedsReviewPolicy, PreScanAction, ScreenshotConfig, ScreenshotFormat, ScreenshotPolicy,
@@ -400,24 +440,47 @@ impl ObscuraBridge {
         url: &str,
         host_is_public: Option<&dyn Fn(&str) -> bool>,
     ) -> Result<Vec<NetworkRequest>, String> {
+        Ok(self
+            .capture_network_with_cookies(url, host_is_public)
+            .await?
+            .requests)
+    }
+
+    /// Same as [`Self::capture_network`], plus the cookies present after the load. The page runs
+    /// in its own browser context, so no earlier visit (or consent) leaks into the capture.
+    pub async fn capture_network_with_cookies(
+        &self,
+        url: &str,
+        host_is_public: Option<&dyn Fn(&str) -> bool>,
+    ) -> Result<NetworkCapture, String> {
         let Some(host_is_public) = host_is_public else {
-            return Ok(Vec::new());
+            return Ok(NetworkCapture::default());
         };
         let Some(page_host) = reqwest::Url::parse(url)
             .ok()
             .and_then(|url| url.host_str().map(str::to_owned))
         else {
-            return Ok(Vec::new());
+            return Ok(NetworkCapture::default());
         };
         if !host_is_public(&page_host) {
-            return Ok(Vec::new());
+            return Ok(NetworkCapture::default());
         }
         let ws_url = self.get_browser_ws_url().await?;
         let (mut ws, _) = connect_async(&ws_url).await.map_err(|e| e.to_string())?;
+        let context_id = Self::cdp_send(
+            &mut ws,
+            "Target.createBrowserContext",
+            serde_json::json!({}),
+        )
+        .await?
+        .get("browserContextId")
+        .and_then(|v| v.as_str())
+        .ok_or("missing browser context id")?
+        .to_owned();
         let target_id = Self::cdp_send(
             &mut ws,
             "Target.createTarget",
-            serde_json::json!({"url":"about:blank"}),
+            serde_json::json!({"url":"about:blank","browserContextId":context_id}),
         )
         .await?
         .get("targetId")
@@ -662,10 +725,30 @@ impl ObscuraBridge {
             }
             let mut requests = requests.into_values().collect::<Vec<_>>();
             requests.sort_by(|left, right| left.url.cmp(&right.url));
-            Ok::<_, String>(requests)
+            // A browser still busy with an unfinished navigation may not answer: the
+            // request journal stays usable, cookies are reported as unavailable.
+            let cookies = Self::cdp_send_session(
+                &mut ws,
+                &session_id,
+                "Network.getAllCookies",
+                serde_json::json!({}),
+            )
+            .await
+            .ok()
+            .and_then(|result| captured_cookies(&result));
+            Ok::<_, String>(NetworkCapture { requests, cookies })
         }
         .await;
-        let cleanup = Self::cleanup_target(&mut ws, &session_id, &target_id).await;
+        // Disposing the context closes its page and drops its cookie jar.
+        let dispose = Self::cdp_send(
+            &mut ws,
+            "Target.disposeBrowserContext",
+            serde_json::json!({"browserContextId": context_id}),
+        )
+        .await
+        .map(|_| ());
+        let socket = ws.close(None).await.map_err(|error| error.to_string());
+        let cleanup = dispose.and(socket);
         match (outcome, cleanup) {
             (Ok(result), Ok(())) => Ok(result),
             (Ok(_), Err(e)) => Err(e),

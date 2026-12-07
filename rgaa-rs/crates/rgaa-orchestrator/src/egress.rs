@@ -11,7 +11,6 @@
 //! Add browser-side interception or connection pinning when the substrate exposes a safe hook.
 
 use std::collections::HashMap;
-use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
@@ -52,20 +51,21 @@ type HostCache = HashMap<(String, u16), bool>;
 
 /// Whether the browser may have ended on `raw`. Fails closed on anything unparsable or unresolvable.
 pub async fn final_url_is_public(raw: &str) -> bool {
-    final_url_is_public_cached(raw, &mut HostCache::new(), tokio::net::lookup_host).await
+    final_url_is_public_cached(raw, &mut HostCache::new(), system_lookup).await
 }
 
-/// `lookup` is always `tokio::net::lookup_host` outside tests, which pass their own to observe
+/// Collects here: the iterator of `lookup_host` borrows the name, so it cannot leave this call.
+async fn system_lookup(target: (&str, u16)) -> std::io::Result<Vec<SocketAddr>> {
+    Ok(tokio::net::lookup_host(target).await?.collect())
+}
+
+/// `lookup` is always `system_lookup` outside tests, which pass their own to observe
 /// whether a name was resolved at all.
-async fn final_url_is_public_cached<F, I>(
+async fn final_url_is_public_cached(
     raw: &str,
     cache: &mut HostCache,
-    lookup: impl FnOnce((String, u16)) -> F,
-) -> bool
-where
-    F: Future<Output = std::io::Result<I>>,
-    I: Iterator<Item = SocketAddr>,
-{
+    lookup: impl AsyncFnOnce((&str, u16)) -> std::io::Result<Vec<SocketAddr>>,
+) -> bool {
     let Ok(url) = url::Url::parse(raw) else {
         return false;
     };
@@ -90,14 +90,8 @@ where
             // known to be public, and a caller who can make resolution fail must not get a free
             // pass. The cost is a dropped capture during a DNS outage, reported by the warning
             // in `retain_public_captures`.
-            let public = match tokio::time::timeout(
-                LOOKUP_TIMEOUT,
-                lookup((host.to_string(), port)),
-            )
-            .await
-            {
+            let public = match tokio::time::timeout(LOOKUP_TIMEOUT, lookup((host, port))).await {
                 Ok(Ok(addrs)) => {
-                    let addrs: Vec<_> = addrs.collect();
                     !addrs.is_empty() && addrs.iter().all(|a| !is_forbidden_ip(a.ip()))
                 }
                 _ => false,
@@ -116,7 +110,7 @@ pub async fn retain_public_captures(contexts: &mut HashMap<String, serde_json::V
     let mut cache = HostCache::new();
     for (requested, ctx) in contexts.iter() {
         if let Some(final_url) = ctx.pointer("/page/url").and_then(|v| v.as_str()) {
-            if !final_url_is_public_cached(final_url, &mut cache, tokio::net::lookup_host).await {
+            if !final_url_is_public_cached(final_url, &mut cache, system_lookup).await {
                 refused.push(requested.clone());
             }
         }
@@ -199,11 +193,14 @@ mod tests {
             ("http://example.internal/", false),
         ] {
             let mut looked_up = false;
-            let public = final_url_is_public_cached(url, &mut HostCache::new(), |(_, port)| {
-                looked_up = true;
-                let addr = SocketAddr::from(([1, 1, 1, 1], port));
-                std::future::ready(Ok(std::iter::once(addr)))
-            })
+            let public = final_url_is_public_cached(
+                url,
+                &mut HostCache::new(),
+                async |(_, port): (&str, u16)| {
+                    looked_up = true;
+                    Ok(vec![SocketAddr::from(([1, 1, 1, 1], port))])
+                },
+            )
             .await;
             assert_eq!((public, looked_up), (allowed, allowed), "{url}");
         }

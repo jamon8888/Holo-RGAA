@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use uuid::Uuid;
 
 const RAFRAICHISSEMENT: &str = "1//rafraichissement-tres-secret";
@@ -221,15 +221,28 @@ impl io::Write for Journal {
     }
 }
 
+/// Abonné global, partagé par tous les tests du binaire : avec `set_default`
+/// (local au thread), un test parallèle qui atteint le même callsite sans abonné
+/// peut mettre en cache « jamais », et la trace attendue disparaît.
+fn journal() -> Journal {
+    static JOURNAL: OnceLock<Journal> = OnceLock::new();
+    JOURNAL
+        .get_or_init(|| {
+            let journal = Journal::default();
+            let ecrivain = journal.clone();
+            let abonne = tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::TRACE)
+                .with_writer(move || ecrivain.clone())
+                .finish();
+            tracing::subscriber::set_global_default(abonne).unwrap();
+            journal
+        })
+        .clone()
+}
+
 #[tokio::test]
 async fn consentement_pkce_puis_lecture_sans_jeton_dans_les_journaux() {
-    let journal = Journal::default();
-    let ecrivain = journal.clone();
-    let abonne = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_writer(move || ecrivain.clone())
-        .finish();
-    let _garde = tracing::subscriber::set_default(abonne);
+    let journal = journal();
 
     let banc = banc().await;
     let compte = Uuid::new_v4();

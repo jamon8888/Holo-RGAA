@@ -216,7 +216,16 @@ jobs:
           "PROTOC=$pwd\protoc\bin\protoc.exe" >> $env:GITHUB_ENV
           & "$pwd\protoc\bin\protoc.exe" --version
         shell: pwsh
-      - run: cargo test -p rgaa-cli --lib commands::approve
+      - name: Run approval-key ACL tests (fail when the filter matches none)
+        shell: pwsh
+        run: |
+          $listed = cargo test -p rgaa-cli --lib commands::approve -- --list
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not ($listed | Where-Object { $_ -match ': test' })) {
+            throw "cargo test filter 'commands::approve' matched no tests"
+          }
+          cargo test -p rgaa-cli --lib commands::approve
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   build-and-test:
     name: Build & Test

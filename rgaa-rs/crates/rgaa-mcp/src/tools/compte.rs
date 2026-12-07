@@ -1029,7 +1029,10 @@ origine = "verdict_automatique"
         std::fs::write(&regular, "fixture").expect("regular fixture file");
         symlink(&regular, &link).expect("symlink fixture");
         assert!(open_no_follow(&regular).await.is_ok());
-        assert!(open_no_follow(&link).await.is_err());
+        let error = open_no_follow(&link)
+            .await
+            .expect_err("opening a symlink must fail without following it");
+        assert_eq!(error.kind(), std::io::ErrorKind::FilesystemLoop);
         std::fs::remove_dir_all(directory).expect("remove fixture directory");
     }
 

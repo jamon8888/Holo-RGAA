@@ -1,5 +1,5 @@
 # ESN fictive, sites sur mesure seulement : pas fabricant, donc pas de CRA.
-preuves = ["sha256:secu"]
+preuves = ["sha256:secu", "sha256:eaa"]
 
 [compte]
 nom = "ESN fictive intégratrice"

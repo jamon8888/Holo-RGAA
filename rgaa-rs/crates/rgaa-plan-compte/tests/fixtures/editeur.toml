@@ -1,5 +1,5 @@
 # ESN fictive, éditrice d'une application installée : CRA applicable.
-preuves = ["sha256:inventaire-editeur", "sha256:obs", "sha256:eaa", "sha256:cra"]
+preuves = ["sha256:inventaire-editeur", "sha256:obs", "sha256:eaa", "sha256:secu", "sha256:cra"]
 
 [compte]
 nom = "ESN fictive éditrice"

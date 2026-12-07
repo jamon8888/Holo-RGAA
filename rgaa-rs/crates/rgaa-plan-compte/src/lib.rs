@@ -96,10 +96,12 @@ pub struct Ligne {
 pub enum Mention {
     CraNonApplicable,
     AucunConstat,
-    AucunEcart,
+    /// Porte les preuves des constats qui fondent la conclusion.
+    AucunEcart(Vec<String>),
     ARevoir(Vec<String>),
     SansPreuve(Vec<String>),
-    SansLevier(Vec<String>),
+    /// Contrôles non conformes et leurs preuves.
+    SansLevier(Vec<(String, Vec<String>)>),
     LevierNonRevu(String),
     InventaireIncomplet(usize),
 }
@@ -215,18 +217,25 @@ fn remplir(
     let mut ecarts: IndexMap<&str, Vec<String>> = IndexMap::new();
     let mut a_revoir: Vec<String> = Vec::new();
     let mut sans_preuve: Vec<String> = Vec::new();
+    let mut conformes: Vec<String> = Vec::new();
     let mut vus = 0;
     for constat in constats.iter().filter(|c| c.domaine == section.domaine) {
         vus += 1;
         match constat.verdict {
-            CriterionStatus::Pass | CriterionStatus::NotApplicable => {}
+            CriterionStatus::Pass | CriterionStatus::NotApplicable
+                if empreinte_valide(&constat.empreinte) =>
+            {
+                ajouter(&mut conformes, &constat.empreinte);
+            }
             CriterionStatus::Fail if empreinte_valide(&constat.empreinte) => {
                 let preuves = ecarts.entry(&constat.controle).or_default();
                 if !preuves.contains(&constat.empreinte) {
                     preuves.push(constat.empreinte.clone());
                 }
             }
-            CriterionStatus::Fail => ajouter(&mut sans_preuve, &constat.controle),
+            CriterionStatus::Pass | CriterionStatus::NotApplicable | CriterionStatus::Fail => {
+                ajouter(&mut sans_preuve, &constat.controle);
+            }
             CriterionStatus::Error | CriterionStatus::NeedsReview | CriterionStatus::NotTested => {
                 ajouter(&mut a_revoir, &constat.controle)
             }
@@ -235,7 +244,7 @@ fn remplir(
     if vus == 0 {
         section.mentions.push(Mention::AucunConstat);
     } else if ecarts.is_empty() && a_revoir.is_empty() && sans_preuve.is_empty() {
-        section.mentions.push(Mention::AucunEcart);
+        section.mentions.push(Mention::AucunEcart(conformes));
     }
     if !a_revoir.is_empty() {
         section.mentions.push(Mention::ARevoir(a_revoir));
@@ -246,16 +255,23 @@ fn remplir(
     if ecarts.is_empty() {
         return;
     }
-    let controles = || ecarts.keys().map(|c| (*c).to_owned()).collect();
+    let sans_levier = || {
+        Mention::SansLevier(
+            ecarts
+                .iter()
+                .map(|(c, preuves)| ((*c).to_owned(), preuves.clone()))
+                .collect(),
+        )
+    };
     let Some(regle) = regle else {
-        section.mentions.push(Mention::SansLevier(controles()));
+        section.mentions.push(sans_levier());
         return;
     };
     if !usable_levers(leviers, date).any(|l| l.id == regle.levier_id) {
         section
             .mentions
             .push(Mention::LevierNonRevu(regle.levier_id.clone()));
-        section.mentions.push(Mention::SansLevier(controles()));
+        section.mentions.push(sans_levier());
         return;
     }
     // Une offre non validée n'est jamais citée, un prix non validé non plus (R9).
@@ -276,8 +292,8 @@ fn remplir(
         .collect();
 }
 
-fn ajouter(liste: &mut Vec<String>, controle: &str) {
-    if !liste.iter().any(|c| c == controle) {
-        liste.push(controle.to_owned());
+fn ajouter(liste: &mut Vec<String>, valeur: &str) {
+    if !liste.iter().any(|v| v == valeur) {
+        liste.push(valeur.to_owned());
     }
 }

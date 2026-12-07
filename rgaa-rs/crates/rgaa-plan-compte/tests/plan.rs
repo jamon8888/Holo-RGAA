@@ -85,7 +85,7 @@ fn editeur_a_une_ligne_cra_et_un_prix_catalogue() {
     assert_eq!(controles(&plan, Domaine::Eaa), ["rgaa:1.1"]);
     assert_eq!(
         section(&plan, Domaine::SecuritePassive).mentions,
-        [Mention::AucunEcart]
+        [Mention::AucunEcart(vec!["sha256:secu".into()])]
     );
     let rendu = Controleur::controler(plan, &dossier.preuves, &socle.registre, &socle.catalogue)
         .unwrap()
@@ -127,7 +127,7 @@ fn dossier_incomplet_reste_a_revoir() {
         section(&plan, Domaine::AiAct).mentions,
         [
             Mention::LevierNonRevu("levier-fixture-ai-act".into()),
-            Mention::SansLevier(vec!["ia.mention".into()])
+            Mention::SansLevier(vec![("ia.mention".into(), vec!["sha256:ia".into()])])
         ]
     );
 }
@@ -188,4 +188,52 @@ fn controleur_bloque_chaque_cas() {
                 .unwrap_err();
         assert_eq!(blocages, [attendu], "{nom}");
     }
+}
+
+#[test]
+fn conclusion_sans_preuve_bloquee_ou_a_revoir() {
+    let socle = socle();
+    let mut editeur = dossier(EDITEUR);
+    // Preuve d'un constat conforme absente du bundle, puis écart sans levier sans preuve connue.
+    editeur.preuves.remove("sha256:secu");
+    let plan = assembler(&editeur, &socle).unwrap();
+    let blocages = Controleur::controler(plan, &editeur.preuves, &socle.registre, &socle.catalogue)
+        .unwrap_err();
+    assert_eq!(
+        blocages,
+        [Blocage::PreuveInconnue {
+            controle: "SecuritePassive".into(),
+            empreinte: "sha256:secu".into(),
+        }]
+    );
+    let incomplet = dossier(INCOMPLET);
+    let plan = assembler(&incomplet, &socle).unwrap();
+    let mut preuves = incomplet.preuves.clone();
+    preuves.remove("sha256:ia");
+    assert!(Controleur::controler(plan, &preuves, &socle.registre, &socle.catalogue).is_err());
+
+    // Un constat conforme sans empreinte ne permet pas de conclure « aucun écart ».
+    for constat in &mut editeur.constats {
+        constat.empreinte.clear();
+    }
+    let plan = assembler(&editeur, &socle).unwrap();
+    assert_eq!(
+        section(&plan, Domaine::SecuritePassive).mentions,
+        [Mention::SansPreuve(vec!["secu.fixture".into()])]
+    );
+}
+
+#[test]
+fn rendu_cite_l_offre_validee_meme_avec_un_identifiant_en_double() {
+    let (mut socle, dossier) = (socle(), dossier(EDITEUR));
+    let mut brouillon = socle.catalogue.offres[0].clone();
+    brouillon.intitule = "Brouillon non validé".into();
+    brouillon.validation = None;
+    socle.catalogue.offres.insert(0, brouillon);
+    let plan = assembler(&dossier, &socle).unwrap();
+    let rendu = Controleur::controler(plan, &dossier.preuves, &socle.registre, &socle.catalogue)
+        .unwrap()
+        .to_markdown();
+    assert!(rendu.contains("Offre : Offre fictive"), "{rendu}");
+    assert!(!rendu.contains("Brouillon"), "{rendu}");
 }

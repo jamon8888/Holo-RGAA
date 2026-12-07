@@ -409,7 +409,12 @@ mod tests {
                 .output()
                 .expect("save ACL");
             assert!(saved.status.success(), "icacls /save failed");
-            let saved = std::fs::read_to_string(&acl_file).expect("read saved ACL");
+            let saved = std::fs::read(&acl_file).expect("read saved ACL");
+            let saved = saved.strip_prefix(&[0xff, 0xfe]).unwrap_or(&saved);
+            let units = saved.chunks_exact(2);
+            assert!(units.remainder().is_empty(), "truncated UTF-16 ACL file");
+            let units: Vec<u16> = units.map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
+            let saved = String::from_utf16(&units).expect("decode saved ACL as UTF-16LE");
             let dacl = saved
                 .lines()
                 .find_map(|line| line.find("D:").map(|index| &line[index + 2..]))

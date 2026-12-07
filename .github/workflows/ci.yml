@@ -497,8 +497,8 @@ jobs:
         # (`with_ephemeral_port`) qui rend ça possible, et la faire exercer par
         # la CI est la meilleure garde contre son retour à un port fixe.
         run: |
-          filter='binary(/^criterion_.+_coverage$/) + binary(=alt_carriers) + binary(=network_capture)'
-          cargo nextest run -p rgaa-obscura --no-tests=fail --test-threads 2 -E "$filter"
+          filter='binary(/^criterion_.+_coverage$/) + binary(=alt_carriers) + binary(=network_capture) + binary(=consentement_e2e)'
+          cargo nextest run -p rgaa-obscura -p rgaa-audit-traceurs --no-tests=fail --test-threads 2 -E "$filter"
       - name: Run registry fixture classification
         env:
           RUN_E2E: "1"

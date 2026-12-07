@@ -1,0 +1,47 @@
+# Bannières de consentement reconnues par le parcours accepter / refuser (F-MES-6), en données (F-REF-1).
+# Un sélecteur sans source n'a rien à faire ici : sans CMP reconnue, le parcours conclut « à revoir »
+# et ne clique nulle part. Les sélecteurs sont lus dans l'ordre ; le premier élément visible est cliqué.
+#
+# Sources : duckduckgo/autoconsent (MPL-2.0), commit 4bd1609, et tarteaucitron.js, commit 98ec88d.
+# Seuls les boutons « tout refuser » / « tout accepter » directs sont listés : les parcours en
+# plusieurs étapes (OneTrust « paramétrer » puis « enregistrer », Cookiebot sans bouton de refus…)
+# ne sont pas rejoués, la bannière est alors « à revoir ».
+
+[[cmp]]
+nom = "didomi"
+source = "https://github.com/duckduckgo/autoconsent/blob/4bd1609ff19d56880deb6b6b4a5b0185cc46d1e3/rules/autoconsent/didomi.json"
+banniere = ["#didomi-notice", ".didomi-popup-notice", ".didomi-notice-banner", "#didomi-popup"]
+accepter = ["#didomi-notice-agree-button"]
+refuser = ["#didomi-notice-disagree-button", ".didomi-continue-without-agreeing"]
+# Source (commentaire de didomi.json) : un refus qui coûte de l'argent ou mène à un abonnement
+# n'est pas cliqué ; le choix est laissé à un humain.
+refus_payant = "[€£$]|uscri|ubscri|bonn|bbon"
+
+[[cmp]]
+nom = "onetrust"
+source = "https://github.com/duckduckgo/autoconsent/blob/4bd1609ff19d56880deb6b6b4a5b0185cc46d1e3/lib/cmps/onetrust.ts"
+banniere = ["#onetrust-banner-sdk", "#onetrust-pc-sdk"]
+accepter = ["#onetrust-accept-btn-handler"]
+refuser = ["#onetrust-reject-all-handler", ".ot-pc-refuse-all-handler"]
+
+[[cmp]]
+nom = "axeptio"
+source = "https://github.com/duckduckgo/autoconsent/blob/4bd1609ff19d56880deb6b6b4a5b0185cc46d1e3/rules/autoconsent/axeptio.json"
+banniere = [".axeptio-widget--open", ".axeptio_mount .axeptio_widget"]
+accepter = ["button#axeptio_btn_acceptAll"]
+refuser = ["button#axeptio_btn_dismiss", "button.ax-discardButton"]
+# Non couverte : la variante dont les boutons sont dans le shadow DOM (`.axeptio_mount .needsclick`).
+
+[[cmp]]
+nom = "tarteaucitron"
+source = "https://github.com/duckduckgo/autoconsent/blob/4bd1609ff19d56880deb6b6b4a5b0185cc46d1e3/rules/autoconsent/tarteaucitron.json ; https://github.com/AmauriC/tarteaucitron.js/blob/98ec88de99bdbb902f69eb72cd028431843c426b/tarteaucitron.js (identifiants des boutons, respondAll)"
+banniere = ["#tarteaucitronAllDenied2", "#tarteaucitronCloseAlert"]
+accepter = ["#tarteaucitronPersonalize2"]
+refuser = ["#tarteaucitronAllDenied2"]
+
+[[cmp]]
+nom = "cookiebot"
+source = "https://github.com/duckduckgo/autoconsent/blob/4bd1609ff19d56880deb6b6b4a5b0185cc46d1e3/lib/cmps/cookiebot.ts ; rules/autoconsent/tfl.gov.uk.json (bouton « tout autoriser »)"
+banniere = ["#CybotCookiebotDialog"]
+accepter = ["#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll", "#CybotCookiebotDialogBodyButtonAccept"]
+refuser = ["#CybotCookiebotDialogBodyButtonDecline"]

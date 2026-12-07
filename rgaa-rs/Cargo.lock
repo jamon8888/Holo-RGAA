@@ -8294,9 +8294,12 @@ dependencies = [
  "reqwest 0.12.28",
  "rgaa-core",
  "rgaa-obscura",
+ "rgaa-test-corpus",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
  "toml",
 ]
 

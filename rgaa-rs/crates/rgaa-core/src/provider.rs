@@ -513,7 +513,7 @@ impl LlmSettings {
     ///   [`DEFAULT_MAX_TOKENS`](crate::completion::DEFAULT_MAX_TOKENS)).
     /// - `RGAA_LLM_ENABLE_THINKING` (optional, `true` / `false` / `auto`;
     ///   `auto` switches thinking off on a local runtime and says nothing to
-    ///   a hosted API).
+    ///   a hosted API). `true` / `false` are refused for provider `mistral`.
     /// - `RGAA_LLM_RESPONSE_FORMAT` (optional, `none` / `json_object` /
     ///   `json_schema`; default `none`).
     ///
@@ -711,15 +711,22 @@ impl LlmSettings {
             }
             None => crate::completion::DEFAULT_TEMPERATURE,
         };
-        let max_tokens = match get(&key("MAX_OUTPUT_TOKENS")).or_else(|| get(&key("MAX_TOKENS"))) {
+        // `MAX_OUTPUT_TOKENS` wins; errors must name the one actually read.
+        let output_var = key("MAX_OUTPUT_TOKENS");
+        let max_tokens_var = if get(&output_var).is_some() {
+            output_var
+        } else {
+            key("MAX_TOKENS")
+        };
+        let max_tokens = match get(&max_tokens_var) {
             Some(raw) => {
-                let n = raw.trim().parse::<u32>().map_err(|_| {
-                    config_error(format!("{} is not a whole number", key("MAX_TOKENS")))
-                })?;
+                let n = raw
+                    .trim()
+                    .parse::<u32>()
+                    .map_err(|_| config_error(format!("{max_tokens_var} is not a whole number")))?;
                 if n == 0 {
                     return Err(config_error(format!(
-                        "{} must be greater than 0",
-                        key("MAX_TOKENS")
+                        "{max_tokens_var} must be greater than 0"
                     )));
                 }
                 n
@@ -782,6 +789,14 @@ impl LlmSettings {
                 )))
             }
         };
+        // The Mistral API answers 422 to the thinking keys, on every call.
+        if provider.name == "mistral" && enable_thinking.is_some() && mode.allows_model_calls() {
+            return Err(config_error(format!(
+                "{thinking_var} cannot be set with provider `mistral` (the API rejects the \
+                 thinking keys): unset it or use `auto`, and tune {} instead",
+                key("REASONING_EFFORT")
+            )));
+        }
         let rf_var = key("RESPONSE_FORMAT");
         let response_format = match get(&rf_var) {
             Some(raw) => ResponseFormat::parse(&raw).ok_or_else(|| {
@@ -973,6 +988,51 @@ mod tests {
         ]))
         .unwrap_err();
         assert!(err.to_string().contains("cannot both be set"));
+    }
+
+    #[test]
+    fn mistral_refuses_the_thinking_flag_and_names_it() {
+        for (prefix, flag) in [("", "true"), ("", "false"), ("FALLBACK_", "false")] {
+            let thinking = format!("RGAA_LLM_{prefix}ENABLE_THINKING");
+            let vars = |k: &str| {
+                if k == format!("RGAA_LLM_{prefix}PROVIDER") {
+                    Some("mistral".to_string())
+                } else if k == format!("RGAA_LLM_{prefix}API_KEY") {
+                    Some("k".to_string())
+                } else if k == thinking {
+                    Some(flag.to_string())
+                } else if k == "RGAA_LLM_MODE" {
+                    // A fallback route alone resolves to `off`.
+                    Some("byok".to_string())
+                } else {
+                    None
+                }
+            };
+            let err = LlmSettings::from_env_prefixed(prefix, &vars).unwrap_err();
+            assert!(err.to_string().contains(&thinking), "{err}");
+        }
+        let auto = LlmSettings::from_env_with(env(&[
+            ("RGAA_LLM_PROVIDER", "mistral"),
+            ("MISTRAL_API_KEY", "k"),
+            ("RGAA_LLM_ENABLE_THINKING", "auto"),
+        ]))
+        .unwrap();
+        assert_eq!(auto.params.enable_thinking, None);
+    }
+
+    #[test]
+    fn a_bad_output_budget_names_the_variable_that_was_read() {
+        for name in ["RGAA_LLM_MAX_OUTPUT_TOKENS", "RGAA_LLM_MAX_TOKENS"] {
+            for bad in ["0", "lots"] {
+                let err = LlmSettings::from_env_with(env(&[
+                    ("RGAA_LLM_PROVIDER", "mistral"),
+                    ("MISTRAL_API_KEY", "k"),
+                    (name, bad),
+                ]))
+                .unwrap_err();
+                assert!(err.to_string().contains(name), "{name}={bad}: {err}");
+            }
+        }
     }
 
     #[test]

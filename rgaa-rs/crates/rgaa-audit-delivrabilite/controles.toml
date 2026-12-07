@@ -17,7 +17,7 @@ automatisation = "automatique"
 
 [[controles]]
 id = "deliv.spf.syntaxe"
-source = "RFC 7208 §4.6 et §12 (ABNF) : une erreur de syntaxe donne « permerror »"
+source = "RFC 7208 §4.6, §7.2 et §12 (ABNF) : une erreur de syntaxe donne « permerror »"
 capture = "rgaa_collecteur_domaine::Preuve::spf"
 automatisation = "automatique"
 
@@ -54,7 +54,7 @@ automatisation = "automatique"
 # `p=none` : pas d'application de la politique (RFC 9989 §3.2.9 définit l'application comme « pas p=none »).
 [[controles]]
 id = "deliv.dmarc.politique"
-source = "RFC 9989 §3.2.9, §4.7, §4.10.1"
+source = "RFC 9989 §3.2.9, §4.7, §4.10.1 ; RFC 6376 §3.2 (balise répétée : liste invalide)"
 capture = "rgaa_collecteur_domaine::Preuve::dmarc"
 automatisation = "automatique"
 [controles.statuts]
@@ -67,7 +67,7 @@ test = { statut = "needs_review", source = "RFC 9989 §4.7 : `t=y` abaisse d'un 
 
 [[controles]]
 id = "deliv.dmarc.rua"
-source = "RFC 9989 §4.7 : sans `rua`, aucun rapport agrégé n'est produit"
+source = "RFC 9989 §4.7 : sans `rua`, aucun rapport agrégé n'est produit ; RFC 6376 §3.2 (balise répétée : liste invalide)"
 capture = "rgaa_collecteur_domaine::Preuve::dmarc"
 automatisation = "automatique"
 

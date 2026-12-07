@@ -2,6 +2,8 @@
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 
+const LETTRES: &str = "slodiphcrtv";
+
 /// Ce qu'un enregistrement syntaxiquement valide dit au contrôleur.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Spf {
@@ -42,7 +44,7 @@ pub(crate) fn analyser(enregistrement: &str) -> Result<Spf, String> {
                     exps += 1;
                     domain_spec(valeur)
                 }
-                _ => macro_string(valeur).is_some(),
+                _ => macro_string(valeur, LETTRES).is_some(),
             };
             if !valide {
                 return Err(format!("modificateur invalide : `{terme}`"));
@@ -140,7 +142,8 @@ fn est_nom(nom: &str) -> bool {
 
 /// `domain-spec = macro-string domain-end`, `domain-end = "." toplabel ["."] / macro-expand`.
 fn domain_spec(valeur: &str) -> bool {
-    let Some(finit_par_macro) = macro_string(valeur) else {
+    // `c`, `r` et `t` sont réservées au texte `exp` (§7.2).
+    let Some(finit_par_macro) = macro_string(valeur, "slodiphv") else {
         return false;
     };
     finit_par_macro
@@ -162,7 +165,7 @@ fn toplabel(etiquette: &str) -> bool {
 }
 
 /// `Some(true)` si la chaîne est valide et finit par une expansion de macro.
-fn macro_string(valeur: &str) -> Option<bool> {
+fn macro_string(valeur: &str, lettres: &str) -> Option<bool> {
     let octets = valeur.as_bytes();
     let (mut i, mut finit_par_macro) = (0, false);
     while i < octets.len() {
@@ -171,7 +174,7 @@ fn macro_string(valeur: &str) -> Option<bool> {
                 Some(b'%' | b'_' | b'-') => i += 2,
                 Some(b'{') => {
                     let fin = valeur[i + 2..].find('}')?;
-                    if !expansion(&valeur[i + 2..i + 2 + fin]) {
+                    if !expansion(&valeur[i + 2..i + 2 + fin], lettres) {
                         return None;
                     }
                     i += fin + 3;
@@ -191,11 +194,11 @@ fn macro_string(valeur: &str) -> Option<bool> {
 }
 
 /// `macro-letter transformers *delimiter`.
-fn expansion(contenu: &str) -> bool {
+fn expansion(contenu: &str, lettres: &str) -> bool {
     let mut caracteres = contenu.chars();
     let lettre = caracteres
         .next()
-        .is_some_and(|l| "slodiphcrtv".contains(l.to_ascii_lowercase()));
+        .is_some_and(|l| lettres.contains(l.to_ascii_lowercase()));
     let reste = caracteres
         .as_str()
         .trim_start_matches(|c: char| c.is_ascii_digit());
@@ -233,6 +236,9 @@ mod tests {
             "v=spf1 redirect=a.fr redirect=b.fr",
             "v=spf1\t-all",
             "v=spf1 a:%{q}.fr -all",
+            "v=spf1 exists:%{c}.exemple.com -all",
+            "v=spf1 include:%{R}.exemple.com -all",
+            "v=spf1 redirect=%{t}.exemple.com",
             "v=spf1 -",
         ] {
             assert!(analyser(invalide).is_err(), "{invalide}");

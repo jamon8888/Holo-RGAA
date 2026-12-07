@@ -13,6 +13,7 @@
 
 mod spf;
 
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use indexmap::IndexMap;
@@ -343,8 +344,27 @@ fn balise<'a>(enregistrement: &'a str, nom: &str) -> Option<&'a str> {
         .map(|(_, valeur)| valeur.trim())
 }
 
-fn dmarc_politique(controle: &Controle, preuve: &Preuve) -> Evaluation {
+/// L'enregistrement DMARC unique, refusé en entier si une balise y est répétée.
+fn dmarc_unique(preuve: &Preuve) -> Result<&str, Sortie> {
     let enregistrement = unique(&preuve.dmarc, "DMARC")?;
+    let mut noms = HashSet::new();
+    let balises = enregistrement.split(';').filter_map(|b| b.split_once('='));
+    for (nom, _) in balises {
+        if !noms.insert(nom.trim()) {
+            return Err(Sortie::Verdict((
+                CriterionStatus::Fail,
+                format!(
+                    "balise `{}` répétée : liste de balises invalide (RFC 6376 §3.2)",
+                    nom.trim()
+                ),
+            )));
+        }
+    }
+    Ok(enregistrement)
+}
+
+fn dmarc_politique(controle: &Controle, preuve: &Preuve) -> Evaluation {
+    let enregistrement = dmarc_unique(preuve)?;
     let politique = balise(enregistrement, "p").map(str::to_ascii_lowercase);
     let mut cle = match politique.as_deref() {
         Some(p @ ("none" | "quarantine" | "reject")) => p,
@@ -364,7 +384,7 @@ fn dmarc_politique(controle: &Controle, preuve: &Preuve) -> Evaluation {
 }
 
 fn dmarc_rua(_: &Controle, preuve: &Preuve) -> Evaluation {
-    let enregistrement = unique(&preuve.dmarc, "DMARC")?;
+    let enregistrement = dmarc_unique(preuve)?;
     let Some(rua) = balise(enregistrement, "rua") else {
         return verdict(
             CriterionStatus::Fail,

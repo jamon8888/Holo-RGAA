@@ -256,6 +256,8 @@ fn dmarc() {
         ("v=DMARC1; rua=mailto:r@exemple.fr", Fail),
         ("v=DMARC1; p=bogus", Fail),
         ("v=DMARC1; p=reject; t=y", NeedsReview),
+        // Balise répétée : toute la liste est invalide (RFC 6376 §3.2).
+        ("v=DMARC1; p=reject; p=none", Fail),
         // `t=y` sans effet sur `p=none`.
         ("v=DMARC1; p=none; t=y", Fail),
     ] {
@@ -281,6 +283,7 @@ fn dmarc() {
         ("v=DMARC1; p=reject", Fail),
         ("v=DMARC1; p=reject; rua=pas une uri", Fail),
         ("v=DMARC1; p=reject; ruf=mailto:a@exemple.fr", Fail),
+        ("v=DMARC1; p=reject; p=none; rua=mailto:a@exemple.fr", Fail),
     ] {
         verifie(
             dmarc,

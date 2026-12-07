@@ -1,0 +1,12 @@
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+serde = { workspace = true }
+rand = "0.8"
+outil = { path = "../outil" }
+prive = { git = "https://jeton-secret@example.invalid/prive.git" }
+
+[dev-dependencies]
+temp = { package = "tempfile", version = "3" }

@@ -1016,6 +1016,23 @@ origine = "verdict_automatique"
         std::fs::remove_dir_all(directory).expect("remove fixture directory");
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn configured_catalogue_files_do_not_follow_symlinks_at_open() {
+        use std::os::unix::fs::symlink;
+
+        let directory =
+            std::env::temp_dir().join(format!("rgaa-compte-open-fixture-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("fixture directory");
+        let regular = directory.join("regular.toml");
+        let link = directory.join("link.toml");
+        std::fs::write(&regular, "fixture").expect("regular fixture file");
+        symlink(&regular, &link).expect("symlink fixture");
+        assert!(open_no_follow(&regular).await.is_ok());
+        assert!(open_no_follow(&link).await.is_err());
+        std::fs::remove_dir_all(directory).expect("remove fixture directory");
+    }
+
     #[tokio::test]
     async fn brief_uses_instance_account_and_handles_missing_key_and_unknown_account() {
         use std::io::{Read, Write};

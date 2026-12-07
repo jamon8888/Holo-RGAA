@@ -3,7 +3,6 @@ use futures_util::StreamExt;
 use rmcp::{tool, tool_handler, tool_router, ErrorData, ServerHandler};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 pub type ScreenshotWriter = Arc<dyn Fn(&[u8]) -> Result<(), String> + Send + Sync>;
@@ -757,40 +756,37 @@ async fn run_analysis_on_capture(
 
 pub struct LazyObscuraBridge {
     bridge: tokio::sync::Mutex<rgaa_obscura::ObscuraBridge>,
-    started: AtomicBool,
 }
 
 impl LazyObscuraBridge {
     pub fn new(bridge: rgaa_obscura::ObscuraBridge) -> Self {
         Self {
             bridge: tokio::sync::Mutex::new(bridge),
-            started: AtomicBool::new(false),
         }
     }
 
-    async fn ensure_started(&self) -> Result<(), McpFailure> {
-        if self.started.load(Ordering::Acquire) {
-            return Ok(());
-        }
+    async fn ensure_started(
+        &self,
+    ) -> Result<tokio::sync::MutexGuard<'_, rgaa_obscura::ObscuraBridge>, McpFailure> {
         let mut guard = self.bridge.lock().await;
-        if self.started.load(Ordering::Acquire) {
-            return Ok(());
+        if guard.server_is_running().map_err(|error| {
+            McpFailure::unsupported(format!("obscura browser service unavailable: {error}"))
+        })? {
+            return Ok(guard);
         }
+        guard.stop_server().await;
         guard.start_server().await.map_err(|error| {
             McpFailure::unsupported(format!("obscura browser service unavailable: {error}"))
         })?;
-        self.started.store(true, Ordering::Release);
-        Ok(())
+        Ok(guard)
     }
 
     async fn capture_analysis_page(
         &self,
         url: &str,
     ) -> Result<rgaa_obscura::AnalysisPageCapture, McpFailure> {
-        self.ensure_started().await?;
-        self.bridge
-            .lock()
-            .await
+        self.ensure_started()
+            .await?
             .capture_analysis_page(url)
             .await
             .map_err(classify_obscura_error)
@@ -846,8 +842,7 @@ impl AnalyzeService for ObscuraAnalyzeService {
     > {
         let bridge = Arc::clone(&self.bridge);
         Box::pin(async move {
-            bridge.ensure_started().await?;
-            let guard = bridge.bridge.lock().await;
+            let guard = bridge.ensure_started().await?;
             let writer = move |_: &str, bytes: &[u8]| {
                 screenshot_writer
                     .as_ref()
@@ -913,8 +908,7 @@ impl GuidedService for ObscuraGuidedService {
     > {
         let bridge = Arc::clone(&self.bridge);
         Box::pin(async move {
-            bridge.ensure_started().await?;
-            let guard = bridge.bridge.lock().await;
+            let guard = bridge.ensure_started().await?;
             guard
                 .run_guided_test(&test)
                 .await
@@ -1732,6 +1726,7 @@ fn resolve_audit_url_timeout(timeout_ms: Option<u64>) -> Result<u64, McpFailure>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::Ordering;
 
     #[tokio::test]
     async fn audit_url_timeout_stops_a_slow_audit() {
@@ -1784,6 +1779,131 @@ mod tests {
             resolve_audit_url_timeout(None).expect("default timeout"),
             crate::tools::DEFAULT_AUDIT_URL_TIMEOUT_MS
         );
+    }
+
+    #[tokio::test]
+    #[cfg(target_os = "linux")]
+    async fn lazy_obscura_restarts_after_server_is_stopped() {
+        if std::env::var("RUN_E2E").ok().as_deref() != Some("1") {
+            assert_ne!(
+                std::env::var("RGAA_E2E_REQUIRED").ok().as_deref(),
+                Some("1"),
+                "RUN_E2E=1 is required for this browser test"
+            );
+            eprintln!("lazy_obscura_restarts_after_server_is_stopped skipped (RUN_E2E != 1)");
+            return;
+        }
+        std::env::set_var("OBSCURA_ALLOW_PRIVATE_NETWORK", "1");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("local fixture listener");
+        let address = listener.local_addr().expect("fixture address");
+        let fixture = tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.expect("fixture connection");
+                use tokio::io::AsyncWriteExt;
+                let body = "<!doctype html><html lang=\"en\"><title>Lifecycle</title><main><h1>Pool restart</h1><p>Fixture</p></main></html>";
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(), body
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+            }
+        });
+        let lazy = Arc::new(LazyObscuraBridge::new(
+            rgaa_obscura::ObscuraBridge::from_env().with_deferred_ephemeral_port(),
+        ));
+        let service = ObscuraAnalyzeService::new(Arc::clone(&lazy));
+        let request = rgaa_obscura::AnalyzeRequest {
+            url: format!("http://{address}/"),
+            config: rgaa_obscura::AnalyzeConfig::default(),
+        };
+
+        let first = service
+            .analyze(request.clone())
+            .await
+            .expect("first analyze succeeds");
+        assert!(first.completed, "analyze failed: {:?}", first.errors);
+        let (parent, workers) = {
+            fn children_of(pid: u32) -> Vec<u32> {
+                std::fs::read_dir(format!("/proc/{pid}/task"))
+                    .expect("process threads")
+                    .filter_map(Result::ok)
+                    .flat_map(|thread| {
+                        std::fs::read_to_string(thread.path().join("children"))
+                            .unwrap_or_default()
+                            .split_whitespace()
+                            .filter_map(|child| child.parse::<u32>().ok())
+                            .collect::<Vec<_>>()
+                    })
+                    .collect()
+            }
+
+            let parent_pid = std::process::id();
+            let server_pid = children_of(parent_pid)
+                .into_iter()
+                .find(|pid| {
+                    std::fs::read_to_string(format!("/proc/{pid}/cmdline")).is_ok_and(|cmdline| {
+                        cmdline.contains("serve") && cmdline.contains("--port")
+                    })
+                })
+                .expect("Obscura server child");
+            let workers = children_of(server_pid);
+            assert!(!workers.is_empty(), "expected Obscura workers");
+            (server_pid, workers)
+        };
+        let killed = std::process::Command::new("kill")
+            .args(["-KILL", &parent.to_string()])
+            .status()
+            .expect("kill Obscura server");
+        assert!(killed.success(), "could not kill Obscura server {parent}");
+        // `kill` only sends the signal: until the process has exited, the bridge
+        // rightly sees it as running and does not restart it.
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while lazy
+                .bridge
+                .lock()
+                .await
+                .server_is_running()
+                .expect("poll killed server")
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("killed Obscura server did not exit");
+
+        let restarted = service
+            .analyze(request)
+            .await
+            .expect("analyze succeeds after pool restart");
+        assert!(
+            restarted.completed,
+            "analyze failed: {:?}",
+            restarted.errors
+        );
+        for pid in std::iter::once(parent).chain(workers) {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while std::time::Instant::now() < deadline {
+                let stopped = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                    .map(|stat| stat.contains(") Z"))
+                    .unwrap_or(true);
+                if stopped {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            assert!(
+                std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                    .map(|stat| stat.contains(") Z"))
+                    .unwrap_or(true),
+                "old Obscura process {pid} survived restart"
+            );
+        }
+        let mut bridge = lazy.bridge.lock().await;
+        bridge.stop_server().await;
+        assert!(!bridge.server_is_running().expect("cleaned server"));
+        fixture.abort();
     }
 
     #[test]

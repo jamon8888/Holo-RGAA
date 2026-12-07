@@ -306,34 +306,7 @@ async fn read_catalogue_file(path: &str, max_bytes: usize) -> Result<String, Mcp
 
 #[cfg(unix)]
 fn no_follow_flag() -> i32 {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
-        0x20000
-    }
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "dragonfly",
-        target_os = "openbsd",
-        target_os = "netbsd"
-    ))]
-    {
-        0x100
-    }
-    #[cfg(not(any(
-        target_os = "linux",
-        target_os = "android",
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "dragonfly",
-        target_os = "openbsd",
-        target_os = "netbsd"
-    )))]
-    {
-        compile_error!("atomic no-follow catalogue opens are unsupported on this Unix target")
-    }
+    libc::O_NOFOLLOW
 }
 
 async fn evaluate_brief_opportunities(
@@ -990,6 +963,15 @@ origine = "verdict_automatique"
         assert!(read_catalogue_file(link.to_str().expect("path"), max_bytes)
             .await
             .is_err());
+    }
+
+    // Comparer les valeurs ne suffit pas : 0x20000 est juste sur x86_64 (la CI) et faux
+    // sur aarch64. On vérifie la source ; concat! évite que le motif se trouve lui-même.
+    #[cfg(unix)]
+    #[test]
+    fn no_follow_flag_comes_from_libc() {
+        let definition = concat!("fn no_follow_flag() -> i32 {\n    libc::", "O_NOFOLLOW\n}");
+        assert!(include_str!("compte.rs").contains(definition));
     }
 
     #[tokio::test]

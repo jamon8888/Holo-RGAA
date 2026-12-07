@@ -8,6 +8,24 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+#[test]
+fn non_unicode_argument_reaches_clap() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let home = tempfile::tempdir().expect("create isolated test home");
+    let output = Command::new(env!("CARGO_BIN_EXE_rgaa"))
+        .arg("audit")
+        .arg(OsStr::from_bytes(b"\xff"))
+        .env_clear()
+        .env("HOME", home.path())
+        .current_dir(home.path())
+        .output()
+        .expect("run rgaa");
+
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+}
+
 /// Picks a port by binding and releasing it. Racy in principle; in practice
 /// the kernel does not immediately hand the same ephemeral port to another
 /// process, and the alternative (parsing the child's log) couples the test

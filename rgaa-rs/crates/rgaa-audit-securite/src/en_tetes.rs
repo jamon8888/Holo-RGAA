@@ -38,9 +38,12 @@ pub(crate) fn hsts(reponse: &ReponseHttp, max_age_min: Option<u64>) -> Issue {
         .split(';')
         .filter_map(|directive| {
             let (nom, age) = directive.split_once('=').unwrap_or((directive, ""));
+            let age = age.trim();
+            // Un guillemet non refermé rend l'en-tête invalide : seule une paire est retirée.
+            let sans_guillemets = age.strip_prefix('"').and_then(|a| a.strip_suffix('"'));
             nom.trim()
                 .eq_ignore_ascii_case("max-age")
-                .then(|| age.trim().trim_matches('"'))
+                .then(|| sans_guillemets.unwrap_or(age))
         })
         .collect();
     let age = match ages.as_slice() {
@@ -110,6 +113,18 @@ pub(crate) fn nosniff(reponse: &ReponseHttp) -> Issue {
     Issue::new(statut, constat).avec(lues.to_vec())
 }
 
+/// `*`, `https:`, `https://*:*`, `*:443` : n'importe quel site peut encadrer.
+fn toute_origine(source: &str) -> bool {
+    let source = source.to_ascii_lowercase();
+    let hote = match source.split_once("://") {
+        Some(("http" | "https", reste)) => reste,
+        Some(_) => return false,
+        None if source == "http:" || source == "https:" => return true,
+        None => &source,
+    };
+    hote.split([':', '/']).next() == Some("*")
+}
+
 pub(crate) fn encadrement(reponse: &ReponseHttp) -> Issue {
     if let Some(issue) = page_non_observee(reponse) {
         return issue;
@@ -124,11 +139,9 @@ pub(crate) fn encadrement(reponse: &ReponseHttp) -> Issue {
     let xfo = valeurs(reponse, "x-frame-options");
     // `frame-ancestors` fait ignorer X-Frame-Options.
     if !ancetres.is_empty() {
-        let restreint = ancetres.iter().any(|directive| {
-            !directive[1..]
-                .iter()
-                .any(|s| ["*", "http:", "https:"].contains(&s.to_ascii_lowercase().as_str()))
-        });
+        let restreint = ancetres
+            .iter()
+            .any(|directive| !directive[1..].iter().any(|s| toute_origine(s)));
         let (statut, constat) = if restreint {
             (Pass, "frame-ancestors restreint l'encadrement")
         } else {

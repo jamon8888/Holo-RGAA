@@ -90,6 +90,8 @@ fn hsts() {
             (&[(H, "max-age=86400")], Fail),
             (&[(H, "max-age=0")], Fail),
             (&[(H, "includeSubDomains")], Fail),
+            (&[(H, "max-age=\"63072000")], Fail),
+            (&[(H, "max-age=63072000\"")], Fail),
             (&[(H, "max-age=1; max-age=63072000")], Fail),
             // Seul le premier en-tête compte.
             (&[(H, "max-age=0"), (H, "max-age=63072000")], Fail),
@@ -148,6 +150,10 @@ fn encadrement() {
             (&[(C, "default-src 'self'")], Fail),
             (&[(X, "ALLOW-FROM https://a.fr")], Fail),
             (&[(X, "allowall")], Fail),
+            (&[(C, "frame-ancestors *.exemple.fr https://a.fr:*")], Pass),
+            (&[(C, "frame-ancestors http://*:* https://*:*")], Fail),
+            (&[(C, "frame-ancestors HTTPS://*")], Fail),
+            (&[(C, "frame-ancestors *:443")], Fail),
             // frame-ancestors fait ignorer X-Frame-Options.
             (&[(C, "frame-ancestors https:"), (X, "DENY")], Fail),
         ],
@@ -292,4 +298,5 @@ fn referentiel_sans_source_ou_en_double_refuse() {
     assert!(charger(controle("RFC")).is_ok());
     assert!(charger(controle(" ")).is_err());
     assert!(charger(controle("RFC").repeat(2)).is_err());
+    assert!(charger(controle("RFC").replace("\"http\"", "\"htp\"")).is_err());
 }

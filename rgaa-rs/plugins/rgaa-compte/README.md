@@ -20,4 +20,13 @@ Dans la configuration du plugin `rgaa-accessibility` (dépendance installée ave
 
 Pour `compte_brief`, l'appelant fournit les actifs concernés, les passages et constats, ainsi que les références d'opportunité (`regle_id`, `actif`, empreintes de preuve) ; le nom, le statut et `mandat_present` sont lus depuis l'API de l'instance. Les passages et constats restent fournis par l'appelant : le branchement aux bundles d'audit n'est pas encore livré.
 
+## Suivi des opportunités et tableau de bord agence
+
+L'agence saisit le cycle de vie directement sur l'API de son instance ; aucun outil MCP n'écrit un statut.
+
+- `POST /v1/comptes/{id}/opportunites` : `regle_id`, `offre_id`, `actif`, `levier_id`, `preuves` (empreintes `sha256:`). Aucun montant n'est accepté.
+- `GET /v1/comptes/{id}/opportunites`.
+- `POST /v1/comptes/{id}/opportunites/{opportunite_id}/etat` : `etat` (`presentee`, `devis`, `gagnee`, `perdue`) et `motif_perte`, obligatoire pour `perdue`. Seul chemin : proposée → présentée → devis → gagnée ou perdue.
+- `GET /v1/comptes/tableau-de-bord` : O2 (`devis / presentees`) et jusqu'à trois offres phares, classées par fréquence × taux de gain parmi les offres encore validées au catalogue et gagnées au moins une fois. `offres_phares` vaut `null` si l'API n'a pas de variable `RGAA_COMPTE_CATALOGUE` (chemin du catalogue TOML).
+
 Un mandat et une clôture de suivi sont des actions humaines. Le modèle peut lire le statut et la présence du mandat, mais ne peut ni créer ni modifier un mandat, ni clôturer le suivi. Aucune action active ni aucun e-mail n'est envoyé.

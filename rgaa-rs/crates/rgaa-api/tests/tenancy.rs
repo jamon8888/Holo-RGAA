@@ -803,3 +803,107 @@ async fn compte_key_cannot_call_admin_purge_route() {
     .await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
+async fn opportunity_lifecycle_feeds_dashboard_and_stays_in_its_organization() {
+    let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");
+    let storage: Arc<dyn Storage> = Arc::new(
+        rgaa_storage::PostgresStorage::new(&url)
+            .await
+            .expect("connect and migrate disposable database"),
+    );
+    sqlx::query("INSERT INTO organizations (id, name, plan) VALUES ($1, 'tenant-a-test', 'free'), ($2, 'tenant-b-test', 'free') ON CONFLICT (id) DO NOTHING")
+        .bind(ORG_A).bind(ORG_B).execute(storage.pool()).await.expect("test organizations");
+    sqlx::query("DELETE FROM opportunites WHERE org_id = $1")
+        .bind(ORG_A)
+        .execute(storage.pool())
+        .await
+        .expect("clean opportunities");
+    let row = sqlx::query(
+        "INSERT INTO comptes_clients (org_id, nom) VALUES ($1, 'client opportunités') RETURNING id",
+    )
+    .bind(ORG_A)
+    .fetch_one(storage.pool())
+    .await
+    .expect("test account");
+    let id: Uuid = sqlx::Row::try_get(&row, "id").expect("account id");
+    sqlx::query("INSERT INTO actifs (org_id, compte_id, type, valeur) VALUES ($1, $2, 'domaine', 'fixture.invalid')")
+        .bind(ORG_A).bind(id).execute(storage.pool()).await.expect("test account asset");
+    let app = app_with_storage(storage.clone());
+    let base = format!("/v1/comptes/{id}/opportunites");
+    let nouvelle = serde_json::json!({
+        "regle_id": "regle-fixture", "offre_id": "offre-fixture", "actif": "fixture.invalid",
+        "levier_id": "levier-fixture", "preuves": ["sha256:fixture"]
+    });
+    let post = |path: String, key: &'static str, body: serde_json::Value| {
+        let app = app.clone();
+        async move {
+            send(&app, Method::POST, &path, Some(key), Some(body))
+                .await
+                .status()
+        }
+    };
+
+    assert_eq!(
+        post(base.clone(), "key-b-compte", nouvelle.clone()).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        post(base.clone(), "key-a-compte", nouvelle.clone()).await,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        post(base.clone(), "key-a-compte", nouvelle).await,
+        StatusCode::CONFLICT
+    );
+
+    let row = sqlx::query("SELECT id FROM opportunites WHERE compte_id = $1")
+        .bind(id)
+        .fetch_one(storage.pool())
+        .await
+        .expect("stored opportunity");
+    let opportunite: Uuid = sqlx::Row::try_get(&row, "id").expect("opportunity id");
+    let etat = format!("{base}/{opportunite}/etat");
+    let vers = |etat: &str| serde_json::json!({ "etat": etat });
+    assert_eq!(
+        post(etat.clone(), "key-b-compte", vers("presentee")).await,
+        StatusCode::NOT_FOUND
+    );
+    for (cible, attendu) in [
+        ("devis", StatusCode::CONFLICT),
+        ("presentee", StatusCode::OK),
+        ("devis", StatusCode::OK),
+        ("perdue", StatusCode::BAD_REQUEST),
+    ] {
+        assert_eq!(
+            post(etat.clone(), "key-a-compte", vers(cible)).await,
+            attendu,
+            "{cible}"
+        );
+    }
+    assert_eq!(
+        post(
+            etat,
+            "key-a-compte",
+            serde_json::json!({ "etat": "perdue", "motif_perte": "budget" })
+        )
+        .await,
+        StatusCode::OK
+    );
+
+    for path in [base.as_str(), "/v1/comptes/tableau-de-bord"] {
+        assert_eq!(
+            send(&app, Method::GET, path, Some("key-a-compte"), None)
+                .await
+                .status(),
+            StatusCode::OK,
+            "{path}"
+        );
+    }
+    sqlx::query("DELETE FROM comptes_clients WHERE id = $1")
+        .bind(id)
+        .execute(storage.pool())
+        .await
+        .expect("cascade cleanup");
+}

@@ -58,7 +58,7 @@ pub enum ErreurJeton {
     #[error("jeton vide")]
     Vide,
     // La valeur refusée n'est pas reprise : un appelant peut avoir inversé les arguments.
-    #[error("nom de connecteur invalide (attendu : a-z, 0-9, - et _, 64 au plus)")]
+    #[error("nom de connecteur invalide (attendu : a-z minuscules, 0-9, - et _, 64 au plus)")]
     Connecteur,
     #[error("aucun jeton pour ce compte client et ce connecteur")]
     Absent,

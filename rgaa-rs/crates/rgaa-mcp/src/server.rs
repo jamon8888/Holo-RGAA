@@ -1084,7 +1084,7 @@ pub struct ToolServer {
 
 impl ToolServer {
     #[cfg(not(feature = "dev-explore"))]
-    pub const fn tool_names() -> [&'static str; 18] {
+    pub const fn tool_names() -> [&'static str; 19] {
         [
             "analyze",
             "remediate",
@@ -1104,11 +1104,12 @@ impl ToolServer {
             "compte_add_asset",
             "compte_import",
             "compte_brief",
+            "compte_proposer_levier",
         ]
     }
 
     #[cfg(feature = "dev-explore")]
-    pub const fn tool_names() -> [&'static str; 19] {
+    pub const fn tool_names() -> [&'static str; 20] {
         [
             "explore",
             "analyze",
@@ -1129,6 +1130,7 @@ impl ToolServer {
             "compte_add_asset",
             "compte_import",
             "compte_brief",
+            "compte_proposer_levier",
         ]
     }
 
@@ -1321,6 +1323,10 @@ macro_rules! tool_router_impl {
                 #[tool(name = "compte_brief", description = "Assemble the deterministic Markdown account brief from the instance account record, structured current and previous observations, and caller references to opportunity rules, assets and evidence hashes. Opportunities, offers and validated prices are resolved from the instance catalogue; caller-supplied offer, price and validation fields are rejected.")]
                 pub async fn compte_brief(&self, request: rmcp::handler::server::wrapper::Parameters<CompteBriefInput>) -> Result<String, ErrorData> {
                     compte_brief(request.0).await.map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "compte_proposer_levier", description = "Propose adding, changing or removing a regulatory lever, with the consulted page and its date. The proposal stays pending: it never changes the published registry until a human reviewer approves it outside MCP with `rgaa leviers approve`.")]
+                pub async fn compte_proposer_levier(&self, request: rmcp::handler::server::wrapper::Parameters<CompteProposerLevierInput>) -> Result<rmcp::handler::server::wrapper::Json<CompteProposerLevierResponse>, ErrorData> {
+                    compte_proposer_levier(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
                 #[tool(
                     name = "analyze",

@@ -1,0 +1,4 @@
+{
+  "name": "@boutique/ui",
+  "dependencies": { "angular": "1.8.3", "interne": "file:../interne" }
+}

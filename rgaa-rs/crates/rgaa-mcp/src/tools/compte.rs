@@ -2,7 +2,7 @@ use crate::server::McpFailure;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, path::Path};
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const MAX_IMPORT_BYTES: usize = 1_048_576;
 const MAX_IMPORT_ROWS: usize = 1_000;
@@ -77,6 +77,129 @@ pub struct BriefOpportunityReference {
     pub actif: String,
     /// Empreintes SHA-256 fournies par l’appelant, sans vérification de provenance.
     pub preuves: Vec<String>,
+}
+
+/// Bound on undecided proposals, so that a looping agent cannot fill the disk.
+const MAX_PENDING_PROPOSALS: usize = 100;
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LevierOperation {
+    Ajout,
+    Modification,
+    Retrait,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LevierContenuInput {
+    pub texte: String,
+    pub etat: String,
+    /// Date du texte, au format AAAA-MM-JJ.
+    pub date: String,
+    pub source: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CompteProposerLevierInput {
+    pub operation: LevierOperation,
+    pub levier_id: String,
+    /// Obligatoire pour un ajout ou une modification, interdit pour un retrait.
+    pub contenu: Option<LevierContenuInput>,
+    /// Page consultée qui motive la proposition.
+    pub source_url: String,
+    /// Date de consultation de cette page, au format AAAA-MM-JJ.
+    pub consulte_le: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CompteProposerLevierResponse {
+    pub proposition_id: String,
+    pub statut: String,
+    pub diff: String,
+}
+
+pub(crate) async fn compte_proposer_levier(
+    input: CompteProposerLevierInput,
+) -> Result<CompteProposerLevierResponse, McpFailure> {
+    let registre = std::env::var("RGAA_COMPTE_LEVIERS")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| {
+            McpFailure::unsupported("no lever registry configured; set RGAA_COMPTE_LEVIERS")
+        })?;
+    deposer_proposition(input, &registre).await
+}
+
+/// Writes a pending proposal next to the registry. Never writes the registry:
+/// publication is the human `rgaa leviers` command.
+async fn deposer_proposition(
+    input: CompteProposerLevierInput,
+    registre: &str,
+) -> Result<CompteProposerLevierResponse, McpFailure> {
+    let source = read_catalogue_file(registre, rgaa_leviers::MAX_REGISTRE_BYTES).await?;
+    let operation = match input.operation {
+        LevierOperation::Ajout => rgaa_leviers::Operation::Ajout,
+        LevierOperation::Modification => rgaa_leviers::Operation::Modification,
+        LevierOperation::Retrait => rgaa_leviers::Operation::Retrait,
+    };
+    let proposition = rgaa_leviers::preparer(
+        &source,
+        operation,
+        &input.levier_id,
+        input.contenu.map(|contenu| rgaa_leviers::Contenu {
+            texte: contenu.texte,
+            etat: contenu.etat,
+            date: contenu.date,
+            source: contenu.source,
+        }),
+        &input.source_url,
+        &input.consulte_le,
+        chrono::Utc::now().date_naive(),
+    )
+    .map_err(|error| McpFailure::invalid(error.to_string()))?;
+    let octets = proposition
+        .octets()
+        .map_err(|error| McpFailure::invalid(error.to_string()))?;
+    let id = rgaa_leviers::identifiant(&octets);
+    let dossier = rgaa_leviers::dossier_propositions(Path::new(registre));
+    let io = |_| McpFailure::execution("cannot write the lever proposal");
+    tokio::fs::create_dir_all(&dossier).await.map_err(io)?;
+    let mut entries = tokio::fs::read_dir(&dossier).await.map_err(io)?;
+    let (mut deposited, mut decided) = (0usize, 0usize);
+    while let Some(entry) = entries.next_entry().await.map_err(io)? {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.ends_with(".decision.json") {
+            decided += 1;
+        } else if name.ends_with(".json") {
+            deposited += 1;
+        }
+    }
+    if deposited.saturating_sub(decided) >= MAX_PENDING_PROPOSALS {
+        return Err(McpFailure::invalid(
+            "too many pending lever proposals; a human must review them first",
+        ));
+    }
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dossier.join(format!("{id}.json")))
+        .await
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::AlreadyExists => {
+                McpFailure::invalid(format!("proposal {id} was already deposited"))
+            }
+            _ => McpFailure::execution("cannot write the lever proposal"),
+        })?;
+    file.write_all(&octets).await.map_err(io)?;
+    file.flush().await.map_err(io)?;
+    Ok(CompteProposerLevierResponse {
+        diff: proposition.diff(),
+        proposition_id: id,
+        statut: "proposée".into(),
+    })
 }
 
 struct CataloguePaths {
@@ -578,6 +701,51 @@ mod tests {
     fn no_follow_flag_comes_from_libc() {
         let source: String = include_str!("compte.rs").split_whitespace().collect();
         assert!(source.contains(concat!("fnno_follow_flag()->i32{libc::", "O_NOFOLLOW}")));
+    }
+
+    fn proposition(source_url: &str) -> CompteProposerLevierInput {
+        serde_json::from_value(serde_json::json!({
+            "operation": "ajout",
+            "levier_id": "levier-test",
+            "contenu": {
+                "texte": "Levier-test fictif",
+                "etat": "levier-test",
+                "date": "2026-01-01",
+                "source": "https://example.invalid/texte"
+            },
+            "source_url": source_url,
+            "consulte_le": "2026-01-02"
+        }))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_deposit_never_touches_the_published_registry() {
+        let directory = tempfile::tempdir().unwrap();
+        let registre = directory.path().join("leviers.toml");
+        let publie = "schema_version = 1\nleviers = []\n";
+        std::fs::write(&registre, publie).unwrap();
+        let chemin = registre.to_str().unwrap();
+        let dossier = rgaa_leviers::dossier_propositions(&registre);
+
+        assert!(deposer_proposition(proposition(""), chemin).await.is_err());
+        assert!(!dossier.exists());
+
+        let url = "https://example.invalid/veille";
+        let depot = deposer_proposition(proposition(url), chemin).await.unwrap();
+        assert_eq!(depot.statut, "proposée");
+        assert!(depot.diff.contains("+ texte = \"Levier-test fictif\""));
+        assert!(dossier
+            .join(format!("{}.json", depot.proposition_id))
+            .is_file());
+        assert_eq!(std::fs::read_to_string(&registre).unwrap(), publie);
+        assert!(deposer_proposition(proposition(url), chemin).await.is_err());
+
+        // The caller cannot date its own review.
+        assert!(serde_json::from_str::<LevierContenuInput>(
+            r#"{"texte":"t","etat":"e","date":"2026-01-01","source":"s","date_revue_humaine":"2026-01-02"}"#
+        )
+        .is_err());
     }
 
     #[test]

@@ -122,7 +122,8 @@ fn toute_origine(source: &str) -> bool {
         None if source == "http:" || source == "https:" => return true,
         None => &source,
     };
-    hote.split([':', '/']).next() == Some("*")
+    // Seul le joker complet est sans restriction ; `*.exemple.fr` limite aux sous-domaines.
+    hote.split([':', '/']).next().unwrap_or_default() == "*"
 }
 
 pub(crate) fn encadrement(reponse: &ReponseHttp) -> Issue {
@@ -236,7 +237,7 @@ pub(crate) fn version_exposee(reponse: &ReponseHttp, noms: &[String]) -> Issue {
 
 #[cfg(test)]
 mod tests {
-    use super::contient_version;
+    use super::{contient_version, toute_origine};
 
     #[test]
     fn numeros_de_version() {
@@ -251,6 +252,30 @@ mod tests {
         }
         for v in ["nginx", "cloudflare", "AmazonS3", "ASP.NET", "Next.js", ""] {
             assert!(!contient_version(v), "{v}");
+        }
+    }
+
+    #[test]
+    fn origines_sans_restriction() {
+        for source in [
+            "*",
+            "http:",
+            "https:",
+            "https://*",
+            "HTTP://*:*",
+            "*:",
+            "*:443",
+        ] {
+            assert!(toute_origine(source), "{source}");
+        }
+        for source in [
+            "https://exemple.fr",
+            "https://*.exemple.fr",
+            "*.exemple.fr",
+            "data:",
+            "https://exemple.fr:443",
+        ] {
+            assert!(!toute_origine(source), "{source}");
         }
     }
 }

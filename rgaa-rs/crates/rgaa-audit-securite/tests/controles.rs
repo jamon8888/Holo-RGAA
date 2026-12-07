@@ -150,6 +150,8 @@ fn encadrement() {
             (&[(C, "default-src 'self'")], Fail),
             (&[(X, "ALLOW-FROM https://a.fr")], Fail),
             (&[(X, "allowall")], Fail),
+            (&[(C, "frame-ancestors *.exemple.fr")], Pass),
+            (&[(C, "frame-ancestors https://*.exemple.fr")], Pass),
             (&[(C, "frame-ancestors *.exemple.fr https://a.fr:*")], Pass),
             (&[(C, "frame-ancestors http://*:* https://*:*")], Fail),
             (&[(C, "frame-ancestors HTTPS://*")], Fail),

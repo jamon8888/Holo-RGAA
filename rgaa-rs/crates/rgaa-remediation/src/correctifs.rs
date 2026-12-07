@@ -86,7 +86,8 @@ fn gabarit(controle: Controle) -> Result<&'static Gabarit, CorrectifError> {
 }
 
 /// Constat minimal : le contrôle et ce que la collecte a lu pour lui (enregistrements TXT, ou
-/// valeurs de l'en-tête). Une liste vide vaut « absent ».
+/// valeurs de l'en-tête). Une liste vide vaut « absent ». Pour HSTS, seuls comptent les en-têtes
+/// reçus en HTTPS : le navigateur ignore les autres (RFC 6797 §8.1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Constat {
     pub controle: Controle,
@@ -106,6 +107,9 @@ impl Constat {
                     Lecture::Lue(page) => Lecture::Lue(
                         page.en_tetes
                             .get(&nom.to_ascii_lowercase())
+                            .filter(|_| {
+                                controle != Controle::Hsts || page.url_finale.starts_with("https:")
+                            })
                             .cloned()
                             .unwrap_or_default(),
                     ),
@@ -378,6 +382,12 @@ fn balises(enregistrement: &str) -> Option<IndexMap<String, (String, String)>> {
     Some(lues)
 }
 
+/// En mode test (`t=y`), la politique n'est pas appliquée (RFC 9989).
+fn en_test(lues: &IndexMap<String, (String, String)>) -> bool {
+    lues.get("t")
+        .is_some_and(|(_, v)| v.eq_ignore_ascii_case("y"))
+}
+
 fn adresse(rua: &str) -> Result<String, CorrectifError> {
     let partie = |p: &str| {
         !p.is_empty()
@@ -443,6 +453,15 @@ fn dmarc(
     };
     let voulue = parametres.politique.max(publiee).unwrap_or(defaut);
     let mut change = publiee != Some(voulue);
+    let mut remarques = Vec::new();
+    // Sortir du mode test applique la politique : seulement si le titulaire l'a nommée.
+    let mut essai = voulue != Politique::None && en_test(&lues);
+    if essai && parametres.politique == Some(voulue) {
+        lues.shift_remove("t");
+        remarques.push("t=y retiré : la politique demandée sera appliquée.".to_owned());
+        essai = false;
+        change = true;
+    }
     if change {
         match lues.get_mut("p") {
             Some((_, valeur)) => *valeur = voulue.texte().into(),
@@ -465,6 +484,13 @@ fn dmarc(
         }
     }
     if !change {
+        if essai {
+            return Ok(Brouillon::ARevoir(
+                "t=y : la politique publiée est en mode test ; indiquez la politique voulue pour \
+                 la faire appliquer"
+                    .into(),
+            ));
+        }
         return Ok(if voulue == Politique::None {
             Brouillon::ARevoir(
                 "p=none est publié : passer à quarantine ou reject se décide après lecture des \
@@ -475,7 +501,9 @@ fn dmarc(
             Brouillon::DejaEnPlace
         });
     }
-    let mut remarques = Vec::new();
+    if essai {
+        remarques.push("t=y conservé : la politique n'est pas appliquée en mode test.".to_owned());
+    }
     if !lues.contains_key("rua") {
         remarques.push(
             "Aucune adresse de rapport : sans rua, aucun rapport agrégé n'est envoyé. \
@@ -703,12 +731,7 @@ fn dmarc_en_place(attendu: &str, publie: &str) -> bool {
     let (Some(attendu), Some(publie)) = (balises(attendu), balises(publie)) else {
         return false;
     };
-    // En mode test (t=y), la politique n'est pas appliquée.
-    let essai = |lues: &IndexMap<String, (String, String)>| {
-        lues.get("t")
-            .is_some_and(|(_, v)| v.eq_ignore_ascii_case("y"))
-    };
-    if essai(&publie) && !essai(&attendu) {
+    if en_test(&publie) && !en_test(&attendu) {
         return false;
     }
     attendu.iter().all(|(cle, (_, voulue))| {
@@ -742,13 +765,7 @@ impl Correctifs {
             Controle::Dmarc => {
                 matches!(valeurs.as_slice(), [v] if dmarc_en_place(&correctif.attendu, v))
             }
-            _ => {
-                // HSTS reçu en HTTP est ignoré par le navigateur (RFC 6797 §8.1).
-                let https = matches!(&preuve.http,
-                    Lecture::Lue(page) if page.url_finale.starts_with("https:"));
-                (controle != Controle::Hsts || https)
-                    && satisfait(controle, gabarit(controle)?, &valeurs)
-            }
+            _ => satisfait(controle, gabarit(controle)?, &valeurs),
         };
         Ok(if en_place {
             Verdict::EnPlace

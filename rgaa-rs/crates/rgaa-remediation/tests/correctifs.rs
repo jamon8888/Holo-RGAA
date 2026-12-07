@@ -458,3 +458,50 @@ fn verification_prudente() {
         Verdict::PasEnPlace(_)
     ));
 }
+
+#[test]
+fn dmarc_en_mode_test_n_est_pas_en_place() {
+    let publie = "v=DMARC1; p=reject; t=y";
+    assert!(matches!(
+        resultat(Controle::Dmarc, &[publie], &rien()),
+        Resultat::ARevoir(_)
+    ));
+    let appliquer = |politique| Parametres {
+        politique: Some(politique),
+        ..rien()
+    };
+    // Demander moins que le publié ne suffit pas à activer le reject.
+    assert!(matches!(
+        resultat(
+            Controle::Dmarc,
+            &[publie],
+            &appliquer(Politique::Quarantine)
+        ),
+        Resultat::ARevoir(_)
+    ));
+    for publie in [publie, "v=DMARC1; p=none; t=y"] {
+        let correctif = proposition(Controle::Dmarc, &[publie], &appliquer(Politique::Reject));
+        assert_eq!(correctif.attendu, "v=DMARC1; p=reject", "{publie}");
+    }
+    let rua = Parametres {
+        rua: Some("a@exemple.fr".into()),
+        ..rien()
+    };
+    let correctif = proposition(Controle::Dmarc, &[publie], &rua);
+    assert!(correctif.variantes["zone"].contains("t=y conservé"));
+}
+
+#[test]
+fn hsts_recu_en_http_ne_compte_pas() {
+    let en_http = preuve(
+        "",
+        "",
+        "http://exemple.fr/",
+        &[("strict-transport-security", "max-age=63072000")],
+    );
+    let constat = Constat::depuis(Controle::Hsts, &en_http).unwrap();
+    assert!(matches!(
+        Correctifs::proposer(&constat, &cible(), &rien()).unwrap(),
+        Resultat::Proposition(_)
+    ));
+}

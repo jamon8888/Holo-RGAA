@@ -8517,6 +8517,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "rgaa-connecteurs"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "getrandom 0.2.17",
+ "reqwest 0.12.28",
+ "rgaa-local-store",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "rgaa-core"
 version = "0.1.0"
 dependencies = [

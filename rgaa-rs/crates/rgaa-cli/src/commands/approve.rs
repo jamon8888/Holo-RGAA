@@ -46,9 +46,9 @@ unsafe extern "system" {
         dacl: *mut *mut std::ffi::c_void,
         dacl_defaulted: *mut i32,
     ) -> i32;
-    #[link_name = "SetNamedSecurityInfoW"]
-    fn set_named_security_info_w(
-        object_name: *const u16,
+    #[link_name = "SetSecurityInfo"]
+    fn set_security_info(
+        handle: std::os::windows::io::RawHandle,
         object_type: u32,
         security_info: u32,
         owner: *mut std::ffi::c_void,
@@ -67,11 +67,20 @@ unsafe extern "system" {
 
 #[cfg(windows)]
 fn apply_restricted_acl(path: &std::path::Path, sid: &str) -> Result<(), CliError> {
-    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
 
-    let is_directory = std::fs::metadata(path)
-        .map_err(|error| CliError::execution(format!("{}: {error}", path.display())))?
-        .is_dir();
+    const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+
+    let io = |error| CliError::execution(format!("{}: {error}", path.display()));
+    // SetSecurityInfo skips existing descendants on handles opened with MAXIMUM_ALLOWED.
+    let file = std::fs::OpenOptions::new()
+        .access_mode(MAXIMUM_ALLOWED)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+        .map_err(io)?;
+    let is_directory = file.metadata().map_err(io)?.is_dir();
     let inheritance = if is_directory { "OICI" } else { "" };
     let descriptor = format!("D:P(A;{inheritance};FA;;;{sid})");
     let descriptor: Vec<u16> = descriptor.encode_utf16().chain(Some(0)).collect();
@@ -109,11 +118,10 @@ fn apply_restricted_acl(path: &std::path::Path, sid: &str) -> Result<(), CliErro
     } else if dacl_present == 0 || dacl.is_null() {
         Err(std::io::Error::other("security descriptor has no DACL"))
     } else {
-        let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-        // SAFETY: path is NUL-terminated and all other pointers are either null or the valid DACL above.
+        // SAFETY: file owns the open handle and the DACL remains live until LocalFree below.
         let status = unsafe {
-            set_named_security_info_w(
-                path.as_ptr(),
+            set_security_info(
+                file.as_raw_handle(),
                 1,
                 0x0000_0004 | 0x8000_0000,
                 std::ptr::null_mut(),
@@ -431,6 +439,37 @@ mod tests {
                 "ACL does not grant Full Control to the current SID: {dacl}"
             );
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn restricting_the_key_does_not_change_sibling_acls() {
+        let dir = tempfile::tempdir().expect("create test directory");
+        let icacls = PathBuf::from(std::env::var_os("SystemRoot").expect("SystemRoot"))
+            .join("System32")
+            .join("icacls.exe");
+        let granted = std::process::Command::new(&icacls)
+            .arg(dir.path())
+            .args(["/grant", "*S-1-1-0:(OI)(CI)(R)"])
+            .output()
+            .expect("add inherited permission to test directory");
+        assert!(granted.status.success());
+
+        let sibling = dir.path().join("sibling.txt");
+        std::fs::write(&sibling, b"sibling").expect("create sibling");
+        let acl = || {
+            let output = std::process::Command::new(&icacls)
+                .arg(&sibling)
+                .output()
+                .expect("read sibling ACL");
+            assert!(output.status.success());
+            output.stdout
+        };
+        let before = acl();
+        let path = dir.path().join("approval.key");
+        std::fs::write(&path, [7u8; 32]).expect("write key fixture");
+        load_key(&path).expect("restrict key ACL");
+        assert_eq!(acl(), before, "the sibling ACL was changed");
     }
 
     #[test]

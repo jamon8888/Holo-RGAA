@@ -195,6 +195,21 @@ pub fn is_agent_publisher_endpoint(base_url: &str) -> bool {
     })
 }
 
+/// Whether `base_url` points at this machine: `localhost` (and its
+/// subdomains) or a loopback address. A private LAN address is not loopback:
+/// it can be another company's box.
+#[must_use]
+pub fn is_loopback_endpoint(base_url: &str) -> bool {
+    let Some(host) = endpoint_host(base_url) else {
+        return false;
+    };
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
 /// Default request timeout for a hosted API.
 const REMOTE_TIMEOUT_SECS: u64 = 30;
 /// Default request timeout for a local inference runtime.
@@ -868,6 +883,29 @@ impl LlmSettings {
         } else {
             hosted_default
         }
+    }
+
+    /// F-AUD-12, NF-1: may the content of an authenticated page go through
+    /// this route? Only a `byok` route to a model on this machine (loopback)
+    /// qualifies. `managed` is the instance gateway, so it is refused
+    /// whatever its URL; a provider preset counts for nothing, since
+    /// `RGAA_LLM_BASE_URL` can point a "local" preset anywhere.
+    ///
+    /// # Errors
+    /// [`RgaaError::Llm`] with code `AUTHENTICATED_PAGE_EXTERNAL_API`.
+    pub fn ensure_accepts_authenticated_page(&self) -> Result<(), RgaaError> {
+        let raison = match self.mode {
+            LlmMode::Byok if is_loopback_endpoint(&self.base_url) => return Ok(()),
+            LlmMode::Byok => format!("l'endpoint {} n'est pas sur ce poste", self.base_url),
+            LlmMode::Managed => "le mode managed passe par la passerelle de l'instance".to_string(),
+            LlmMode::Off => "le mode off n'autorise aucun appel modèle".to_string(),
+        };
+        Err(RgaaError::Llm {
+            message: format!(
+                "page authentifiée refusée (F-AUD-12, NF-1) : {raison} ; seul un modèle local en mode byok la reçoit"
+            ),
+            code: Some("AUTHENTICATED_PAGE_EXTERNAL_API".to_string()),
+        })
     }
 
     /// `None` when the provider needs no key, so a transport can skip the

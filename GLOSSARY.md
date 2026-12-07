@@ -188,6 +188,10 @@ _Avoid_ : lead, piste, recommandation, besoin
 La raison d'agir que porte une opportunité : obligation, risque, gain ou dette. Une obligation cite son texte, son état et sa date.
 _Avoid_ : argument, motif, urgence
 
+**Proposition de levier** :
+Un ajout, une modification ou un retrait de levier, avec la page consultée et sa date, en attente d'une décision humaine. Elle ne change rien au registre publié.
+_Avoid_ : brouillon, suggestion, mise à jour (tant qu'elle n'est pas approuvée)
+
 **Brief de compte** :
 Le livrable qui réunit, pour un compte client, l'état prouvé de ses actifs, ce qui a changé et les opportunités retenues.
 _Avoid_ : rapport (réservé au rapport d'audit), synthèse, fiche compte

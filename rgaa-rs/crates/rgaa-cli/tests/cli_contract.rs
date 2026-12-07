@@ -8,6 +8,26 @@ use rgaa_cli::commands::{policy, report, verify};
 use rgaa_cli::CliError;
 use rgaa_core::{AuditBundle, AuditConfig, CriterionStatus};
 
+#[cfg(unix)]
+#[test]
+fn non_unicode_argument_reaches_clap() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::process::Command;
+
+    let home = tempfile::tempdir().expect("create isolated test home");
+    let output = Command::new(env!("CARGO_BIN_EXE_rgaa-cli"))
+        .arg("audit")
+        .arg(OsStr::from_bytes(b"\xff"))
+        .env_clear()
+        .env("HOME", home.path())
+        .current_dir(home.path())
+        .output()
+        .expect("run rgaa-cli");
+
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+}
+
 fn temp_path(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!("rgaa-cli-test-{name}-{}", std::process::id()))
 }

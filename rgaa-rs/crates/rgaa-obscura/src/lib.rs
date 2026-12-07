@@ -5134,6 +5134,22 @@ mod tests {
         assert!(bridge.binary_version().await.is_err());
     }
 
+    #[cfg(target_os = "linux")]
+    fn children_of(parent: u32) -> Vec<u32> {
+        // Linux lists children under the thread that spawned them.
+        let mut children = Vec::new();
+        for thread in std::fs::read_dir(format!("/proc/{parent}/task"))
+            .expect("process threads")
+            .filter_map(Result::ok)
+        {
+            if let Ok(ids) = std::fs::read_to_string(thread.path().join("children")) {
+                let ids = ids.split_whitespace();
+                children.extend(ids.filter_map(|pid| pid.parse::<u32>().ok()));
+            }
+        }
+        children
+    }
+
     /// Regression: dropping the bridge must stop the server *and* its forked
     /// workers. Killing only the parent used to leave the workers orphaned.
     #[cfg(target_os = "linux")]
@@ -5141,14 +5157,6 @@ mod tests {
     async fn drop_stops_server_and_worker_processes() {
         if !rgaa_test_corpus::e2e::enabled("drop_stops_server_and_worker_processes") {
             return;
-        }
-
-        fn children_of(pid: u32) -> Vec<u32> {
-            std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
-                .unwrap_or_default()
-                .split_whitespace()
-                .filter_map(|p| p.parse().ok())
-                .collect()
         }
 
         let mut bridge = ObscuraBridge::new()
@@ -5197,12 +5205,7 @@ mod tests {
             .as_ref()
             .and_then(|c| c.id())
             .expect("server pid");
-        let workers: Vec<u32> =
-            std::fs::read_to_string(format!("/proc/{parent}/task/{parent}/children"))
-                .unwrap_or_default()
-                .split_whitespace()
-                .filter_map(|p| p.parse().ok())
-                .collect();
+        let workers = children_of(parent);
         assert!(!workers.is_empty(), "expected obscura to fork workers");
 
         bridge.stop_server().await;

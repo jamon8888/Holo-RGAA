@@ -1837,6 +1837,21 @@ mod tests {
             .status()
             .expect("kill Obscura server");
         assert!(killed.success(), "could not kill Obscura server {parent}");
+        // `kill` only sends the signal: until the process has exited, the bridge
+        // rightly sees it as running and does not restart it.
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while lazy
+                .bridge
+                .lock()
+                .await
+                .server_is_running()
+                .expect("poll killed server")
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("killed Obscura server did not exit");
 
         let restarted = service
             .analyze(request)

@@ -339,7 +339,8 @@ async fn evaluate_brief_opportunities(
 ) -> Result<Vec<rgaa_opportunites::Opportunite>, McpFailure> {
     let catalogue_source =
         read_catalogue_file(&paths.catalogue, rgaa_catalogue::MAX_CATALOGUE_BYTES).await?;
-    let leviers_source = read_catalogue_file(&paths.leviers, 1024 * 1024).await?;
+    let leviers_source =
+        read_catalogue_file(&paths.leviers, rgaa_leviers::MAX_REGISTRE_BYTES).await?;
     let regles_source =
         read_catalogue_file(&paths.regles, rgaa_opportunites::MAX_OPPORTUNITES_BYTES).await?;
     let catalogue = rgaa_catalogue::depuis_toml(&catalogue_source)

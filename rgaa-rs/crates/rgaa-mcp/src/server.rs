@@ -1413,7 +1413,7 @@ macro_rules! tool_router_impl {
 
                 #[tool(
                     name = "audit_url",
-                    description = "Run an RGAA audit on a URL using the orchestrator pipeline. `audit_type` selects the scope: rapide (25 criteria), complementaire (50) or complet (106, the default). `timeout_ms` sets the maximum duration for crawling and auditing (positive integer; default: 600000 ms / 10 minutes). Only in-scope criteria are evaluated — a rapide audit makes no LLM call for the other 81. Returns a summary (audit_id, audit_type, taux_global, etat_conformite), sampled_page_urls, and `stored`: when true the full result can be read back with `get_audit_result` using `audit_id`; when false, `storage_error` says why it was not saved. A rapide audit never yields a conformity declaration. IMPORTANT: This returns a summary only — for per-criterion details with evidence, use the `analyze` tool on URLs from sampled_page_urls."
+                    description = "Run an RGAA audit on a URL using the orchestrator pipeline. `audit_type` selects the scope: rapide (25 criteria), complementaire (50) or complet (106, the default). `timeout_ms` sets the maximum duration for crawling and auditing (positive integer; default: 600000 ms / 10 minutes; maximum: 86400000 ms / 24 hours). Only in-scope criteria are evaluated — a rapide audit makes no LLM call for the other 81. Returns a summary (audit_id, audit_type, taux_global, etat_conformite), sampled_page_urls, and `stored`: when true the full result can be read back with `get_audit_result` using `audit_id`; when false, `storage_error` says why it was not saved. A rapide audit never yields a conformity declaration. IMPORTANT: This returns a summary only — for per-criterion details with evidence, use the `analyze` tool on URLs from sampled_page_urls."
                 )]
                 pub async fn audit_url(
                     &self,
@@ -1721,6 +1721,9 @@ async fn run_audit_with_timeout<T>(
 fn resolve_audit_url_timeout(timeout_ms: Option<u64>) -> Result<u64, McpFailure> {
     match timeout_ms {
         Some(0) => Err(McpFailure::invalid("timeout_ms must be greater than 0")),
+        Some(timeout_ms) if timeout_ms > crate::tools::MAX_AUDIT_URL_TIMEOUT_MS => Err(
+            McpFailure::invalid("timeout_ms must not exceed 24 hours (86400000 ms)"),
+        ),
         Some(timeout_ms) => Ok(timeout_ms),
         None => Ok(crate::tools::DEFAULT_AUDIT_URL_TIMEOUT_MS),
     }
@@ -1756,6 +1759,23 @@ mod tests {
         let error = resolve_audit_url_timeout(Some(0)).unwrap_err();
         assert_eq!(error.code(), "INVALID_INPUT");
         assert_eq!(error.message, "timeout_ms must be greater than 0");
+    }
+
+    #[test]
+    fn audit_url_rejects_timeout_above_24_hours_as_invalid_input() {
+        for timeout_ms in [crate::tools::MAX_AUDIT_URL_TIMEOUT_MS + 1, u64::MAX] {
+            let error = resolve_audit_url_timeout(Some(timeout_ms)).unwrap_err();
+            assert_eq!(error.code(), "INVALID_INPUT");
+            assert_eq!(
+                error.message,
+                "timeout_ms must not exceed 24 hours (86400000 ms)"
+            );
+        }
+        assert_eq!(
+            resolve_audit_url_timeout(Some(crate::tools::MAX_AUDIT_URL_TIMEOUT_MS))
+                .expect("maximum timeout is accepted"),
+            crate::tools::MAX_AUDIT_URL_TIMEOUT_MS
+        );
     }
 
     #[test]

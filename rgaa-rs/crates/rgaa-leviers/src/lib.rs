@@ -2,7 +2,8 @@ use chrono::{NaiveDate, Utc};
 use serde::Deserialize;
 use thiserror::Error;
 
-const MAX_REGISTRE_BYTES: usize = 1024 * 1024;
+/// Taille maximale d'un registre de leviers.
+pub const MAX_REGISTRE_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]

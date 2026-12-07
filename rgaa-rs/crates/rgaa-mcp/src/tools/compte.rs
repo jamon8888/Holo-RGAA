@@ -274,6 +274,10 @@ async fn read_catalogue_file(path: &str, max_bytes: usize) -> Result<String, Mcp
     {
         options.custom_flags(no_follow_flag());
     }
+    #[cfg(windows)]
+    {
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
     let file = options
         .open(path_ref)
         .await
@@ -964,6 +968,28 @@ origine = "verdict_automatique"
             .await
             .is_err());
         std::fs::remove_dir_all(directory).expect("remove fixture directory");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn configured_catalogue_files_do_not_follow_reparse_points() {
+        use std::os::windows::fs::symlink_file;
+
+        let directory = tempfile::tempdir().expect("fixture directory");
+        let regular = directory.path().join("regular.toml");
+        let link = directory.path().join("link.toml");
+        let fixture = "fixture";
+        let max_bytes = fixture.len();
+        std::fs::write(&regular, fixture).expect("regular fixture file");
+        symlink_file(&regular, &link).expect("symlink fixture");
+        assert!(
+            read_catalogue_file(regular.to_str().expect("path"), max_bytes)
+                .await
+                .is_ok()
+        );
+        assert!(read_catalogue_file(link.to_str().expect("path"), max_bytes)
+            .await
+            .is_err());
     }
 
     #[tokio::test]

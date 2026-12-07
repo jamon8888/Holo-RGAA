@@ -5134,6 +5134,25 @@ mod tests {
         assert!(bridge.binary_version().await.is_err());
     }
 
+    /// Children of `pid`, from every thread: Linux lists a child under the
+    /// thread that forked it, and Obscura forks its workers from a runtime
+    /// thread, not from the main one.
+    #[cfg(target_os = "linux")]
+    fn children_of(pid: u32) -> Vec<u32> {
+        std::fs::read_dir(format!("/proc/{pid}/task"))
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .flat_map(|thread| {
+                std::fs::read_to_string(thread.path().join("children"))
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .filter_map(|p| p.parse::<u32>().ok())
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
     /// Regression: dropping the bridge must stop the server *and* its forked
     /// workers. Killing only the parent used to leave the workers orphaned.
     #[cfg(target_os = "linux")]
@@ -5141,14 +5160,6 @@ mod tests {
     async fn drop_stops_server_and_worker_processes() {
         if !rgaa_test_corpus::e2e::enabled("drop_stops_server_and_worker_processes") {
             return;
-        }
-
-        fn children_of(pid: u32) -> Vec<u32> {
-            std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
-                .unwrap_or_default()
-                .split_whitespace()
-                .filter_map(|p| p.parse().ok())
-                .collect()
         }
 
         let mut bridge = ObscuraBridge::new()
@@ -5197,12 +5208,7 @@ mod tests {
             .as_ref()
             .and_then(|c| c.id())
             .expect("server pid");
-        let workers: Vec<u32> =
-            std::fs::read_to_string(format!("/proc/{parent}/task/{parent}/children"))
-                .unwrap_or_default()
-                .split_whitespace()
-                .filter_map(|p| p.parse().ok())
-                .collect();
+        let workers = children_of(parent);
         assert!(!workers.is_empty(), "expected obscura to fork workers");
 
         bridge.stop_server().await;

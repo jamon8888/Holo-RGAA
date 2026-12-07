@@ -1,0 +1,48 @@
+name: J-1 Windows approval-key verification
+on:
+  push:
+    branches: [verify/j1-windows-approval-key]
+permissions:
+  contents: read
+jobs:
+  approval-key:
+    name: Windows approval-key tests
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: rgaa-rs
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0c9f22361443363464a99f66f42e620a24075110
+          persist-credentials: false
+      - name: Inspect native ACL save encoding
+        shell: pwsh
+        run: |
+          $target = New-Item -Path (Join-Path $env:RUNNER_TEMP 'approval-acl-probe') -ItemType Directory
+          $aclFile = Join-Path $env:RUNNER_TEMP 'approval-acl-probe.txt'
+          & "$env:SystemRoot\System32\icacls.exe" $target.FullName /save $aclFile
+          if ($LASTEXITCODE -ne 0) { throw 'icacls /save failed' }
+          $bytes = [IO.File]::ReadAllBytes($aclFile)
+          "Saved ACL prefix: " + [BitConverter]::ToString($bytes[0..11])
+          $strictUtf8 = [Text.UTF8Encoding]::new($false, $true)
+          try {
+            $text = $strictUtf8.GetString($bytes)
+            if ($text.Contains("D:")) { throw 'unexpected UTF-8 ACL serialization' }
+          } catch [Text.DecoderFallbackException] {
+            "The saved ACL is not valid UTF-8."
+          }
+          if (-not [Text.Encoding]::Unicode.GetString($bytes).Contains("D:")) {
+            throw 'UTF-16LE decoding did not yield the expected DACL'
+          }
+      - name: Install Windows build dependencies
+        shell: bash
+        run: choco install nasm strawberryperl protoc -y
+      - name: Run approval-key tests
+        shell: pwsh
+        run: cargo test --locked -p rgaa-cli --lib --no-default-features commands::approve::tests -- --nocapture

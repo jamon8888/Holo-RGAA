@@ -191,6 +191,42 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all -- --check
 
+  # The approval-key ACL code is `#[cfg(windows)]`: no Linux job compiles it.
+  windows-approval-key:
+    name: Windows approval key ACL
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: rgaa-rs
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: rgaa-rs
+      - name: Install Perl and NASM (for aws-lc-sys)
+        run: choco install nasm strawberryperl -y
+        shell: bash
+      - name: Install protoc (for lance-encoding)
+        run: |
+          $v = "28.3"
+          curl -sSL -o protoc.zip "https://github.com/protocolbuffers/protobuf/releases/download/v$v/protoc-$v-win64.zip"
+          Expand-Archive protoc.zip -DestinationPath protoc
+          "PROTOC=$pwd\protoc\bin\protoc.exe" >> $env:GITHUB_ENV
+          & "$pwd\protoc\bin\protoc.exe" --version
+        shell: pwsh
+      - name: Run approval-key ACL tests (fail when the filter matches none)
+        shell: pwsh
+        run: |
+          $listed = cargo test -p rgaa-cli --lib commands::approve -- --list
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not ($listed | Where-Object { $_ -match ': test' })) {
+            throw "cargo test filter 'commands::approve' matched no tests"
+          }
+          cargo test -p rgaa-cli --lib commands::approve
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
   build-and-test:
     name: Build & Test
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}

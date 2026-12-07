@@ -24,7 +24,7 @@ Pour `compte_brief`, l'appelant fournit les actifs concernés, les passages et c
 
 L'agence saisit le cycle de vie directement sur l'API de son instance ; aucun outil MCP n'écrit un statut.
 
-- `POST /v1/comptes/{id}/opportunites` : `regle_id`, `offre_id`, `actif`, `levier_id`, `preuves` (empreintes `sha256:`). Aucun montant n'est accepté.
+- `POST /v1/comptes/{id}/opportunites` : `regle_id`, `offre_id`, `actif`, `levier_id`, `preuves` (empreintes `sha256:` suivies de 64 caractères hexadécimaux). Aucun montant n'est accepté.
 - `GET /v1/comptes/{id}/opportunites`.
 - `POST /v1/comptes/{id}/opportunites/{opportunite_id}/etat` : `etat` (`presentee`, `devis`, `gagnee`, `perdue`) et `motif_perte`, obligatoire pour `perdue`. Seul chemin : proposée → présentée → devis → gagnée ou perdue.
 - `GET /v1/comptes/tableau-de-bord` : O2 (`devis / presentees`) et jusqu'à trois offres phares, classées par fréquence × taux de gain parmi les offres encore validées au catalogue et gagnées au moins une fois. `offres_phares` vaut `null` si l'API n'a pas de variable `RGAA_COMPTE_CATALOGUE` (chemin du catalogue TOML).

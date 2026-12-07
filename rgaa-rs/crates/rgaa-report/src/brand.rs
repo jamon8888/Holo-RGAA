@@ -446,7 +446,7 @@ mod tests {
         let message = brand("Cabinet", "#123456", "#FFCC00")
             .expect_err("jaune sous blanc")
             .to_string();
-        for attendu in ["secondaire #FFCC00", "1.50:1", "minimum 4.5:1", "RGAA 3.2"] {
+        for attendu in ["secondaire #FFCC00", "1.51:1", "minimum 4.5:1", "RGAA 3.2"] {
             assert!(message.contains(attendu), "{attendu} absent : {message}");
         }
     }

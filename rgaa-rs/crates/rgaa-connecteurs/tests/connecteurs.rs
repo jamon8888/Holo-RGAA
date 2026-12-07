@@ -508,3 +508,22 @@ fn proprietes_et_periodes_invalides_refusees() {
     };
     assert!(Ga4::appel(&api, &ga4).is_err());
 }
+
+/// Un rapport écrit puis relu garde ses lignes : un renommage à sens unique les
+/// remplaçait en silence par un rapport vide.
+#[test]
+fn rapports_relus_a_l_identique() {
+    fn aller_retour<T: serde::de::DeserializeOwned + serde::Serialize>(api: Value) {
+        let lu: T = serde_json::from_value(api).unwrap();
+        let ecrit = serde_json::to_value(&lu).unwrap();
+        let relu: T = serde_json::from_value(ecrit.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&relu).unwrap(), ecrit);
+    }
+    aller_retour::<RapportRecherche>(json!({"rows": [
+        {"keys": ["a"], "clicks": 1.0, "impressions": 2.0, "ctr": 0.5, "position": 1.0}
+    ]}));
+    aller_retour::<RapportGa4>(json!({
+        "rows": [{"dimensionValues": [{"value": "FR"}], "metricValues": [{"value": "15"}]}],
+        "rowCount": 1
+    }));
+}

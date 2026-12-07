@@ -61,13 +61,13 @@ pub struct DemandeRecherche {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct RapportRecherche {
     /// Vide quand la propriété n'a pas de donnée sur la période.
-    #[serde(default, rename(deserialize = "rows"))]
+    #[serde(default, alias = "rows")]
     pub lignes: Vec<LigneRecherche>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct LigneRecherche {
-    #[serde(default, rename(deserialize = "keys"))]
+    #[serde(default, alias = "keys")]
     pub cles: Vec<String>,
     pub clicks: f64,
     pub impressions: f64,
@@ -115,17 +115,17 @@ pub struct DemandeGa4 {
 // shortcut: pas de pagination (`offset`), à ajouter si un rapport la demande.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct RapportGa4 {
-    #[serde(default, rename(deserialize = "rows"))]
+    #[serde(default, alias = "rows")]
     pub lignes: Vec<LigneGa4>,
-    #[serde(default, rename(deserialize = "rowCount"))]
+    #[serde(default, alias = "rowCount")]
     pub total: u64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct LigneGa4 {
-    #[serde(default, rename(deserialize = "dimensionValues"))]
+    #[serde(default, alias = "dimensionValues")]
     pub dimensions: Vec<ValeurGa4>,
-    #[serde(default, rename(deserialize = "metricValues"))]
+    #[serde(default, alias = "metricValues")]
     pub mesures: Vec<ValeurGa4>,
 }
 

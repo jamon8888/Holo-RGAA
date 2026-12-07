@@ -974,22 +974,21 @@ origine = "verdict_automatique"
     async fn configured_catalogue_files_do_not_follow_reparse_points() {
         use std::os::windows::fs::symlink_file;
 
-        let directory = std::env::temp_dir().join(format!(
-            "rgaa-compte-brief-file-fixture-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&directory).expect("fixture directory");
-        let regular = directory.join("regular.toml");
-        let link = directory.join("link.toml");
-        std::fs::write(&regular, "fixture").expect("regular fixture file");
+        let directory = tempfile::tempdir().expect("fixture directory");
+        let regular = directory.path().join("regular.toml");
+        let link = directory.path().join("link.toml");
+        let fixture = "fixture";
+        let max_bytes = fixture.len();
+        std::fs::write(&regular, fixture).expect("regular fixture file");
         symlink_file(&regular, &link).expect("symlink fixture");
-        assert!(read_catalogue_file(regular.to_str().expect("path"), 7)
-            .await
-            .is_ok());
-        assert!(read_catalogue_file(link.to_str().expect("path"), 7)
+        assert!(
+            read_catalogue_file(regular.to_str().expect("path"), max_bytes)
+                .await
+                .is_ok()
+        );
+        assert!(read_catalogue_file(link.to_str().expect("path"), max_bytes)
             .await
             .is_err());
-        std::fs::remove_dir_all(directory).expect("remove fixture directory");
     }
 
     #[tokio::test]

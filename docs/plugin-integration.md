@@ -203,7 +203,7 @@ do not control.
 
 ## 3. MCP tools
 
-Eighteen tools are registered. These names are what the server answers to —
+Nineteen tools are registered. These names are what the server answers to —
 verify against `#[tool(name = ...)]` in
 `rgaa-rs/crates/rgaa-mcp/src/server.rs`, or just call `tools/list`.
 
@@ -227,6 +227,7 @@ verify against `#[tool(name = ...)]` in
 | `compte_add_asset` | `CompteAddAssetInput` (`compte_id: String`, `type_actif: String`, `valeur: String`) | `Json<Value>`; add a URL, domain (`domaine`) or repository (`depot`) asset |
 | `compte_import` | `CompteImportInput` (`urls: Option<Vec<String>>`, `csv: Option<String>`) | `Json<Value>`; import up to 1,000 accounts using exactly one URL list or one-column CSV with a `url` header |
 | `compte_brief` | `CompteBriefInput` (`opportunites: [{regle_id, actif, preuves}]`) | `String`; resolves opportunities from the configured instance catalogue, levers and rules, then calls `evaluate`; caller-supplied offers, prices and validations are rejected |
+| `compte_proposer_levier` | `CompteProposerLevierInput` (`operation`, `levier_id`, `contenu?`, `source_url`, `consulte_le`) | `{proposition_id, statut, diff}`; deposits a pending lever proposal next to `RGAA_COMPTE_LEVIERS`. It never changes the registry: a human publishes it with `rgaa leviers approve` |
 
 The Compte tools require an instance configured with `RGAA_COMPTE_BASE_URL`
 and `RGAA_COMPTE_API_KEY`. Configure the optional `catalogue`, `leviers` and

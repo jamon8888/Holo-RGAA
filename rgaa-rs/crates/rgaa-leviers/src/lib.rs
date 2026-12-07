@@ -1,5 +1,12 @@
+mod proposition;
+
+pub use proposition::{
+    appliquer, dossier_propositions, identifiant, preparer, Contenu, Operation, Proposition, Refus,
+    MAX_PROPOSITION_BYTES,
+};
+
 use chrono::{NaiveDate, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// Taille maximale d'un registre de leviers.
@@ -12,7 +19,7 @@ pub struct Registre {
     pub leviers: Vec<Levier>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Levier {
     pub id: String,

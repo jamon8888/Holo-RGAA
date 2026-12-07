@@ -19,7 +19,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 0c9f22361443363464a99f66f42e620a24075110
           persist-credentials: false
       - name: Inspect native ACL save encoding
         shell: pwsh

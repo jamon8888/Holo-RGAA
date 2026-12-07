@@ -1,0 +1,76 @@
+# Fixtures entièrement fictives : aucun levier, offre ou prix réel.
+[registre]
+schema_version = 1
+
+[[registre.leviers]]
+id = "levier-fixture-obsolescence"
+texte = "Levier fictif obsolescence"
+etat = "fixture"
+date = "2026-01-01"
+source = "https://example.invalid/obsolescence"
+date_revue_humaine = "2026-01-02"
+
+[[registre.leviers]]
+id = "levier-fixture-securite"
+texte = "Levier fictif sécurité"
+etat = "fixture"
+date = "2026-01-01"
+source = "https://example.invalid/securite"
+date_revue_humaine = "2026-01-02"
+
+[[registre.leviers]]
+id = "levier-fixture-eaa"
+texte = "Levier fictif EAA"
+etat = "fixture"
+date = "2026-01-01"
+source = "https://example.invalid/eaa"
+date_revue_humaine = "2026-01-02"
+
+[[registre.leviers]]
+id = "levier-fixture-ai-act"
+texte = "Levier fictif AI Act"
+etat = "fixture"
+date = "2026-01-01"
+source = "https://example.invalid/ai-act"
+
+[[registre.leviers]]
+id = "levier-fixture-cra"
+texte = "Levier fictif CRA"
+etat = "fixture"
+date = "2026-01-01"
+source = "https://example.invalid/cra"
+date_revue_humaine = "2026-01-02"
+
+[[catalogue.offres]]
+id = "offre-fixture"
+intitule = "Offre fictive"
+description = "fixture"
+unite = "forfait"
+validation = { relecteur = "relecteur-fixture", date = "2026-01-02T00:00:00Z" }
+
+[catalogue.offres.prix]
+minimum = 123
+maximum = 456
+devise = "EUR-fixture"
+validation = { relecteur = "relecteur-fixture", date = "2026-01-02T00:00:00Z" }
+
+[[regles]]
+domaine = "obsolescence"
+levier_id = "levier-fixture-obsolescence"
+offre_id = "offre-fixture"
+
+[[regles]]
+domaine = "securite_passive"
+levier_id = "levier-fixture-securite"
+
+[[regles]]
+domaine = "eaa"
+levier_id = "levier-fixture-eaa"
+
+[[regles]]
+domaine = "ai_act"
+levier_id = "levier-fixture-ai-act"
+
+[[regles]]
+domaine = "cra"
+levier_id = "levier-fixture-cra"

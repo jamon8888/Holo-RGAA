@@ -1,0 +1,24 @@
+# ESN fictive, sites sur mesure seulement : pas fabricant, donc pas de CRA.
+preuves = ["sha256:secu"]
+
+[compte]
+nom = "ESN fictive intégratrice"
+fabricant_produit_distribue = false
+
+[[constats]]
+domaine = "securite_passive"
+controle = "secu.fixture"
+verdict = "fail"
+empreinte = "sha256:secu"
+
+[[constats]]
+domaine = "eaa"
+controle = "rgaa:1.1"
+verdict = "not_applicable"
+empreinte = "sha256:eaa"
+
+[[constats]]
+domaine = "cra"
+controle = "depot.vulnerabilites"
+verdict = "fail"
+empreinte = "sha256:cra-ignore"

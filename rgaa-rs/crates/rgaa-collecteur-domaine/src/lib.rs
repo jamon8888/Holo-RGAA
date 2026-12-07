@@ -1,5 +1,6 @@
 //! Collecteur Domaine (F-MES-2, F-MES-3) : la preuve que lisent les auditeurs
-//! délivrabilité (F-AUD-2) et sécurité passive (F-AUD-3).
+//! délivrabilité (F-AUD-2), sécurité passive (F-AUD-3) et lisibilité par les moteurs IA
+//! (F-AUD-6, collecte à part des `robots.txt`).
 //!
 //! Observation passive au sens de R12 : lectures DNS publiques et visite `GET` anonyme.
 //! Ce crate **ne rend aucun verdict**.
@@ -23,6 +24,7 @@
 
 mod dns;
 mod http;
+mod robots;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -31,6 +33,7 @@ use url::{Host, Url};
 
 pub use dns::{Mx, ResolveurDns, ResolveurPublic};
 pub use http::{Certificat, ReponseHttp};
+pub use robots::{CollecteRobots, FichierRobots, PreuveRobots, ReponseRobots};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CollecteError {
@@ -38,6 +41,8 @@ pub enum CollecteError {
     UrlRefusee,
     #[error("résolveur DNS : {0}")]
     Resolveur(String),
+    #[error("aucune page à collecter")]
+    AucunePage,
     #[error("client HTTP : {0}")]
     Client(String),
     #[error("sérialisation de la preuve : {0}")]
@@ -79,9 +84,13 @@ impl Preuve {
     /// SHA-256 hexadécimal de la sérialisation JSON : ordre des champs fixe, listes et
     /// en-têtes triés.
     pub fn sha256(&self) -> Result<String, CollecteError> {
-        let octets = serde_json::to_vec(self)?;
-        Ok(format!("{:x}", Sha256::digest(octets)))
+        empreinte(self)
     }
+}
+
+fn empreinte(preuve: &impl Serialize) -> Result<String, CollecteError> {
+    let octets = serde_json::to_vec(preuve)?;
+    Ok(format!("{:x}", Sha256::digest(octets)))
 }
 
 /// Une preuve, son empreinte et sa date.

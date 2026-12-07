@@ -29,6 +29,43 @@ fn parse_whoami_sid(output: &str) -> Option<&str> {
     None
 }
 
+#[cfg(any(windows, test))]
+fn validate_system_directory_length(length: u32, capacity: usize) -> Result<usize, CliError> {
+    let length = length as usize;
+    if length == 0 {
+        return Err(CliError::execution(format!(
+            "could not locate Windows system directory: {}",
+            std::io::Error::last_os_error()
+        )));
+    }
+    // A short buffer is not an API failure: the last OS error is unrelated.
+    if length >= capacity {
+        return Err(CliError::execution(format!(
+            "Windows system directory buffer too small (returned length {length}, capacity {capacity})"
+        )));
+    }
+    Ok(length)
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetSystemDirectoryW(buffer: *mut u16, size: u32) -> u32;
+}
+
+#[cfg(windows)]
+fn windows_system_directory() -> Result<PathBuf, CliError> {
+    use std::os::windows::ffi::OsStringExt;
+
+    let mut buffer = vec![0u16; 32_768];
+    // SAFETY: the API writes at most `buffer.len()` UTF-16 units into this live writable buffer.
+    let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
+    let length = validate_system_directory_length(length, buffer.len())?;
+    Ok(PathBuf::from(std::ffi::OsString::from_wide(
+        &buffer[..length],
+    )))
+}
+
 #[cfg(windows)]
 const SDDL_REVISION_1: u32 = 1;
 #[cfg(windows)]
@@ -160,9 +197,7 @@ fn apply_restricted_acl(path: &std::path::Path, sid: &str) -> Result<(), CliErro
 fn restrict_acl(path: &std::path::Path) -> Result<(), CliError> {
     use std::process::Command;
 
-    let system_root = std::env::var_os("SystemRoot")
-        .ok_or_else(|| CliError::execution("SystemRoot is unavailable"))?;
-    let system32 = std::path::PathBuf::from(system_root).join("System32");
+    let system32 = windows_system_directory()?;
     let whoami = Command::new(system32.join("whoami.exe"))
         .args(["/user", "/fo", "csv", "/nh"])
         .output()
@@ -402,6 +437,23 @@ mod tests {
         assert_eq!(parse_whoami_sid("\"User\",\"not-a-sid\""), None);
     }
 
+    #[test]
+    fn separates_a_short_system_directory_buffer_from_an_api_failure() {
+        assert_eq!(validate_system_directory_length(19, 20).unwrap(), 19);
+        for length in [20, 21] {
+            assert_eq!(
+                validate_system_directory_length(length, 20)
+                    .unwrap_err()
+                    .to_string(),
+                format!("Windows system directory buffer too small (returned length {length}, capacity 20)")
+            );
+        }
+        let failure = validate_system_directory_length(0, 20)
+            .unwrap_err()
+            .to_string();
+        assert!(failure.starts_with("could not locate Windows system directory: "));
+    }
+
     #[cfg(windows)]
     #[test]
     fn restricts_existing_key_and_parent_acls() {
@@ -490,6 +542,14 @@ mod tests {
         std::fs::write(&path, [7u8; 32]).expect("write key fixture");
         load_key(&path).expect("restrict key ACL");
         assert_eq!(acl(), before, "the sibling ACL was changed");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn resolves_the_actual_windows_system_directory() {
+        let system32 = windows_system_directory().expect("locate Windows system directory");
+        assert!(system32.join("whoami.exe").is_file());
+        assert!(system32.join("icacls.exe").is_file());
     }
 
     #[test]

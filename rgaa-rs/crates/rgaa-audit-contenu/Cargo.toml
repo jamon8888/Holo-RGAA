@@ -1,0 +1,15 @@
+[package]
+name = "rgaa-audit-contenu"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Auditeur de contenu (obsolescence, doublons, lisibilité), niveau Assisté (F-AUD-11)"
+rust-version.workspace = true
+
+[dependencies]
+rgaa-core = { path = "../rgaa-core" }
+rgaa-analysis-text = { path = "../rgaa-analysis-text" }
+serde = { workspace = true }
+sha2 = "0.10"
+thiserror = { workspace = true }
+toml = { workspace = true }

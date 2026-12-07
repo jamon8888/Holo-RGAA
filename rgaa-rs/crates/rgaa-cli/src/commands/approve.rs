@@ -72,6 +72,15 @@ fn windows_system_directory() -> Result<PathBuf, CliError> {
 }
 
 #[cfg(windows)]
+const SDDL_REVISION_1: u32 = 1;
+#[cfg(windows)]
+const SE_FILE_OBJECT: u32 = 1;
+#[cfg(windows)]
+const DACL_SECURITY_INFORMATION: u32 = 0x0000_0004;
+#[cfg(windows)]
+const PROTECTED_DACL_SECURITY_INFORMATION: u32 = 0x8000_0000;
+
+#[cfg(windows)]
 #[link(name = "advapi32")]
 unsafe extern "system" {
     #[link_name = "ConvertStringSecurityDescriptorToSecurityDescriptorW"]
@@ -131,7 +140,7 @@ fn apply_restricted_acl(path: &std::path::Path, sid: &str) -> Result<(), CliErro
     let converted = unsafe {
         convert_string_security_descriptor_to_security_descriptor_w(
             descriptor.as_ptr(),
-            1,
+            SDDL_REVISION_1,
             &mut security_descriptor,
             std::ptr::null_mut(),
         )
@@ -164,8 +173,8 @@ fn apply_restricted_acl(path: &std::path::Path, sid: &str) -> Result<(), CliErro
         let status = unsafe {
             set_security_info(
                 file.as_raw_handle(),
-                1,
-                0x0000_0004 | 0x8000_0000,
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
                 dacl,
@@ -179,7 +188,11 @@ fn apply_restricted_acl(path: &std::path::Path, sid: &str) -> Result<(), CliErro
         }
     };
     // SAFETY: the converter allocated this descriptor with LocalAlloc, so LocalFree owns it.
-    unsafe { local_free(security_descriptor) };
+    if !unsafe { local_free(security_descriptor) }.is_null() {
+        // Read GetLastError before the logging machinery can overwrite it.
+        let error = std::io::Error::last_os_error();
+        tracing::warn!(%error, "could not free approval key security descriptor");
+    }
     result.map_err(|error| {
         CliError::execution(format!("could not restrict approval key ACL: {error}"))
     })

@@ -8503,6 +8503,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "hickory-resolver",
+ "lol_html",
  "psl",
  "reqwest 0.13.5",
  "rgaa-spider",

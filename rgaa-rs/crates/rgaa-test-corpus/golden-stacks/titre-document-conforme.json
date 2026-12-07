@@ -1,0 +1,39 @@
+{
+  "account_id": "titre-document-conforme",
+  "url": "https://titre-document-conforme.example/",
+  "en_tetes": {
+    "composed-by": [
+      "SPIP 4.2.9 @ www.spip.net"
+    ],
+    "server": [
+      "nginx"
+    ]
+  },
+  "html": "<!doctype html><html lang=\"fr\"><body><app-root ng-version=\"17.0.5\"></app-root></body></html>",
+  "requetes": [
+    "https://unpkg.com/@popperjs/core@2.11.8/dist/umd/popper.min.js",
+    "https://ajax.googleapis.com/ajax/libs/jquery/3/jquery.min.js"
+  ],
+  "attendu": [
+    {
+      "nom": "spip",
+      "version": "4.2.9"
+    },
+    {
+      "nom": "nginx",
+      "version": null
+    },
+    {
+      "nom": "angular",
+      "version": "17.0.5"
+    },
+    {
+      "nom": "@popperjs/core",
+      "version": "2.11.8"
+    },
+    {
+      "nom": "jquery",
+      "version": null
+    }
+  ]
+}

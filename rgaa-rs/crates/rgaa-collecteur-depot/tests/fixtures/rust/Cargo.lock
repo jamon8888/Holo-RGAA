@@ -1,0 +1,42 @@
+version = 3
+
+[[package]]
+name = "app"
+version = "0.1.0"
+dependencies = ["outil", "prive", "rand 0.8.5", "serde", "tempfile"]
+
+[[package]]
+name = "libc"
+version = "0.2.150"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "outil"
+version = "0.1.0"
+dependencies = ["rand 0.7.3"]
+
+[[package]]
+name = "prive"
+version = "0.3.0"
+source = "git+https://jeton-secret@example.invalid/prive.git#abc"
+
+[[package]]
+name = "rand"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "rand"
+version = "0.8.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+dependencies = ["libc"]
+
+[[package]]
+name = "serde"
+version = "1.0.200"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "tempfile"
+version = "3.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -8479,6 +8479,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rgaa-collecteur-depot"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "reqwest 0.12.28",
+ "rgaa-core",
+ "roxmltree 0.21.2",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+]
+
+[[package]]
 name = "rgaa-collecteur-domaine"
 version = "0.1.0"
 dependencies = [

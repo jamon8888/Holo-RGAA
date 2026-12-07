@@ -487,27 +487,28 @@ impl ObscuraBridge {
         .and_then(|v| v.as_str())
         .ok_or("missing browser context id")?
         .to_owned();
-        let target_id = Self::cdp_send(
-            &mut ws,
-            "Target.createTarget",
-            serde_json::json!({"url":"about:blank","browserContextId":context_id}),
-        )
-        .await?
-        .get("targetId")
-        .and_then(|v| v.as_str())
-        .ok_or("missing target id")?
-        .to_owned();
-        let session_id = Self::cdp_send(
-            &mut ws,
-            "Target.attachToTarget",
-            serde_json::json!({"targetId":target_id,"flatten":true}),
-        )
-        .await?
-        .get("sessionId")
-        .and_then(|v| v.as_str())
-        .ok_or("missing session id")?
-        .to_owned();
+        // Setup stays inside the outcome so the context is disposed even when it fails.
         let outcome = async {
+            let target_id = Self::cdp_send(
+                &mut ws,
+                "Target.createTarget",
+                serde_json::json!({"url":"about:blank","browserContextId":context_id}),
+            )
+            .await?
+            .get("targetId")
+            .and_then(|v| v.as_str())
+            .ok_or("missing target id")?
+            .to_owned();
+            let session_id = Self::cdp_send(
+                &mut ws,
+                "Target.attachToTarget",
+                serde_json::json!({"targetId":target_id,"flatten":true}),
+            )
+            .await?
+            .get("sessionId")
+            .and_then(|v| v.as_str())
+            .ok_or("missing session id")?
+            .to_owned();
             Self::cdp_send_session(&mut ws, &session_id, "Page.enable", serde_json::json!({}))
                 .await?;
             Self::cdp_send_session(

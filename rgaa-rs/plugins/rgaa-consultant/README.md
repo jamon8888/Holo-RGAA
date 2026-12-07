@@ -119,8 +119,8 @@ skill warns about photosensitive content before any replay. See `SPEC.md` and
 
 ## MCP Server
 
-The plugin declares `rgaa-mcp` (stdio transport), exposing **19 tools**: thirteen
-RGAA tools and six Compte tools. Its marketplace id is `rgaa-accessibility`;
+The plugin declares `rgaa-mcp` (stdio transport), exposing **19 tools**: twelve
+RGAA tools and seven Compte tools. Its marketplace id is `rgaa-accessibility`;
 `rgaa-compte` and `acces-accessibility` depend on it and share this server
 process. Every accessibility skill reaches for the RGAA tools first; the `rgaa`
 CLI is a fallback for when no MCP session is available, not the primary path.
@@ -146,6 +146,7 @@ CLI is a fallback for when no MCP session is available, not the primary path.
 | `compte_add_asset` | `CompteAddAssetInput -> Json<Value>` (`compte_id: String`, `type_actif: String`, `valeur: String`) | Add a URL, domain (`domaine`) or repository (`depot`) asset to an account. Requires a configured Compte instance. |
 | `compte_import` | `CompteImportInput -> Json<Value>` (`urls: Option<Vec<String>>`, `csv: Option<String>`) | Import up to 1,000 accounts from exactly one of a URL list or a one-column CSV with a `url` header. Requires a configured Compte instance. |
 | `compte_brief` | `CompteBriefInput -> String` | Resolve opportunities from instance catalogue, levers and rules using caller references (`regle_id`, `actif`, `preuves`); rejects caller-supplied offer, price and validation data. Requires a configured Compte instance. |
+| `compte_proposer_levier` | `CompteProposerLevierInput -> CompteProposerLevierResponse` | Deposit a pending lever proposal next to `RGAA_COMPTE_LEVIERS`; publication is the human `rgaa leviers approve` command. |
 
 The Compte tools require `RGAA_COMPTE_BASE_URL` and `RGAA_COMPTE_API_KEY` to
 connect to an instance. There is deliberately no tool to create a mandate or

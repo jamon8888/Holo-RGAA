@@ -635,6 +635,16 @@ async fn call_tool(server: &ToolServer, params: CallToolRequestParams) -> Result
                 ErrorData::internal_error(format!("serialize compte_brief response: {e}"), None)
             })?
         }
+        "compte_proposer_levier" => {
+            let req: rgaa_mcp::CompteProposerLevierInput = parse_args(name, arguments)?;
+            let McpJson(resp) = server.compte_proposer_levier(Parameters(req)).await?;
+            serde_json::to_value(resp).map_err(|e| {
+                ErrorData::internal_error(
+                    format!("serialize compte_proposer_levier response: {e}"),
+                    None,
+                )
+            })?
+        }
         other => {
             return Err(ErrorData::invalid_params(
                 format!("unknown tool: {other}"),

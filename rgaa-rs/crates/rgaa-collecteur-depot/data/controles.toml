@@ -1,0 +1,28 @@
+# Contrôles du collecteur Dépôt (F-REF-1). Aucun seuil numérique : il n'existe pas de source pour en fixer un.
+[[controles]]
+id = "depot.inventaire"
+reference = "PRD Compte F-MES-5, F-AUD-13"
+source_capture = "manifestes et lockfiles du dépôt local"
+seuil = "tout manifeste reconnu est lu, aucun fichier de dépendances laissé de côté"
+automatisation = "automatique"
+
+[[controles]]
+id = "depot.fin_de_vie"
+reference = "PRD Compte F-MES-5"
+source_capture = "inventaire et data/fins-de-vie.toml"
+seuil = "date de référence postérieure à la date de fin publiée par la source"
+automatisation = "automatique"
+
+[[controles]]
+id = "depot.vulnerabilites"
+reference = "PRD Compte F-MES-5"
+source_capture = "OSV (https://google.github.io/osv.dev/post-v1-querybatch/), sur mandat"
+seuil = "au moins une vulnérabilité connue sur une version inventoriée"
+automatisation = "automatique"
+
+[[controles]]
+id = "depot.criticite"
+reference = "PRD Compte F-AUD-13"
+source_capture = "inventaire"
+seuil = "aucun : jugement du relecteur"
+automatisation = "assiste"

@@ -966,7 +966,7 @@ async fn opportunity_lifecycle_feeds_dashboard_and_stays_in_its_organization() {
     let base = format!("/v1/comptes/{id}/opportunites");
     let nouvelle = serde_json::json!({
         "regle_id": "regle-fixture", "offre_id": "offre-fixture", "actif": "fixture.invalid",
-        "levier_id": "levier-fixture", "preuves": ["sha256:fixture"]
+        "levier_id": "levier-fixture", "preuves": [format!("sha256:{}", "a1".repeat(32))]
     });
     let post = |path: String, key: &'static str, body: serde_json::Value| {
         let app = app.clone();

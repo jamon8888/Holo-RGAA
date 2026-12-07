@@ -8460,9 +8460,11 @@ dependencies = [
  "rgaa-core",
  "rgaa-explore",
  "rgaa-holo",
+ "rgaa-leviers",
  "rgaa-license",
  "rgaa-mcp-http",
  "rgaa-obscura",
+ "rgaa-opportunites",
  "rgaa-orchestrator",
  "rgaa-plugins",
  "rgaa-remediation",
@@ -8476,6 +8478,23 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "rgaa-collecteur-depot"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "reqwest 0.12.28",
+ "rgaa-core",
+ "roxmltree 0.21.2",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
 ]
 
 [[package]]
@@ -8560,8 +8579,11 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "toml",
+ "toml_edit 0.22.27",
 ]
 
 [[package]]

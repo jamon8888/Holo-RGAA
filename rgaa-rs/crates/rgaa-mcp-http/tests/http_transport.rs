@@ -122,6 +122,7 @@ async fn tools_list_returns_every_registered_tool() {
             "compte_get",
             "compte_import",
             "compte_list",
+            "compte_proposer_levier",
             "get_audit_result",
             "get_test_methodology",
             "igt",

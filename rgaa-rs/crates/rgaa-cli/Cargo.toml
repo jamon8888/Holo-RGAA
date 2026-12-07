@@ -37,6 +37,8 @@ rgaa-analysis = { path = "../rgaa-analysis", default-features = false }
 rgaa-plugins = { path = "../rgaa-plugins", default-features = false }
 rgaa-core = { path = "../rgaa-core" }
 rgaa-explore = { path = "../rgaa-explore", optional = true }
+rgaa-leviers = { path = "../rgaa-leviers" }
+rgaa-opportunites = { path = "../rgaa-opportunites" }
 rgaa-license = { path = "../rgaa-license", default-features = false }
 rgaa-mcp-http = { path = "../rgaa-mcp-http", default-features = false }
 rgaa-obscura = { path = "../rgaa-obscura" }

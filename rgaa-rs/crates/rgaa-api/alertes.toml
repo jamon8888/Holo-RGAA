@@ -1,0 +1,21 @@
+# Alertes de veille, déclarées en données (F-REF-1). Code : src/alertes.rs.
+[[controles]]
+id = "veille.certificat-expirant"
+source = "PRD Holo Compte F-VEI-4 (certificat < 30 jours)"
+capture = "rgaa_collecteur_domaine::CollecteurDomaine::collecter"
+automatisation = "automatique"
+seuils = [{ nom = "preavis_jours", valeur = 30 }]
+
+[[controles]]
+id = "veille.nouveau-traceur"
+source = "PRD Holo Compte F-VEI-4 (nouveau traceur)"
+capture = "rgaa_api::alertes::ReleveTraceurs"
+automatisation = "automatique"
+seuils = []
+
+[[controles]]
+id = "veille.regression"
+source = "PRD Holo Compte F-VEI-4 (régression)"
+capture = "rgaa_core::AuditBundle"
+automatisation = "automatique"
+seuils = []

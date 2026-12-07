@@ -138,18 +138,30 @@ impl Detecteurs {
         };
         let anciens: HashMap<_, _> = criteres(avant).collect();
         let mut comparable = false;
+        let mut non_reevalue = false;
         let mut regressions = IndexSet::new();
         for (cle, statut) in criteres(apres) {
             let Some(ancien) = anciens.get(&cle) else {
                 continue;
             };
-            comparable = true;
-            if **ancien == CriterionStatus::Pass && *statut == CriterionStatus::Fail {
-                regressions.insert((cle.0, identifiant(cle.1)));
+            if !concluant(statut) {
+                non_reevalue |= **ancien == CriterionStatus::Pass;
+            } else if concluant(ancien) {
+                comparable = true;
+                if **ancien == CriterionStatus::Pass && *statut == CriterionStatus::Fail {
+                    regressions.insert((cle.0, identifiant(cle.1)));
+                }
             }
         }
         let ecarts = rgaa_remediation::compare(avant, apres);
-        comparable |= !ecarts.unchanged.is_empty() || !ecarts.regressions.is_empty();
+        // Dans `resolved_findings`, seul `Pass` est une correction relue ; un constat disparu
+        // y garde son ancien statut et ne prouve pas que la page a été revue.
+        comparable |= !ecarts.regressions.is_empty()
+            || ecarts.unchanged.iter().any(|c| concluant(&c.status))
+            || ecarts
+                .resolved_findings
+                .iter()
+                .any(|c| c.status == CriterionStatus::Pass);
         for constat in &ecarts.regressions {
             let critere = constat.criterion_id.as_ref().map_or_else(
                 || identifiant(&constat.rule),
@@ -157,8 +169,11 @@ impl Detecteurs {
             );
             regressions.insert((constat.url.as_str(), critere));
         }
+        if regressions.is_empty() && non_reevalue {
+            return Detection::ARevoir("un critère conforme n'a pas pu être réévalué".into());
+        }
         if !comparable {
-            return Detection::ARevoir("aucun critère commun aux deux passages".into());
+            return Detection::ARevoir("aucun critère comparable entre les deux passages".into());
         }
         Detection::Evaluee(
             regressions
@@ -173,6 +188,13 @@ impl Detecteurs {
                 .collect(),
         )
     }
+}
+
+fn concluant(statut: &CriterionStatus) -> bool {
+    matches!(
+        statut,
+        CriterionStatus::Pass | CriterionStatus::Fail | CriterionStatus::NotApplicable
+    )
 }
 
 /// `((page, critère), statut)` ; les critères de site sont rattachés à l'URL du bundle.
@@ -467,6 +489,31 @@ mod tests {
     }
 
     #[test]
+    fn passage_non_concluant_a_revoir() {
+        let url = "https://exemple.fr/";
+        let conforme = bundle(url, CriterionStatus::Pass);
+        let erreur = bundle(url, CriterionStatus::Error);
+        let a_revoir = |avant, apres| {
+            matches!(
+                Detecteurs::regressions(Some(avant), apres),
+                Detection::ARevoir(_)
+            )
+        };
+        assert!(a_revoir(&conforme, &erreur));
+        assert!(a_revoir(&erreur, &conforme));
+
+        // Un autre critère comparable ne masque pas le critère conforme non réévalué.
+        let (mut avant, mut apres) = (conforme.clone(), erreur.clone());
+        for passage in [&mut avant, &mut apres] {
+            let mut autre = passage.pages[0].criteria[0].clone();
+            autre.criterion_id = "1.2".into();
+            autre.status = CriterionStatus::Fail;
+            passage.pages[0].criteria.push(autre);
+        }
+        assert!(a_revoir(&avant, &apres));
+    }
+
+    #[test]
     fn regression_d_un_constat_explicite() {
         let avec = |statut| {
             let mut bundle = AuditBundle::new("a", "https://exemple.fr/", Default::default());
@@ -483,6 +530,17 @@ mod tests {
             &avec(CriterionStatus::Fail),
         );
         assert_eq!(json(&detection)[0]["critere"], "image-alt");
+
+        let corrige = Detecteurs::regressions(
+            Some(&avec(CriterionStatus::Fail)),
+            &avec(CriterionStatus::Pass),
+        );
+        assert_eq!(corrige, Detection::Evaluee(vec![]));
+        let disparu = AuditBundle::new("a", "https://exemple.fr/", Default::default());
+        assert!(matches!(
+            Detecteurs::regressions(Some(&avec(CriterionStatus::Fail)), &disparu),
+            Detection::ARevoir(_)
+        ));
     }
 
     type Recus = Arc<Mutex<Vec<(String, Vec<u8>)>>>;

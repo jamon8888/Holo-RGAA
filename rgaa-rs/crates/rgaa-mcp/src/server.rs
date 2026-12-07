@@ -1200,7 +1200,7 @@ impl InstanceAuditStorage {
                 Err(instance_http_error(response.status()))
             }
             Ok(_) | Err(_) => match self.fetch_audit(&audit.audit_id).await {
-                Ok(Some(stored)) if matches!((serde_json::to_value(stored), serde_json::to_value(audit)), (Ok(stored), Ok(expected)) if stored == expected) => {
+                Ok(Some(stored)) if matches!((serde_json::to_value(&stored), serde_json::to_value(audit)), (Ok(stored), Ok(expected)) if stored == expected) => {
                     Ok(())
                 }
                 Ok(Some(_)) => Err("content_conflict".to_owned()),

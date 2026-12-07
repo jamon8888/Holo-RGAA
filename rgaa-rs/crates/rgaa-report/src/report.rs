@@ -485,7 +485,7 @@ mod tests {
     fn html_criteria_table_carries_an_assessment_column() {
         let output = render(&bundle_with_citations(), ReportFormat::Html).expect("html");
         assert!(
-            output.contains("<th>Évaluation et preuves</th>"),
+            output.contains("<th scope=\"col\">Évaluation et preuves</th>"),
             "{output}"
         );
         assert!(output.contains("2024.1"), "{output}");
@@ -506,6 +506,123 @@ mod tests {
         assert!(output.contains("linear-gradient(135deg, #123456, #234567)"));
     }
 
+    /// F-VEI-3 / NF-7: every text colour of the template meets RGAA 3.2.
+    #[test]
+    fn le_gabarit_html_respecte_les_contrastes_rgaa() {
+        let mut bundle = bundle_with_citations();
+        bundle.findings.push(rgaa_core::Finding::new("f-1"));
+        let brand = CabinetBrand::new("Agence", None, "#123456", "#234567").expect("marque valide");
+        let output =
+            render_with_brand(&bundle, ReportFormat::Html, Some(&brand)).expect("html marqué");
+        let hex = |value: &str| match value.trim() {
+            "white" => "#FFFFFF".to_string(),
+            v if v.len() == 4 => v[1..].chars().fold("#".into(), |s, c| format!("{s}{c}{c}")),
+            v => v.to_string(),
+        };
+        let mut checked = 0;
+        let styles = output.split("<style>").skip(1);
+        for rule in styles.flat_map(|s| s.split("</style>").next().unwrap_or("").split('}')) {
+            let Some((selector, declarations)) = rule.split_once('{') else {
+                continue;
+            };
+            let property = |name: &str| {
+                declarations
+                    .split(';')
+                    .filter_map(|d| d.split_once(':'))
+                    .find(|(key, _)| key.trim() == name)
+                    .map(|(_, value)| value.trim())
+            };
+            let Some(color) = property("color").map(hex) else {
+                continue;
+            };
+            let backgrounds: Vec<String> = match property("background") {
+                Some(value) => value
+                    .split([' ', ',', '(', ')'])
+                    .filter(|part| part.starts_with('#') || *part == "white")
+                    .map(hex)
+                    .collect(),
+                None => vec!["#FFFFFF".into(), "#f5f5f5".into()],
+            };
+            for background in backgrounds {
+                let ratio = crate::brand::contrast_ratio(&color, &background);
+                assert!(
+                    ratio >= 4.5,
+                    "{} : {color} sur {background} = {ratio:.2}",
+                    selector.trim()
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked > 20, "règles CSS non lues : {checked}");
+        assert!(!output.contains("Holo-RGAA"), "marque blanche");
+        assert!(output.contains("print-color-adjust: exact"));
+        assert!(output.contains("<main>") && output.contains("</main>"));
+        assert!(
+            !output.contains("<h3"),
+            "saut de niveau de titre (RGAA 9.1)"
+        );
+        assert!(!output.contains("<th>"), "en-tête sans portée (RGAA 5.7)");
+    }
+
+    /// F-CTL-1: the brand adds identity and colours, never a claim.
+    #[test]
+    fn la_marque_n_ajoute_aucune_affirmation_au_rapport() {
+        let bundle = bundle_with_citations();
+        let brand = CabinetBrand::new("Agence", None, "#123456", "#234567").expect("marque valide");
+        let body = |html: String| html.split("<footer>").next().unwrap_or("").to_string();
+        let branded = body(
+            render_with_brand(&bundle, ReportFormat::Html, Some(&brand)).expect("html marqué"),
+        )
+        .replace(&format!("\n{}", brand.style_html()), "")
+        .replace(&format!("\n<p>{}</p>", brand.identity_html()), "");
+        assert_eq!(
+            branded,
+            body(render(&bundle, ReportFormat::Html).expect("html"))
+        );
+    }
+
+    /// Needs a Chromium: `RGAA_CHROMIUM=<bin> cargo nextest run -p rgaa-report
+    /// --run-ignored ignored-only` (run by CI).
+    #[test]
+    #[ignore = "needs RGAA_CHROMIUM"]
+    fn pdf_marque_blanche_est_balise_avec_logo_alternatif() {
+        let chromium = std::env::var("RGAA_CHROMIUM").expect("RGAA_CHROMIUM");
+        let dir = std::env::temp_dir().join(format!("pdf-marque-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dossier");
+        image::DynamicImage::new_rgb8(64, 64)
+            .save(dir.join("logo.png"))
+            .expect("PNG");
+        let brand = CabinetBrand::new(
+            "Agence Exemple",
+            Some((
+                crate::BrandLogo::Path(dir.join("logo.png")),
+                "Logo Agence Exemple".into(),
+            )),
+            "#123456",
+            "#234567",
+        )
+        .expect("marque valide");
+        let (html, pdf) = (dir.join("rapport.html"), dir.join("rapport.pdf"));
+        std::fs::write(
+            &html,
+            render_with_brand(&bundle_with_citations(), ReportFormat::Html, Some(&brand))
+                .expect("html marqué"),
+        )
+        .expect("html écrit");
+        crate::pdf::print_to_pdf_chromium(&chromium, &html, &pdf).expect("PDF");
+        let bytes = std::fs::read(&pdf).expect("PDF écrit");
+        let text = String::from_utf8_lossy(&bytes);
+        for marker in [
+            "/StructTreeRoot",
+            "/Lang (fr)",
+            "/Title",
+            "/Alt (Logo Agence Exemple)",
+        ] {
+            assert!(text.contains(marker), "{marker} absent du PDF");
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
     /// Ticket #429: the criteria table has an explicit transverse column,
     /// like Ara's CSV grid. The transverses page owns the finding; a page of
     /// the sample only points at it instead of repeating a decision.
@@ -513,7 +630,10 @@ mod tests {
     fn html_criteria_table_exposes_the_transverse_column() {
         let mut bundle = bundle_with_citations();
         let output = render(&bundle, ReportFormat::Html).expect("html");
-        assert!(output.contains("<th>Éléments transverses</th>"), "{output}");
+        assert!(
+            output.contains("<th scope=\"col\">Éléments transverses</th>"),
+            "{output}"
+        );
         assert!(
             output.contains("—"),
             "a normal page has no transverse finding"
@@ -545,7 +665,7 @@ mod tests {
             .nth(1)
             .expect("criteria table");
         let header = table.split("<tbody>").next().expect("criteria thead");
-        let columns = header.matches("<th>").count();
+        let columns = header.matches("<th scope=\"col\">").count();
         assert_eq!(columns, 9, "criteria header is {columns} columns wide");
 
         let body = table

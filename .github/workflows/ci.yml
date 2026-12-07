@@ -306,6 +306,13 @@ jobs:
         env:
           RUSTC_WRAPPER: sccache
         run: cargo test --workspace --doc
+      # F-VEI-3: the white-label PDF is tagged and keeps the logo's alternative.
+      - name: PDF marque blanche (Chrome)
+        env:
+          RUSTC_WRAPPER: sccache
+        run: |
+          RGAA_CHROMIUM="$(command -v google-chrome chromium chromium-browser | head -n 1)" \
+            cargo nextest run -p rgaa-report --run-ignored ignored-only
 
   smoke:
     name: Smoke Test

@@ -219,7 +219,6 @@ impl ChatTransport {
 
     /// Sends the messages as a chat completion, retrying with exponential backoff
     /// on HTTP 429 and network errors, up to [`MAX_RETRIES`].
-    #[tracing::instrument(name = "chat_complete", skip_all, fields(backend = self.label, model = %self.model))]
     pub(crate) async fn complete(
         &self,
         messages: Vec<ChatMessage>,
@@ -229,6 +228,7 @@ impl ChatTransport {
             .map(|(response, _)| response)
     }
 
+    #[tracing::instrument(name = "chat_complete", skip_all, fields(backend = self.label, model = %self.model))]
     pub(crate) async fn complete_with_diagnostics(
         &self,
         messages: Vec<ChatMessage>,
@@ -251,7 +251,7 @@ impl ChatTransport {
             backend = label,
             model = %self.model,
             endpoint = %self.endpoint,
-            temperature = ?self.params.top_p.is_none().then_some(self.params.temperature),
+            temperature = ?request.temperature,
             max_tokens = self.params.max_tokens,
             enable_thinking = ?self.params.enable_thinking,
             response_format = self.params.response_format.as_str(),

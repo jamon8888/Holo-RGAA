@@ -11,11 +11,12 @@ struct Cli {
 
 #[tokio::main]
 async fn main() -> Result<(), rgaa_mcp_http::ServeError> {
-    let args: Vec<_> = std::env::args().collect();
-    if !args
-        .iter()
-        .any(|argument| matches!(argument.as_str(), "--help" | "-h" | "--version" | "-V"))
-    {
+    if !std::env::args_os().any(|argument| {
+        matches!(
+            argument.to_str(),
+            Some("--help" | "-h" | "--version" | "-V")
+        )
+    }) {
         rgaa_mcp_http::load_mcp_secrets()?;
     }
     let cli = Cli::parse();

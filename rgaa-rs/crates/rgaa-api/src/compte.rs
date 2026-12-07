@@ -392,7 +392,11 @@ fn page_limit(limit: Option<u32>) -> i64 {
     i64::from(limit.unwrap_or(100).clamp(1, 500))
 }
 
-async fn owned_account(state: &AppState, org_id: Uuid, id: Uuid) -> Result<(), StatusCode> {
+pub(crate) async fn owned_account(
+    state: &AppState,
+    org_id: Uuid,
+    id: Uuid,
+) -> Result<(), StatusCode> {
     sqlx::query("SELECT 1 FROM comptes_clients WHERE org_id = $1 AND id = $2")
         .bind(org_id)
         .bind(id)
@@ -741,12 +745,12 @@ fn validate_import_url(raw: &str) -> Result<(String, String), String> {
     Ok((parsed.to_string(), host))
 }
 
-fn internal_error(operation: &'static str, error: impl Display) -> StatusCode {
+pub(crate) fn internal_error(operation: &'static str, error: impl Display) -> StatusCode {
     tracing::error!(operation, error = %error, "compte API operation failed");
     StatusCode::INTERNAL_SERVER_ERROR
 }
 
-fn sql_error_status(operation: &'static str, error: sqlx::Error) -> StatusCode {
+pub(crate) fn sql_error_status(operation: &'static str, error: sqlx::Error) -> StatusCode {
     let status = sqlstate_status(
         error
             .as_database_error()

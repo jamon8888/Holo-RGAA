@@ -1,5 +1,6 @@
 pub mod batch;
 pub mod compte;
+pub mod opportunite;
 pub mod routes;
 pub mod webhook;
 
@@ -290,6 +291,15 @@ pub fn build_app_with_api_keys(
     let compte_routes = Router::new()
         .route("/v1/comptes", post(compte::create).get(compte::list))
         .route("/v1/comptes/import", post(compte::import))
+        .route("/v1/comptes/tableau-de-bord", get(opportunite::dashboard))
+        .route(
+            "/v1/comptes/:id/opportunites",
+            post(opportunite::create).get(opportunite::list),
+        )
+        .route(
+            "/v1/comptes/:id/opportunites/:opportunite_id/etat",
+            post(opportunite::advance),
+        )
         .route("/v1/comptes/:id", get(compte::get))
         .route(
             "/v1/comptes/:id/actifs",

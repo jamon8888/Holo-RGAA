@@ -2,6 +2,9 @@
 //! `~/.rgaa/audits.db`, read and written by the TUI, `rgaa history` and the
 //! MCP servers alike.
 
+mod jetons;
+pub use jetons::{ErreurJeton, JetonAcces, MagasinJetons};
+
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};

@@ -1,5 +1,7 @@
 //! Règles déterministes reliant des constats prouvés aux offres validées.
 
+pub mod cycle;
+
 use std::{cmp::Reverse, collections::HashSet};
 
 use chrono::NaiveDate;

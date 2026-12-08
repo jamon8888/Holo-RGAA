@@ -28,13 +28,19 @@ const API_KEY_ENVS: &[&str] = &[
     "VLLM_API_KEY",
 ];
 
-/// Loads API key sources for the MCP binaries in priority order.
+/// Loads API key sources into the process environment for the MCP binaries.
 ///
 /// # Errors
 ///
 /// Returns an error when a configured credential or secret file is unsafe or
 /// cannot be read. An unavailable system keyring is treated as a fallback.
-pub fn load_mcp_secrets(use_systemd_credential: bool) -> Result<()> {
+///
+/// # Safety
+///
+/// Call before starting any other thread or allowing one to access the process
+/// environment: this function calls `std::env::set_var`, which is not safe
+/// against concurrent reads or writes of the environment.
+pub unsafe fn load_mcp_secrets(use_systemd_credential: bool) -> Result<()> {
     (|| -> Result<()> {
         let process_keys: Vec<_> = API_KEY_ENVS
             .iter()
@@ -130,6 +136,12 @@ fn usable_key(value: &str) -> bool {
     !value.is_empty() && !(value.starts_with("${") && value.ends_with('}'))
 }
 
+#[cfg(unix)]
+fn same_file_identity(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    left.dev() == right.dev() && left.ino() == right.ino()
+}
+
 fn resolve_key(
     process_key: Option<String>,
     credential: impl FnOnce() -> Result<Option<String>>,
@@ -170,7 +182,7 @@ fn read_systemd_credential(path: &Path) -> Result<Option<String>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error).with_context(|| format!("inspecting {}", path.display())),
     };
-    if !metadata.is_file() || metadata.file_type().is_symlink() {
+    if !metadata.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("{} is not a regular credential file", path.display()),
@@ -186,10 +198,10 @@ fn read_systemd_credential(path: &Path) -> Result<Option<String>> {
         .with_context(|| format!("inspecting {}", path.display()))?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        use std::os::unix::fs::PermissionsExt;
         if path_metadata.file_type().is_symlink()
-            || path_metadata.dev() != opened_metadata.dev()
-            || path_metadata.ino() != opened_metadata.ino()
+            || !same_file_identity(&metadata, &opened_metadata)
+            || !same_file_identity(&path_metadata, &opened_metadata)
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -205,6 +217,7 @@ fn read_systemd_credential(path: &Path) -> Result<Option<String>> {
             .into());
         }
     }
+    // shortcut: Windows credential ACLs and path replacement races are not checked; add native ACL and handle identity checks when supported.
     if !opened_metadata.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -236,7 +249,7 @@ pub(super) fn load_secret_files(paths: impl IntoIterator<Item = PathBuf>) -> Res
                 return Err(error).with_context(|| format!("inspecting {}", path.display()))
             }
         };
-        if !metadata.is_file() || metadata.file_type().is_symlink() {
+        if !metadata.is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!("{} is not a regular file", path.display()),
@@ -252,10 +265,9 @@ pub(super) fn load_secret_files(paths: impl IntoIterator<Item = PathBuf>) -> Res
             .with_context(|| format!("inspecting {}", path.display()))?;
         #[cfg(unix)]
         {
-            use std::os::unix::fs::MetadataExt;
             if path_metadata.file_type().is_symlink()
-                || path_metadata.dev() != opened_metadata.dev()
-                || path_metadata.ino() != opened_metadata.ino()
+                || !same_file_identity(&metadata, &opened_metadata)
+                || !same_file_identity(&path_metadata, &opened_metadata)
             {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
@@ -265,6 +277,7 @@ pub(super) fn load_secret_files(paths: impl IntoIterator<Item = PathBuf>) -> Res
             }
         }
         #[cfg(not(unix))]
+        // shortcut: Windows path replacement races are not identity-checked; add native handle identity checks when Windows secret files are supported.
         if path_metadata.file_type().is_symlink() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -282,19 +295,11 @@ pub(super) fn load_secret_files(paths: impl IntoIterator<Item = PathBuf>) -> Res
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let parent = path.parent().unwrap_or_else(|| Path::new("."));
-            let parent_metadata = std::fs::metadata(parent)
-                .with_context(|| format!("inspecting secret directory {}", parent.display()))?;
-            if parent_metadata.permissions().mode() & 0o022 != 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!(
-                        "{} is writable by group or other users; run chmod 700 on the directory",
-                        parent.display()
-                    ),
-                )
-                .into());
-            }
+            let parent = path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            check_secret_directories(parent)?;
             if opened_metadata.permissions().mode() & 0o077 != 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
@@ -321,6 +326,32 @@ pub(super) fn load_secret_files(paths: impl IntoIterator<Item = PathBuf>) -> Res
                 continue;
             }
             std::env::set_var(key, value);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn check_secret_directories(path: &Path) -> Result<()> {
+    let absolute_path = if path.is_absolute() {
+        std::borrow::Cow::Borrowed(path)
+    } else {
+        std::borrow::Cow::Owned(std::env::current_dir()?.join(path))
+    };
+    use std::os::unix::fs::PermissionsExt;
+    for directory in absolute_path.ancestors() {
+        let metadata = std::fs::metadata(directory)
+            .with_context(|| format!("inspecting secret directory {}", directory.display()))?;
+        let mode = metadata.permissions().mode();
+        if mode & 0o022 != 0 && mode & 0o1000 == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "{} is writable by group or other users; secure the secret directory path",
+                    directory.display()
+                ),
+            )
+            .into());
         }
     }
     Ok(())
@@ -513,6 +544,31 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn multiline_dotenv_parse_errors_do_not_expose_values() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock is after UNIX epoch")
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("rgaa-mcp-multiline-{unique}.env"));
+        fs::write(
+            &path,
+            "MYIA_API_KEY=\"first line\nsecond-secret-do-not-leak\n",
+        )
+        .expect("write fixture");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("secure fixture");
+
+        let error = load_secret_files([path.clone()]).expect_err("malformed dotenv must fail");
+        assert!(
+            !format!("{error:?} {error}").contains("second-secret-do-not-leak"),
+            "dotenv diagnostic exposed multiline value: {error:?}"
+        );
+        fs::remove_file(path).expect("remove fixture");
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn refuses_a_group_or_other_writable_secret_directory() {
         use std::os::unix::fs::PermissionsExt;
 
@@ -534,6 +590,61 @@ mod tests {
         );
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).expect("secure fixture dir");
         fs::remove_dir_all(dir).expect("remove test directory");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_writable_ancestor_of_the_secret_directory() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock is after UNIX epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("rgaa-mcp-ancestor-{unique}"));
+        let nested = root.join("private");
+        fs::create_dir_all(&nested).expect("create test directories");
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o777)).expect("open ancestor");
+        fs::set_permissions(&nested, fs::Permissions::from_mode(0o700)).expect("secure parent");
+        let path = nested.join("llm.env");
+        fs::write(&path, "RGAA_MCP_FAKE_KEY=fake-value\n").expect("write fixture");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("secure fixture");
+
+        let error = load_secret_files([path]).expect_err("writable ancestor must fail");
+        assert_eq!(
+            error.downcast_ref::<io::Error>().unwrap().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).expect("secure ancestor");
+        fs::remove_dir_all(root).expect("remove test directories");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn loads_a_relative_secret_filename_from_the_current_directory() {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock is after UNIX epoch")
+            .as_nanos();
+        let name = format!("rgaa-mcp-relative-{unique}.env");
+        let key = format!("RGAA_RELATIVE_TEST_{unique}");
+        let path = PathBuf::from(&name);
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .expect("create private relative fixture");
+        use std::io::Write;
+        writeln!(file, "{key}=synthetic").expect("write fixture");
+
+        check_secret_directories(Path::new(".")).expect("check relative parent ancestors");
+        load_secret_files([path.clone()]).expect("load relative secret file");
+        assert_eq!(std::env::var(&key).as_deref(), Ok("synthetic"));
+        std::env::remove_var(key);
+        fs::remove_file(path).expect("remove fixture");
     }
 
     #[cfg(unix)]

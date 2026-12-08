@@ -7,6 +7,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::routing::get;
 use axum::Router;
+use reqwest_egress as reqwest;
 use rgaa_api::apply_resilience;
 use std::time::Duration;
 use tower::ServiceExt;

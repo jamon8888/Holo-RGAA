@@ -1,0 +1,40 @@
+# Gabarits de correctifs (F-REM-2), un par contrôle (F-REF-1).
+# `automatisation` est celui de la vérification par re-collecte ; l'application reste humaine (R10).
+# `valeur` est la valeur proposée et `source` ce qui la fonde : pas de valeur sans source.
+
+["deliv.spf"]
+automatisation = "automatique"
+source = "RFC 7208 §5.1 et §8.5 (softfail) ; §10.1.2 (domaine sans courriel : v=spf1 -all)"
+valeur = "~all"
+
+["deliv.dmarc"]
+automatisation = "automatique"
+source = "RFC 9989 §4.10 (enregistrement unique) et §5.1 (commencer à p=none avec rua)"
+valeur = "none"
+
+["secu.hsts"]
+automatisation = "automatique"
+source = "RFC 6797 §6.1 et §8.1 ; OWASP HTTP Strict Transport Security Cheat Sheet (max-age de 2 ans)"
+en_tete = "Strict-Transport-Security"
+valeur = "max-age=63072000"
+max_age_minimal = 63072000
+
+["secu.nosniff"]
+automatisation = "automatique"
+source = "WHATWG Fetch, X-Content-Type-Options"
+en_tete = "X-Content-Type-Options"
+valeur = "nosniff"
+
+["secu.referrer-policy"]
+automatisation = "automatique"
+source = "W3C Referrer Policy ; OWASP HTTP Headers Cheat Sheet"
+en_tete = "Referrer-Policy"
+valeur = "strict-origin-when-cross-origin"
+# Politiques qui ne transmettent ni le chemin à un autre site ni l'adresse vers du HTTP.
+acceptees = ["no-referrer", "same-origin", "strict-origin", "strict-origin-when-cross-origin"]
+
+["secu.frame-ancestors"]
+automatisation = "automatique"
+source = "W3C CSP niveau 3, frame-ancestors ; OWASP Clickjacking Defense Cheat Sheet"
+en_tete = "Content-Security-Policy"
+valeur = "frame-ancestors 'self'"

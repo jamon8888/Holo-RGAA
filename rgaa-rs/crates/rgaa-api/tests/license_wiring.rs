@@ -8,6 +8,7 @@
 //! `connect_lazy` on an unreachable address: it never connects, and a test
 //! that accidentally reached the database would fail, not pass.
 
+use reqwest_egress as reqwest;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;

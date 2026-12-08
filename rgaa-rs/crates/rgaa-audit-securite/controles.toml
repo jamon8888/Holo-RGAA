@@ -1,0 +1,82 @@
+# Contrôles du domaine « Sécurité passive » (F-AUD-3), déclarés en données (F-REF-1).
+# `regle` choisit le calcul ; les seuils sont les autres champs. Un seuil absent donne « à revoir ».
+schema_version = 1
+
+[[controles]]
+id = "secu.hsts"
+regle = "hsts"
+source = "RFC 6797 §6.1, §8.1 ; https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security ; https://github.com/OWASP/www-project-secure-headers/blob/master/ci/headers_add.json"
+capture = "http"
+automatisation = "automatique"
+# 1 an : minimum exigé par MDN pour le préchargement ; OWASP Secure Headers recommande le double.
+max_age_min = 31536000
+
+[[controles]]
+id = "secu.csp"
+regle = "csp"
+source = "https://www.w3.org/TR/CSP3/ ; https://github.com/OWASP/www-project-secure-headers/blob/master/ci/headers_add.json"
+capture = "http"
+automatisation = "automatique"
+
+[[controles]]
+id = "secu.nosniff"
+regle = "nosniff"
+source = "https://fetch.spec.whatwg.org/#x-content-type-options-header ; https://github.com/OWASP/www-project-secure-headers/blob/master/ci/headers_add.json"
+capture = "http"
+automatisation = "automatique"
+
+[[controles]]
+id = "secu.encadrement"
+regle = "encadrement"
+source = "https://www.w3.org/TR/CSP3/#directive-frame-ancestors ; https://html.spec.whatwg.org/multipage/speculative-loading.html#the-x-frame-options-header"
+capture = "http"
+automatisation = "automatique"
+
+[[controles]]
+id = "secu.referrer-policy"
+regle = "referrer-policy"
+source = "https://www.w3.org/TR/referrer-policy/ ; https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Referrer-Policy"
+capture = "http"
+automatisation = "automatique"
+valeurs = [
+    "no-referrer",
+    "no-referrer-when-downgrade",
+    "same-origin",
+    "origin",
+    "strict-origin",
+    "origin-when-cross-origin",
+    "strict-origin-when-cross-origin",
+    "unsafe-url",
+]
+# MDN avertit que cette valeur divulgue des URL HTTPS à des origines non sûres.
+valeurs_a_revoir = ["unsafe-url"]
+
+[[controles]]
+id = "secu.certificat.validite"
+regle = "certificat-validite"
+source = "RFC 5280 §4.1.2.5"
+capture = "certificat"
+automatisation = "automatique"
+
+[[controles]]
+id = "secu.certificat.echeance"
+regle = "certificat-echeance"
+source = "Seuil : à fixer par l'agence (aucune source normative)"
+capture = "certificat"
+automatisation = "automatique"
+# jours = (à fixer par l'agence) ; sans valeur, le contrôle conclut « à revoir ».
+
+[[controles]]
+id = "secu.certificat.nom-hote"
+regle = "certificat-nom-hote"
+source = "RFC 9525 §6"
+capture = "certificat"
+automatisation = "automatique"
+
+[[controles]]
+id = "secu.version-exposee"
+regle = "version-exposee"
+source = "RFC 9110 §10.2.4 ; https://github.com/OWASP/www-project-secure-headers/blob/master/ci/headers_remove.json"
+capture = "http"
+automatisation = "automatique"
+en_tetes = ["server", "x-powered-by"]

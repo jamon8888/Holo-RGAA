@@ -5,6 +5,7 @@ pub mod deliver;
 pub mod explore;
 pub mod export;
 pub mod igt;
+pub mod leviers;
 pub mod metrics;
 pub mod models;
 pub mod plugins;

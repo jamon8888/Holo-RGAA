@@ -1,0 +1,7 @@
+# worker
+Django==3.2.25
+requests[socks] >= 2.31 ; python_version >= "3.9"
+PyYAML==6.0.1 \
+    --hash=sha256:0000000000000000000000000000000000000000000000000000000000000000
+-r requirements-dev.txt
+-e ./paquet_local

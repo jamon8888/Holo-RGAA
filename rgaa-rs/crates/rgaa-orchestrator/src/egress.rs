@@ -11,7 +11,8 @@
 //! Add browser-side interception or connection pinning when the substrate exposes a safe hook.
 
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::future::Future;
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use rgaa_core::RgaaError;
@@ -51,11 +52,27 @@ type HostCache = HashMap<(String, u16), bool>;
 
 /// Whether the browser may have ended on `raw`. Fails closed on anything unparsable or unresolvable.
 pub async fn final_url_is_public(raw: &str) -> bool {
-    final_url_is_public_cached(raw, &mut HostCache::new()).await
+    final_url_is_public_cached(
+        &url::Url::parse(raw),
+        &mut HostCache::new(),
+        tokio::net::lookup_host,
+    )
+    .await
 }
 
-async fn final_url_is_public_cached(raw: &str, cache: &mut HostCache) -> bool {
-    let Ok(url) = url::Url::parse(raw) else {
+/// `lookup` is always `tokio::net::lookup_host` outside tests, which pass their own to observe
+/// whether a name was resolved at all. The caller owns the parsed URL so that `'a` can name the
+/// borrow of the host that `lookup` receives.
+async fn final_url_is_public_cached<'a, F, I>(
+    parsed: &'a Result<url::Url, url::ParseError>,
+    cache: &mut HostCache,
+    lookup: impl FnOnce((&'a str, u16)) -> F,
+) -> bool
+where
+    F: Future<Output = std::io::Result<I>>,
+    I: Iterator<Item = SocketAddr>,
+{
+    let Ok(url) = parsed else {
         return false;
     };
     if !matches!(url.scheme(), "http" | "https") {
@@ -79,16 +96,13 @@ async fn final_url_is_public_cached(raw: &str, cache: &mut HostCache) -> bool {
             // known to be public, and a caller who can make resolution fail must not get a free
             // pass. The cost is a dropped capture during a DNS outage, reported by the warning
             // in `retain_public_captures`.
-            let public =
-                match tokio::time::timeout(LOOKUP_TIMEOUT, tokio::net::lookup_host((host, port)))
-                    .await
-                {
-                    Ok(Ok(addrs)) => {
-                        let addrs: Vec<_> = addrs.collect();
-                        !addrs.is_empty() && addrs.iter().all(|a| !is_forbidden_ip(a.ip()))
-                    }
-                    _ => false,
-                };
+            let public = match tokio::time::timeout(LOOKUP_TIMEOUT, lookup((host, port))).await {
+                Ok(Ok(addrs)) => {
+                    let addrs: Vec<_> = addrs.collect();
+                    !addrs.is_empty() && addrs.iter().all(|a| !is_forbidden_ip(a.ip()))
+                }
+                _ => false,
+            };
             cache.insert((host.to_string(), port), public);
             public
         }
@@ -103,7 +117,13 @@ pub async fn retain_public_captures(contexts: &mut HashMap<String, serde_json::V
     let mut cache = HostCache::new();
     for (requested, ctx) in contexts.iter() {
         if let Some(final_url) = ctx.pointer("/page/url").and_then(|v| v.as_str()) {
-            if !final_url_is_public_cached(final_url, &mut cache).await {
+            if !final_url_is_public_cached(
+                &url::Url::parse(final_url),
+                &mut cache,
+                tokio::net::lookup_host,
+            )
+            .await
+            {
                 refused.push(requested.clone());
             }
         }
@@ -169,6 +189,34 @@ mod tests {
             "http://example.internal/",
         ] {
             assert!(validate_audit_url(url).await.is_err(), "{url}");
+        }
+    }
+
+    #[tokio::test]
+    async fn forbidden_domains_are_refused_without_a_dns_lookup() {
+        // The fake resolver answers with a public address, so only the name check can refuse.
+        // The allowed name proves the fake is really the resolver in use.
+        for (url, allowed) in [
+            ("https://public.example/", true),
+            ("http://localhost/", false),
+            ("http://app.localhost/", false),
+            ("http://metadata/", false),
+            ("http://metadata.google.internal/", false),
+            ("http://example.local/", false),
+            ("http://example.internal/", false),
+        ] {
+            let mut looked_up = false;
+            let public = final_url_is_public_cached(
+                &url::Url::parse(url),
+                &mut HostCache::new(),
+                |(_, port)| {
+                    looked_up = true;
+                    let addr = SocketAddr::from(([1, 1, 1, 1], port));
+                    std::future::ready(Ok(std::iter::once(addr)))
+                },
+            )
+            .await;
+            assert_eq!((public, looked_up), (allowed, allowed), "{url}");
         }
     }
 

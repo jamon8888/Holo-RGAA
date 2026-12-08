@@ -41,6 +41,8 @@ enum TopCommand {
     Metrics(MetricsArgs),
     #[command(about = "Export commands")]
     Export(ExportArgs),
+    /// Review the lever proposals and publish the approved ones (the human step).
+    Leviers(rgaa_cli::commands::leviers::LeviersArgs),
     /// Hand off a deliverable only after its signed approval is verified.
     Deliver(rgaa_cli::commands::deliver::DeliverArgs),
     /// Serve the RGAA tools over MCP (HTTP + SSE, or stdio).
@@ -146,6 +148,7 @@ async fn run(delivery_key_file: Option<PathBuf>) {
         TopCommand::Audit(args) => args.command.common().log_file.clone(),
         TopCommand::Export(args) => args.command.common().log_file.clone(),
         TopCommand::Deliver(_) => None,
+        TopCommand::Leviers(_) => None,
         // Internal pilot metrics do not open an audit monitoring log.
         TopCommand::Metrics(_) => None,
         TopCommand::McpServer(_) => None,
@@ -168,6 +171,9 @@ async fn run(delivery_key_file: Option<PathBuf>) {
         },
         TopCommand::Audit(args) => Action::Audit(args.command),
         TopCommand::Export(args) => Action::Export(args.command),
+        TopCommand::Leviers(args) => {
+            exit_with(rgaa_cli::commands::leviers::run(args, delivery_key_file));
+        }
         TopCommand::Deliver(args) => {
             let gate = rgaa_cli::license::gate_from_env();
             let result = rgaa_cli::license::admit(

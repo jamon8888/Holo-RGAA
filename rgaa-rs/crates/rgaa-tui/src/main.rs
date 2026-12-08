@@ -77,8 +77,7 @@ enum ConfigSetTarget {
     BaseUrl { url: String },
 }
 
-#[tokio::main]
-async fn main() {
+fn main() {
     // Loads `.env` from the working directory (or any parent) so a local
     // checkout is configured by that one file. Variables already present in
     // the real environment always win, so a container or systemd unit keeps
@@ -93,7 +92,8 @@ async fn main() {
         )
     });
     if is_mcp_server && !is_help {
-        if let Err(error) = rgaa_mcp_http::load_mcp_secrets() {
+        // SAFETY: this runs synchronously before Tokio creates worker threads.
+        if let Err(error) = unsafe { rgaa_mcp_http::load_mcp_secrets() } {
             eprintln!("{error}");
             std::process::exit(1);
         }
@@ -109,7 +109,17 @@ async fn main() {
             let _ = dotenvy::from_path(dir.join(".env"));
         }
     }
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap_or_else(|error| {
+            eprintln!("could not start Tokio runtime: {error}");
+            std::process::exit(1);
+        })
+        .block_on(run());
+}
 
+async fn run() {
     let cli = Cli::parse();
 
     if cli.debug {

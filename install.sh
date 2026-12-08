@@ -449,7 +449,7 @@ claude_desktop_config_path() {
 
 # Claude Desktop: merge an `rgaa-mcp` entry into claude_desktop_config.json.
 # Desktop starts servers with no shell PATH and no project directory, hence the
-# absolute binary path and the user-wide configuration files the server reads.
+# absolute binary path and the user-wide `.env` configuration the server reads.
 install_claude_desktop() {
     local config
     config="$(claude_desktop_config_path)"
@@ -482,7 +482,7 @@ PY
     then
         ok "Claude Desktop MCP server registered in ${config} (restart Claude Desktop)"
     else
-        warn "Could not update ${config}; inspect it before retrying the installer."
+        warn "Could not update ${config}; check its JSON syntax and write permissions, then retry."
     fi
 }
 
@@ -506,11 +506,15 @@ PY
 create_user_env() {
     local dir="${XDG_CONFIG_HOME:-${HOME}/.config}/rgaa"
     local env_file="${dir}/.env"
-    install -d -m 700 "$dir"
     if [[ -f "$env_file" ]]; then
+        if ! install -d -m 700 "$dir"; then
+            warn "Could not enforce mode 700 on ${dir}; the server may reject its existing settings."
+            return 0
+        fi
         ok "User settings exist: ${env_file}"
         return 0
     fi
+    install -d -m 700 "$dir"
     local script_dir
     script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     if [[ -f "${script_dir}/.env.example" ]]; then

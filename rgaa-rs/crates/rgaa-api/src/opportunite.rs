@@ -110,10 +110,9 @@ fn valid_create(input: &CreateOpportunite) -> bool {
         && !input.preuves.is_empty()
         && input.preuves.len() <= MAX_PREUVES
         && input.preuves.iter().all(|preuve| {
-            preuve.len() <= MAX_ID_CHARS
-                && preuve
-                    .strip_prefix("sha256:")
-                    .is_some_and(|empreinte| !empreinte.is_empty())
+            preuve.strip_prefix("sha256:").is_some_and(|empreinte| {
+                empreinte.len() == 64 && empreinte.bytes().all(|b| b.is_ascii_hexdigit())
+            })
         })
 }
 
@@ -278,8 +277,18 @@ mod tests {
 
     #[test]
     fn creation_exige_une_preuve_hachee_et_refuse_tout_prix() {
-        assert!(valid_create(&input(&["sha256:fixture"])));
-        for preuves in [&[][..], &["sha256:"], &["fixture"], &["sha256:a", ""]] {
+        let hachee = format!("sha256:{}", "a1".repeat(32));
+        assert!(valid_create(&input(&[&hachee])));
+        let courte = &hachee[..hachee.len() - 1];
+        let non_hexa = format!("sha256:{}", "g".repeat(64));
+        for preuves in [
+            &[][..],
+            &["sha256:"],
+            &["fixture"],
+            &[courte],
+            &[non_hexa.as_str()],
+            &[hachee.as_str(), ""],
+        ] {
             assert!(!valid_create(&input(preuves)), "{preuves:?}");
         }
         let avec_prix = serde_json::json!({

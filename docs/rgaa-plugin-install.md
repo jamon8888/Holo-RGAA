@@ -183,6 +183,7 @@ them exactly as written:
 - `compte_add_asset` - Add a URL, domain, or repository
 - `compte_import` - Import a bounded URL list or one-column CSV
 - `compte_brief` - Assemble deterministic Markdown from structured account evidence and evaluated opportunities
+- `compte_proposer_levier` - Deposit a regulatory lever proposal for human review (`rgaa leviers`)
 - `igt` - Guided keyboard test (**deprecated**: use `analyze` with `config.igt_tools: ["keyboard"]`)
 
 `audit_url` returns a summary only. For per-criterion detail, call `analyze`

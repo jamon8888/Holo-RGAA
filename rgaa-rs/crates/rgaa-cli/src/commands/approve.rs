@@ -147,7 +147,8 @@ fn apply_restricted_acl(path: &std::path::Path, sid: &str) -> Result<(), CliErro
     };
     if converted == 0 {
         return Err(CliError::execution(format!(
-            "could not build approval key ACL: {}",
+            "{}: could not build approval key ACL: {}",
+            path.display(),
             std::io::Error::last_os_error()
         )));
     }

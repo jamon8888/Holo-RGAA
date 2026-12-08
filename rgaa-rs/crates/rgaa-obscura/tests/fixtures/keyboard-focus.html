@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Keyboard focus fixture</title>
+<body data-trap="false">
+<button id="first">First</button>
+<button id="second">Second</button>
+<script>
+  const first = document.getElementById('first');
+  const second = document.getElementById('second');
+  const trap = document.body.dataset.trap === 'true';
+
+  // Obscura delivers synthetic Tab to listeners without advancing focus.
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab') return;
+    event.preventDefault();
+    if (document.activeElement === second && trap) return;
+    (document.activeElement === first ? second : first).focus();
+  });
+</script>
+</body>
+</html>

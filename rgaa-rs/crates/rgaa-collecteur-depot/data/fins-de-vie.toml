@@ -1,0 +1,22 @@
+# Une ligne = produit (<écosystème>:<nom>), version (préfixe), date de fin, URL de la source.
+# Toute date est relevée sur la source le jour de `releve_le`. Précision au mois (AAAA-MM) quand
+# la source ne publie pas de jour. La liste est volontairement courte : un produit absent donne
+# « à revoir », jamais « conforme ».
+schema_version = 1
+releve_le = "2026-12-06"
+fins = [
+    { produit = "composer:php", version = "7.4", fin = "2022-11-28", source = "https://www.php.net/eol.php" },
+    { produit = "composer:php", version = "8.0", fin = "2023-11-26", source = "https://www.php.net/eol.php" },
+    { produit = "composer:php", version = "8.1", fin = "2025-12-31", source = "https://www.php.net/eol.php" },
+    { produit = "composer:laravel/framework", version = "10", fin = "2025-02-04", source = "https://laravel.com/docs/12.x/releases" },
+    { produit = "composer:laravel/framework", version = "11", fin = "2026-03-12", source = "https://laravel.com/docs/12.x/releases" },
+    { produit = "composer:symfony/framework-bundle", version = "5.4", fin = "2029-02", source = "https://symfony.com/releases/5.4.json" },
+    { produit = "composer:symfony/framework-bundle", version = "6.4", fin = "2027-11", source = "https://symfony.com/releases/6.4.json" },
+    { produit = "composer:symfony/framework-bundle", version = "7.4", fin = "2029-11", source = "https://symfony.com/releases/7.4.json" },
+    { produit = "npm:angular", version = "1", fin = "2022-01", source = "https://docs.angularjs.org/misc/version-support-status" },
+    { produit = "npm:vue", version = "2", fin = "2023-12-31", source = "https://v2.vuejs.org/eol/" },
+    { produit = "pip:django", version = "2.2", fin = "2022-04-11", source = "https://www.djangoproject.com/download/" },
+    { produit = "pip:django", version = "3.2", fin = "2024-04-01", source = "https://www.djangoproject.com/download/" },
+    { produit = "pip:django", version = "4.2", fin = "2026-04-07", source = "https://www.djangoproject.com/download/" },
+    { produit = "pip:django", version = "5.2", fin = "2028-04", source = "https://www.djangoproject.com/download/" },
+]

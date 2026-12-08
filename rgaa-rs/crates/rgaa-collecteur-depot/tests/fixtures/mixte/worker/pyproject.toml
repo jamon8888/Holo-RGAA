@@ -1,0 +1,10 @@
+[project]
+name = "worker"
+dependencies = ["httpx>=0.27", "outil @ https://jeton-secret@example.invalid/outil.whl"]
+
+[project.optional-dependencies]
+pdf = ["Pillow==10.3.0"]
+
+[tool.poetry.dependencies]
+python = "^3.11"
+celery = { version = "5.4.0" }

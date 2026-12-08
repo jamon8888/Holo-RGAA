@@ -64,10 +64,6 @@ jobs:
             cross: false
             tarball: rgaa-rs-${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'latest' }}-x86_64-unknown-linux-gnu.tar.gz
           - os: macos-latest
-            target: x86_64-apple-darwin
-            cross: false
-            tarball: rgaa-rs-${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'latest' }}-x86_64-apple-darwin.tar.gz
-          - os: macos-latest
             target: aarch64-apple-darwin
             cross: false
             tarball: rgaa-rs-${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'latest' }}-aarch64-apple-darwin.tar.gz
@@ -106,9 +102,7 @@ jobs:
 
       # rust-toolchain.toml pins an exact channel, so cargo runs under that
       # rustup toolchain — not `stable`, where the step above installed the
-      # target. Add it to the toolchain actually in use (cross jobs such as
-      # x86_64-apple-darwin on an arm64 runner otherwise fail with E0463
-      # "can't find crate for `core`").
+      # target. Add it to the toolchain actually in use.
       - name: Add target to pinned toolchain
         run: rustup target add ${{ matrix.target }}
         shell: bash
@@ -238,8 +232,6 @@ jobs:
         include:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
-          - target: x86_64-apple-darwin
-            os: macos-latest
           - target: aarch64-apple-darwin
             os: macos-latest
           - target: x86_64-pc-windows-msvc
@@ -300,7 +292,6 @@ jobs:
           Get-ChildItem -Path artifact | Select-Object Name,Length | Format-Table -AutoSize | Out-String | Write-Host
 
       - name: Run rgaa --version (TUI)
-        if: matrix.os != 'macos-latest' || matrix.target == 'x86_64-apple-darwin'
         run: |
           if [ "${{ runner.os }}" = "Windows" ]; then
             ./artifact/rgaa.exe --version
@@ -310,7 +301,6 @@ jobs:
         shell: bash
 
       - name: Run rgaa-cli --version
-        if: matrix.os != 'macos-latest' || matrix.target == 'x86_64-apple-darwin'
         id: version
         run: |
           if [ "${{ runner.os }}" = "Windows" ]; then
@@ -321,7 +311,6 @@ jobs:
         shell: bash
 
       - name: Run rgaa-cli --help
-        if: matrix.os != 'macos-latest' || matrix.target == 'x86_64-apple-darwin'
         run: |
           if [ "${{ runner.os }}" = "Windows" ]; then
             ./artifact/rgaa-cli.exe --help | head -5
@@ -331,7 +320,6 @@ jobs:
         shell: bash
 
       - name: Run rgaa-api --help
-        if: matrix.os != 'macos-latest' || matrix.target == 'x86_64-apple-darwin'
         run: |
           if [ "${{ runner.os }}" = "Windows" ]; then
             ./artifact/rgaa-api.exe --help 2>&1 | head -3
@@ -341,7 +329,6 @@ jobs:
         shell: bash
 
       - name: Run rgaa-mcp --help
-        if: matrix.os != 'macos-latest' || matrix.target == 'x86_64-apple-darwin'
         run: |
           if [ "${{ runner.os }}" = "Windows" ]; then
             ./artifact/rgaa-mcp.exe --help 2>&1 | head -3
@@ -357,7 +344,6 @@ jobs:
       # from under the transport — all pass `--help`.
 
       - name: Verify MCP server and CLI report the same version
-        if: matrix.os != 'macos-latest' || matrix.target == 'x86_64-apple-darwin'
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
             bash scripts/check-version-parity.sh \
@@ -390,7 +376,6 @@ jobs:
       # 2026-10-10 blocked every release for ten days and by the time anyone
       # looked, the log that would have named the cause was gone.
       - name: Smoke MCP HTTP transport (every tool over JSON-RPC)
-        if: matrix.os != 'macos-latest' || matrix.target == 'x86_64-apple-darwin'
         env:
           RGAA_SMOKE_PORT: 34117
         run: |

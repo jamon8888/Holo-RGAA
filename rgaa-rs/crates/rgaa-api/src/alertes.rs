@@ -6,7 +6,7 @@
 //! Contrôles déclarés dans `alertes.toml`.
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
@@ -265,11 +265,8 @@ impl LivraisonAlertes {
         if !url.starts_with("https://") || !rgaa_spider::public_http_url(url) {
             return Err(LivraisonError::UrlRefusee);
         }
-        let client = client()
-            .dns_resolver(Arc::new(rgaa_spider::PublicResolver))
-            .build()
-            .map_err(|e| LivraisonError::Client(e.to_string()))?;
-        livrer(&client, url, secret, alertes, Duration::from_secs(1)).await
+        let client = shared_client()?;
+        livrer(client, url, secret, alertes, Duration::from_secs(1)).await
     }
 }
 
@@ -279,6 +276,20 @@ fn client() -> reqwest_egress::ClientBuilder {
         .no_proxy()
         .redirect(reqwest_egress::redirect::Policy::none())
         .timeout(DELAI)
+}
+
+/// Client partagé entre envois (pool de connexions, cache DNS, sessions TLS).
+/// Construit une fois ; un échec de construction est renvoyé tel quel.
+fn shared_client() -> Result<&'static reqwest_egress::Client, LivraisonError> {
+    static CLIENT: OnceLock<reqwest_egress::Client> = OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client);
+    }
+    let client = client()
+        .dns_resolver(Arc::new(rgaa_spider::PublicResolver))
+        .build()
+        .map_err(|e| LivraisonError::Client(e.to_string()))?;
+    Ok(CLIENT.get_or_init(|| client))
 }
 
 async fn livrer(
@@ -627,6 +638,27 @@ mod tests {
 
     #[test]
     fn controles_declares_en_donnees() {
+        // Les `capture` désignent du code réel : les références ci-dessous ne compilent plus
+        // si une cible est renommée, et `type_name` vérifie l'orthographe des chemins de types.
+        let _ = rgaa_collecteur_domaine::CollecteurDomaine::collecter::<
+            rgaa_collecteur_domaine::ResolveurPublic,
+        >;
+        assert_eq!(
+            std::any::type_name::<ReleveTraceurs>(),
+            "rgaa_api::alertes::ReleveTraceurs"
+        );
+        assert_eq!(
+            std::any::type_name::<rgaa_core::AuditBundle>(),
+            "rgaa_core::audit_bundle::AuditBundle"
+        );
+        let attendus: &[(&str, &str)] = &[
+            (
+                CONTROLE_CERTIFICAT,
+                "rgaa_collecteur_domaine::CollecteurDomaine::collecter",
+            ),
+            (CONTROLE_TRACEUR, "rgaa_api::alertes::ReleveTraceurs"),
+            (CONTROLE_REGRESSION, "rgaa_core::AuditBundle"),
+        ];
         let donnees: toml::Table = include_str!("../alertes.toml").parse().unwrap();
         let controles = donnees["controles"].as_array().unwrap();
         let ids: Vec<_> = controles
@@ -641,5 +673,15 @@ mod tests {
             controles[0]["seuils"][0]["valeur"].as_integer(),
             Some(PREAVIS_CERTIFICAT_JOURS)
         );
+        for controle in controles {
+            let id = controle["id"].as_str().unwrap();
+            let capture = controle["capture"].as_str().unwrap();
+            let attendu = attendus
+                .iter()
+                .find(|(id_attendu, _)| *id_attendu == id)
+                .map(|(_, capture)| *capture)
+                .expect("contrôle inconnu dans alertes.toml");
+            assert_eq!(capture, attendu, "capture du contrôle {id}");
+        }
     }
 }

@@ -16,7 +16,8 @@ rgaa-catalogue = { path = "../rgaa-catalogue" }
 rgaa-opportunites = { path = "../rgaa-opportunites" }
 rgaa-collecteur-domaine = { path = "../rgaa-collecteur-domaine" }
 indexmap = { workspace = true }
-# 0.13 : `rgaa_spider::PublicResolver` implémente le trait DNS de cette version.
+# `reqwest-egress` est un alias de `reqwest` 0.13 (voir lockfile) : version alignée sur celle
+# que tire `spider`, car `rgaa_spider::PublicResolver` implémente le trait DNS de reqwest 0.13.
 reqwest-egress = { package = "reqwest", version = "0.13", default-features = false, features = ["rustls"] }
 rgaa-storage = { path = "../rgaa-storage" }
 rgaa-orchestrator = { path = "../rgaa-orchestrator" }
@@ -46,4 +47,5 @@ csv = "1.4"
 
 [dev-dependencies]
 toml = { workspace = true }
-reqwest = { version = "0.12", features = ["json"] }
+# Même crate que `reqwest-egress` des dépendances : les tests parlent HTTP brut aux serveurs locaux.
+reqwest-egress = { package = "reqwest", version = "0.13", features = ["json"] }

@@ -8,6 +8,7 @@
 //! browser pipeline.
 
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use reqwest_egress as reqwest;
 use rgaa_api::batch::{
     batch_router, BatchRecord, BatchRunner, BatchService, BatchState, BatchStore, BatchStoreError,
     Clock, InMemoryBatchStore, MAX_BATCH_URLS,

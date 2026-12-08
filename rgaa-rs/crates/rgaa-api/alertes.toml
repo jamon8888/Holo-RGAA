@@ -1,4 +1,6 @@
 # Alertes de veille, déclarées en données (F-REF-1). Code : src/alertes.rs.
+# Les `capture` désignent du code réel ; le test `controles_declares_en_donnees`
+# (src/alertes.rs) vérifie qu'ils correspondent aux éléments nommés.
 [[controles]]
 id = "veille.certificat-expirant"
 source = "PRD Holo Compte F-VEI-4 (certificat < 30 jours)"

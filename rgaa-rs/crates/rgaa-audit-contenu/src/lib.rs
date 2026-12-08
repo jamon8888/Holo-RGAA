@@ -11,7 +11,7 @@
 
 use std::sync::OnceLock;
 
-use rgaa_analysis_text::similarite::{jetons, tronquer};
+use rgaa_analysis_text::similarite::{jetons, normaliser, tronquer};
 use rgaa_core::CriterionStatus;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -183,15 +183,23 @@ fn preuve(page: &Page, extrait: String, nom: &str, valeur: f64) -> Preuve {
     }
 }
 
-/// Extrait autour de la première occurrence de `terme` (casse ignorée), tiré du texte d'origine.
+/// Extrait autour de la première occurrence en mot entier de `terme` (casse ignorée), tiré du
+/// texte d'origine.
 fn extrait_autour(texte: &str, terme: &str) -> String {
     let minuscules = texte.to_lowercase();
-    let Some(octet) = minuscules.find(&terme.to_lowercase()) else {
+    let Some(octet) = position(&minuscules, &terme.to_lowercase()) else {
         return tronquer(texte, LONGUEUR_EXTRAIT);
     };
-    // shortcut: suppose que la mise en minuscules garde le nombre de caractères (vrai hors de
-    // rares lettres comme « İ ») ; passer à une recherche sur le texte d'origine si cela gêne.
-    let debut = minuscules[..octet].chars().count().saturating_sub(60);
+    // La mise en minuscules peut changer la longueur (« İ ») : recompter sur le texte d'origine.
+    let mut lus = 0;
+    let debut = texte
+        .chars()
+        .take_while(|c| {
+            lus += c.to_lowercase().map(char::len_utf8).sum::<usize>();
+            lus <= octet
+        })
+        .count()
+        .saturating_sub(60);
     texte
         .chars()
         .skip(debut)
@@ -239,13 +247,21 @@ fn annees(
         .collect())
 }
 
+/// Octet de la première occurrence de `terme` en mot entier.
+fn position(texte_minuscule: &str, terme: &str) -> Option<usize> {
+    texte_minuscule
+        .match_indices(terme)
+        .map(|(i, _)| i)
+        .find(|&i| {
+            let avant = texte_minuscule[..i].chars().next_back();
+            let apres = texte_minuscule[i + terme.len()..].chars().next();
+            !avant.is_some_and(char::is_alphanumeric) && !apres.is_some_and(char::is_alphanumeric)
+        })
+}
+
 /// `terme` présent en mot entier (casse ignorée).
 fn cite(texte_minuscule: &str, terme: &str) -> bool {
-    texte_minuscule.match_indices(terme).any(|(i, _)| {
-        let avant = texte_minuscule[..i].chars().next_back();
-        let apres = texte_minuscule[i + terme.len()..].chars().next();
-        !avant.is_some_and(char::is_alphanumeric) && !apres.is_some_and(char::is_alphanumeric)
-    })
+    position(texte_minuscule, terme).is_some()
 }
 
 fn mentions(controle: &Controle, pages: &[Page], annee_reference: i32) -> Vec<Trouve> {
@@ -319,21 +335,25 @@ fn doublons(controle: &Controle, pages: &[Page]) -> Result<Vec<Trouve>, AuditErr
     Ok(trouves)
 }
 
-/// Syllabes d'un mot normalisé (minuscules, sans accents) : groupes de voyelles, moins un « e »
-/// final muet. shortcut: approximation orthographique courante, ignore « -ent » verbal et la
+/// Syllabes d'un mot en minuscules : groupes de voyelles, moins un « e » final muet (écrit sans
+/// accent : le « é » de « société » se prononce). shortcut: approximation orthographique courante, ignore « -ent » verbal et la
 /// diérèse ; la remplacer par un découpage phonétique si la calibration montre un biais.
 fn syllabes(mot: &str) -> usize {
     let voyelle = |c: char| "aeiouy".contains(c);
     let mut groupes = 0;
     let mut precedente = false;
-    for c in mot.chars() {
+    for c in normaliser(mot).chars() {
         let v = voyelle(c);
         if v && !precedente {
             groupes += 1;
         }
         precedente = v;
     }
-    let muet = mot.ends_with('e') || mot.ends_with("es");
+    // Après une voyelle (« journée », « adaptées »), il ne forme pas de groupe à retirer.
+    let muet = mot
+        .strip_suffix("es")
+        .or_else(|| mot.strip_suffix('e'))
+        .is_some_and(|radical| !normaliser(radical).ends_with(voyelle));
     if muet && groupes > 1 {
         groupes - 1
     } else {
@@ -349,9 +369,10 @@ fn kandel_moles(texte: &str) -> Option<(f64, usize, &str)> {
     let mut plus_longue = ("", 0usize);
     for phrase in texte.split(['.', '!', '?', '…', '\n']) {
         // Seuls comptent les mots qui ont une voyelle : « l' », « d' » et les nombres sont écartés.
-        let sylls: Vec<usize> = jetons(phrase)
-            .iter()
-            .map(|m| syllabes(m))
+        let sylls: Vec<usize> = phrase
+            .to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .map(syllabes)
             .filter(|&s| s > 0)
             .collect();
         if sylls.is_empty() {
@@ -405,6 +426,16 @@ mod tests {
         assert_eq!(syllabes("tables"), 1);
         assert_eq!(syllabes("le"), 1);
         assert_eq!(syllabes("administration"), 5);
+        assert_eq!(syllabes("société"), 3);
+        assert_eq!(syllabes("adaptées"), 3);
+        assert_eq!(syllabes("très"), 1);
+        assert_eq!(syllabes("journée"), 2);
+    }
+
+    #[test]
+    fn extrait_sur_l_occurrence_validee() {
+        let texte = format!("Windows 70 {} sous Windows 7.", "İ ".repeat(200));
+        assert!(extrait_autour(&texte, "Windows 7").contains("sous Windows 7."));
     }
 
     #[test]

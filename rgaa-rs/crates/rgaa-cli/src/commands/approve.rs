@@ -466,6 +466,103 @@ mod tests {
     }
 
     #[cfg(windows)]
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        #[link_name = "GetAce"]
+        fn get_ace(
+            acl: *const std::ffi::c_void,
+            index: u32,
+            ace: *mut *mut std::ffi::c_void,
+        ) -> i32;
+        #[link_name = "EqualSid"]
+        fn equal_sid(a: *const std::ffi::c_void, b: *const std::ffi::c_void) -> i32;
+        #[link_name = "ConvertStringSidToSidW"]
+        fn convert_string_sid_to_sid_w(sid: *const u16, sid_ptr: *mut *mut std::ffi::c_void)
+            -> i32;
+    }
+
+    /// Checks the saved SDDL holds a single ACCESS_ALLOWED ACE granting
+    /// FILE_ALL_ACCESS to `sid` (with inheritance for directories).
+    /// `icacls /save` prints well-known SIDs as SDDL aliases (e.g. `LA` for the
+    /// local Administrator), so the trustee is compared with EqualSid, not as text.
+    #[cfg(windows)]
+    fn assert_sddl_grants_full_control(sddl: &str, sid: &str, is_dir: bool) {
+        const FILE_ALL_ACCESS: u32 = 0x001F_01FF;
+        const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
+        const OBJECT_INHERIT_ACE: u8 = 0x01;
+        const CONTAINER_INHERIT_ACE: u8 = 0x02;
+
+        let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(Some(0)).collect() };
+        let sddl_wide = wide(sddl);
+        let mut descriptor = std::ptr::null_mut();
+        // SAFETY: `sddl_wide` is a terminated UTF-16 buffer; the converter writes a LocalAlloc'd descriptor.
+        let converted = unsafe {
+            convert_string_security_descriptor_to_security_descriptor_w(
+                sddl_wide.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_ne!(converted, 0, "could not parse saved SDDL: {sddl}");
+
+        let mut dacl_present = 0;
+        let mut dacl = std::ptr::null_mut();
+        let mut defaulted = 0;
+        // SAFETY: `descriptor` came from the successful converter call above; output pointers are valid.
+        let dacl_ok = unsafe {
+            get_security_descriptor_dacl(descriptor, &mut dacl_present, &mut dacl, &mut defaulted)
+        };
+        assert_ne!(dacl_ok, 0, "could not read the DACL of: {sddl}");
+        assert_ne!(dacl_present, 0, "saved SDDL has no DACL: {sddl}");
+
+        let mut ace = std::ptr::null_mut();
+        // SAFETY: `dacl` is a valid ACL; index 0 exists because one ACE was counted already.
+        let has_ace = unsafe { get_ace(dacl, 0, &mut ace) };
+        assert_ne!(has_ace, 0, "saved DACL has no ACE: {sddl}");
+
+        // SAFETY: `ace` points into the live DACL at an ACCESS_ALLOWED_ACE;
+        // the header, mask and trustee SID all lie inside the ACE's declared size.
+        let header = ace as *const u8;
+        let ace_type = unsafe { *header };
+        let ace_flags = unsafe { *header.add(1) };
+        let mask = unsafe { std::ptr::read_unaligned(header.add(4) as *const u32) };
+        let trustee = unsafe { header.add(8) as *const std::ffi::c_void };
+        assert_eq!(
+            ace_type, ACCESS_ALLOWED_ACE_TYPE,
+            "ACE is not ACCESS_ALLOWED: {sddl}"
+        );
+        assert_eq!(
+            mask, FILE_ALL_ACCESS,
+            "ACE does not grant Full Control: {sddl}"
+        );
+        let expected_flags = if is_dir {
+            OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
+        } else {
+            0
+        };
+        assert_eq!(
+            ace_flags, expected_flags,
+            "unexpected ACE inheritance flags: {sddl}"
+        );
+
+        let sid_wide = wide(sid);
+        let mut expected_sid = std::ptr::null_mut();
+        // SAFETY: `sid_wide` is a terminated UTF-16 buffer; the converter allocates with LocalAlloc.
+        let converted =
+            unsafe { convert_string_sid_to_sid_w(sid_wide.as_ptr(), &mut expected_sid) };
+        assert_ne!(converted, 0, "could not convert SID {sid}");
+        // SAFETY: `trustee` points into the live DACL and `expected_sid` is a valid SID.
+        let sids_equal = unsafe { equal_sid(trustee, expected_sid) };
+        // SAFETY: `expected_sid` was allocated by ConvertStringSidToSidW via LocalAlloc.
+        unsafe { local_free(expected_sid) };
+        assert_eq!(sids_equal, 1, "ACE trustee does not match {sid}: {sddl}");
+
+        // SAFETY: `descriptor` was allocated by the SDDL converter via LocalAlloc.
+        unsafe { local_free(descriptor) };
+    }
+
+    #[cfg(windows)]
     #[test]
     fn restricts_existing_key_and_parent_acls() {
         let dir = tempfile::tempdir().expect("create test directory");
@@ -501,26 +598,16 @@ mod tests {
                 .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
                 .collect();
             let saved = String::from_utf16(&units).expect("decode saved ACL as UTF-16LE");
-            let dacl = saved
+            let sddl = saved
                 .lines()
-                .find_map(|line| line.find("D:").map(|index| &line[index + 2..]))
+                .find_map(|line| line.find("D:").map(|index| line[index..].trim()))
                 .expect("saved ACL has a DACL");
             assert_eq!(
-                dacl.matches('(').count(),
+                sddl.matches('(').count(),
                 1,
-                "unexpected ACL entries: {dacl}"
+                "unexpected ACL entries: {sddl}"
             );
-            assert!(
-                dacl.contains(&format!(
-                    "{}{sid})",
-                    if target.is_dir() {
-                        ";OICI;FA;;;"
-                    } else {
-                        ";FA;;;"
-                    }
-                )),
-                "ACL does not grant Full Control to the current SID: {dacl}"
-            );
+            assert_sddl_grants_full_control(sddl, sid, target.is_dir());
         }
     }
 

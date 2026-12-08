@@ -166,17 +166,18 @@ pub const FORBIDDEN_AGENT_HOSTS: &[&str] = &[
 /// dot. `None` when the string carries no authority.
 #[must_use]
 pub fn endpoint_host(base_url: &str) -> Option<String> {
-    let after_scheme = base_url
-        .split_once("://")
-        .map_or(base_url, |(_, rest)| rest);
-    let authority = after_scheme.split(['/', '?', '#']).next()?;
-    let hostport = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    let host = if let Some(inside) = hostport.strip_prefix('[') {
-        inside.split_once(']').map_or(hostport, |(h, _)| h)
-    } else {
-        hostport.split_once(':').map_or(hostport, |(h, _)| h)
-    };
-    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    // Same parser as the transports: splitting by hand disagrees with it on `\`,
+    // which moves the real destination. `host:port` without a scheme has no host.
+    let url = reqwest::Url::parse(base_url)
+        .ok()
+        .filter(reqwest::Url::has_host)
+        .or_else(|| reqwest::Url::parse(&format!("http://{base_url}")).ok())?;
+    let host = url
+        .host_str()?
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
     (!host.is_empty()).then_some(host)
 }
 
@@ -193,6 +194,21 @@ pub fn is_agent_publisher_endpoint(base_url: &str) -> bool {
                 .strip_suffix(forbidden)
                 .is_some_and(|prefix| prefix.ends_with('.'))
     })
+}
+
+/// Whether `base_url` points at this machine: `localhost` (and its
+/// subdomains) or a loopback address. A private LAN address is not loopback:
+/// it can be another company's box.
+#[must_use]
+pub fn is_loopback_endpoint(base_url: &str) -> bool {
+    let Some(host) = endpoint_host(base_url) else {
+        return false;
+    };
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// Default request timeout for a hosted API.
@@ -868,6 +884,29 @@ impl LlmSettings {
         } else {
             hosted_default
         }
+    }
+
+    /// F-AUD-12, NF-1: may the content of an authenticated page go through
+    /// this route? Only a `byok` route to a model on this machine (loopback)
+    /// qualifies. `managed` is the instance gateway, so it is refused
+    /// whatever its URL; a provider preset counts for nothing, since
+    /// `RGAA_LLM_BASE_URL` can point a "local" preset anywhere.
+    ///
+    /// # Errors
+    /// [`RgaaError::Llm`] with code `AUTHENTICATED_PAGE_EXTERNAL_API`.
+    pub fn ensure_accepts_authenticated_page(&self) -> Result<(), RgaaError> {
+        let raison = match self.mode {
+            LlmMode::Byok if is_loopback_endpoint(&self.base_url) => return Ok(()),
+            LlmMode::Byok => format!("l'endpoint {} n'est pas sur ce poste", self.base_url),
+            LlmMode::Managed => "le mode managed passe par la passerelle de l'instance".to_string(),
+            LlmMode::Off => "le mode off n'autorise aucun appel modèle".to_string(),
+        };
+        Err(RgaaError::Llm {
+            message: format!(
+                "page authentifiée refusée (F-AUD-12, NF-1) : {raison} ; seul un modèle local en mode byok la reçoit"
+            ),
+            code: Some("AUTHENTICATED_PAGE_EXTERNAL_API".to_string()),
+        })
     }
 
     /// `None` when the provider needs no key, so a transport can skip the
@@ -1690,6 +1729,22 @@ mod tests {
             assert_eq!(s.base_url, url, "{url} was refused in Souverain mode");
             assert_eq!(s.mode, LlmMode::Byok);
         }
+    }
+
+    #[test]
+    fn endpoint_host_follows_the_transport_parser() {
+        for (url, host) in [
+            (r"http://external.example\@localhost/v1", "external.example"),
+            (r"https:\\api.anthropic.com/v1", "api.anthropic.com"),
+            ("localhost:11434/v1", "localhost"),
+            ("http://user@[::1]:8000/v1", "::1"),
+            ("https://API.Example.com./v1", "api.example.com"),
+        ] {
+            assert_eq!(endpoint_host(url).as_deref(), Some(host), "{url}");
+        }
+        assert!(!is_loopback_endpoint(
+            r"http://external.example\@localhost/v1"
+        ));
     }
 
     #[test]

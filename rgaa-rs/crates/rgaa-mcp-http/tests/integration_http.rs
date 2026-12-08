@@ -7,6 +7,24 @@ use rgaa_mcp::ToolServer;
 use serde_json::Value;
 use std::sync::Arc;
 
+#[cfg(unix)]
+#[test]
+fn help_accepts_non_unicode_trailing_argument() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::process::Command;
+
+    let output = Command::new(env!("CARGO_BIN_EXE_rgaa-mcp-http"))
+        .arg("--help")
+        .arg(OsStr::from_bytes(b"\xff"))
+        .env_clear()
+        .output()
+        .expect("run rgaa-mcp-http");
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Usage: rgaa-mcp-http"));
+}
+
 /// A minimal tool server for testing, reusing the real tools.
 fn test_tool_server() -> ToolServer {
     // For testing, use the production service implementations.

@@ -171,6 +171,13 @@ async fn source_map_license_refusal_names_the_tool_and_feature() {
         .expect("source_map must be refused on Free");
 
     assert!(error.message.contains("source_map"), "{}", error.message);
+    assert!(
+        error
+            .message
+            .contains("`remediation` requires the professional tier"),
+        "{}",
+        error.message
+    );
     assert_eq!(error.data.as_ref().unwrap()["feature"], "remediation");
 }
 

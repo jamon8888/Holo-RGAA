@@ -6,7 +6,7 @@ use rgaa_catalogue::{citable_offers, Catalogue};
 use rgaa_leviers::{usable_levers, Registre};
 use thiserror::Error;
 
-use crate::{empreinte_valide, Mention, Plan};
+use crate::{empreinte_valide, rendu::titre, Mention, Plan};
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum Blocage {
@@ -84,8 +84,7 @@ impl Controleur {
             for mention in &section.mentions {
                 match mention {
                     Mention::AucunEcart(empreintes) => {
-                        let sujet = format!("{:?}", section.domaine);
-                        etayer(&sujet, empreintes, &mut blocages);
+                        etayer(titre(section.domaine), empreintes, &mut blocages);
                     }
                     Mention::SansLevier(ecarts) => {
                         for (controle, empreintes) in ecarts {

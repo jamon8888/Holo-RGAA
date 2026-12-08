@@ -6,7 +6,7 @@ use rgaa_catalogue::citable_offers;
 
 use crate::{Domaine, Mention, Plan, PlanControle};
 
-fn titre(domaine: Domaine) -> &'static str {
+pub(crate) fn titre(domaine: Domaine) -> &'static str {
     match domaine {
         Domaine::Obsolescence => "Obsolescence",
         Domaine::SecuritePassive => "Sécurité passive",

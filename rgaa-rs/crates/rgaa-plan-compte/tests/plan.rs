@@ -221,7 +221,7 @@ fn conclusion_sans_preuve_bloquee_ou_a_revoir() {
     assert_eq!(
         blocages,
         [Blocage::PreuveInconnue {
-            controle: "SecuritePassive".into(),
+            controle: "Sécurité passive".into(),
             empreinte: "sha256:secu".into(),
         }]
     );

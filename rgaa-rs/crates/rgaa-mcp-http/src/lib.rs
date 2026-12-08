@@ -779,9 +779,16 @@ pub fn default_tool_server() -> ToolServer {
     )
 }
 
-/// Charge les sources de configuration et d'identifiant du serveur HTTP.
-pub fn load_mcp_secrets() -> Result<(), ServeError> {
-    rgaa_mcp::secrets::load_mcp_secrets(true)
+/// Loads the configuration and identity sources for the HTTP server.
+///
+/// # Safety
+///
+/// Call before creating any thread or giving one access to the process
+/// environment: this function mutates it through `std::env::set_var`, which is
+/// not safe against concurrent access.
+pub unsafe fn load_mcp_secrets() -> Result<(), ServeError> {
+    // SAFETY: the caller guarantees process environment is not accessed concurrently.
+    unsafe { rgaa_mcp::secrets::load_mcp_secrets(true) }
         .map_err(|error| ServeError::Configuration(error.into_boxed_dyn_error()))
 }
 

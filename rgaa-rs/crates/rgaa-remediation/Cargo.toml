@@ -7,13 +7,16 @@ edition = "2021"
 
 [dependencies]
 hmac = "0.12"
-indexmap = { workspace = true }
+indexmap = { workspace = true, features = ["serde"] }
+rgaa-collecteur-domaine = { path = "../rgaa-collecteur-domaine" }
 rgaa-core = { path = "../rgaa-core" }
 schemars = { workspace = true }
 serde = { workspace = true }
 sha2 = "0.10"
 subtle = "2"
 thiserror = "2"
+toml = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
+tokio = { workspace = true }

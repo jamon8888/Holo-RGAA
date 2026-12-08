@@ -380,6 +380,21 @@ fn parse_brief_date(value: &str) -> Result<chrono::NaiveDate, McpFailure> {
         .map_err(|_| McpFailure::invalid("brief dates must use YYYY-MM-DD"))
 }
 
+/// Ouvre sans suivre un lien placé sur le dernier composant du chemin.
+async fn open_no_follow(path: &Path) -> std::io::Result<tokio::fs::File> {
+    let mut options = tokio::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        options.custom_flags(no_follow_flag());
+    }
+    #[cfg(windows)]
+    {
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    options.open(path).await
+}
+
 async fn read_catalogue_file(path: &str, max_bytes: usize) -> Result<String, McpFailure> {
     let path_ref = Path::new(path);
     let metadata = tokio::fs::symlink_metadata(path_ref)
@@ -391,18 +406,7 @@ async fn read_catalogue_file(path: &str, max_bytes: usize) -> Result<String, Mcp
             "configured opportunity files must be regular files under the size limit",
         ));
     }
-    let mut options = tokio::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        options.custom_flags(no_follow_flag());
-    }
-    #[cfg(windows)]
-    {
-        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
-    }
-    let file = options
-        .open(path_ref)
+    let file = open_no_follow(path_ref)
         .await
         .map_err(|_| McpFailure::execution("cannot read configured opportunity catalogue files"))?;
     let metadata = file
@@ -429,34 +433,7 @@ async fn read_catalogue_file(path: &str, max_bytes: usize) -> Result<String, Mcp
 
 #[cfg(unix)]
 fn no_follow_flag() -> i32 {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
-        0x20000
-    }
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "dragonfly",
-        target_os = "openbsd",
-        target_os = "netbsd"
-    ))]
-    {
-        0x100
-    }
-    #[cfg(not(any(
-        target_os = "linux",
-        target_os = "android",
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "dragonfly",
-        target_os = "openbsd",
-        target_os = "netbsd"
-    )))]
-    {
-        compile_error!("atomic no-follow catalogue opens are unsupported on this Unix target")
-    }
+    libc::O_NOFOLLOW
 }
 
 async fn evaluate_brief_opportunities(
@@ -719,6 +696,16 @@ pub(crate) fn validate_account_id(value: &str) -> Result<(), McpFailure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Comparer les valeurs ne suffit pas : 0x20000 est juste sur x86_64 (la CI) et faux
+    // sur aarch64. On vérifie la source, sans les blancs pour ignorer la mise en forme ;
+    // concat! évite que le motif se trouve lui-même.
+    #[cfg(unix)]
+    #[test]
+    fn no_follow_flag_comes_from_libc() {
+        let source: String = include_str!("compte.rs").split_whitespace().collect();
+        assert!(source.contains(concat!("fnno_follow_flag()->i32{libc::", "O_NOFOLLOW}")));
+    }
 
     fn proposition(source_url: &str) -> CompteProposerLevierInput {
         serde_json::from_value(serde_json::json!({
@@ -1158,6 +1145,46 @@ origine = "verdict_automatique"
         assert!(read_catalogue_file(link.to_str().expect("path"), max_bytes)
             .await
             .is_err());
+    }
+
+    // `read_catalogue_file` refuse un lien avant de l'ouvrir : seule l'ouverture
+    // directe prouve le drapeau qui couvre un remplacement entre les deux.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn configured_catalogue_files_do_not_follow_reparse_points_at_open() {
+        use std::os::windows::fs::symlink_file;
+
+        let directory =
+            std::env::temp_dir().join(format!("rgaa-compte-open-fixture-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("fixture directory");
+        let regular = directory.join("regular.toml");
+        let link = directory.join("link.toml");
+        std::fs::write(&regular, "fixture").expect("regular fixture file");
+        symlink_file(&regular, &link).expect("symlink fixture");
+        let file = open_no_follow(&link).await.expect("open the link itself");
+        assert!(!file.metadata().await.expect("handle metadata").is_file());
+        drop(file);
+        std::fs::remove_dir_all(directory).expect("remove fixture directory");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn configured_catalogue_files_do_not_follow_symlinks_at_open() {
+        use std::os::unix::fs::symlink;
+
+        let directory =
+            std::env::temp_dir().join(format!("rgaa-compte-open-fixture-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("fixture directory");
+        let regular = directory.join("regular.toml");
+        let link = directory.join("link.toml");
+        std::fs::write(&regular, "fixture").expect("regular fixture file");
+        symlink(&regular, &link).expect("symlink fixture");
+        assert!(open_no_follow(&regular).await.is_ok());
+        let error = open_no_follow(&link)
+            .await
+            .expect_err("opening a symlink must fail without following it");
+        assert_eq!(error.raw_os_error(), Some(libc::ELOOP));
+        std::fs::remove_dir_all(directory).expect("remove fixture directory");
     }
 
     #[tokio::test]

@@ -1,0 +1,21 @@
+{
+  "nom": "Inscription à la newsletter",
+  "authentifie": false,
+  "etapes": [
+    {
+      "url": "https://exemple.fr/",
+      "titre": "Accueil",
+      "sorties": ["https://exemple.fr/newsletter", "https://exemple.fr/contact"]
+    },
+    {
+      "url": "https://exemple.fr/newsletter",
+      "titre": "Newsletter",
+      "formulaires": [{ "champs": 3, "obligatoires": 1 }],
+      "sorties": ["https://exemple.fr/"]
+    },
+    {
+      "url": "https://exemple.fr/newsletter/merci",
+      "titre": "Merci"
+    }
+  ]
+}

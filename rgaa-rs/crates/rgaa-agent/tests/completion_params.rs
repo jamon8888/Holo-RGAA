@@ -114,8 +114,10 @@ fn settings(base_url: &str, extra: &[(&str, &str)]) -> LlmSettings {
             .map(|(k, v)| ((*k).to_string(), (*v).to_string())),
     );
     LlmSettings::from_env_with(move |k| {
+        // Last one wins, so `extra` can override the defaults above.
         pairs
             .iter()
+            .rev()
             .find(|(key, _)| key == k)
             .map(|(_, v)| v.clone())
     })
@@ -259,6 +261,30 @@ async fn both_paths_record_all_configured_completion_parameters() {
         assert_eq!(body["presence_penalty"], 0.1, "{body}");
         assert_eq!(body["random_seed"], 42, "{body}");
         assert_eq!(body["reasoning_effort"], "medium", "{body}");
+    }
+}
+
+#[tokio::test]
+async fn both_paths_send_the_mistral_large_4_parameters_without_thinking_keys() {
+    let extra = [
+        ("RGAA_LLM_PROVIDER", "mistral"),
+        ("RGAA_LLM_API_KEY", "fake-key"),
+        ("RGAA_LLM_MODEL", "mistral-large-4"),
+        ("RGAA_LLM_REASONING_EFFORT", "medium"),
+        ("RGAA_LLM_MAX_TOKENS", "8192"),
+    ];
+    let agent_stub = spawn_stub();
+    let agent = agent_body(&agent_stub, &extra).await;
+    let transport_stub = spawn_stub();
+    let transport = transport_body(&transport_stub, &extra).await;
+
+    for body in [&agent, &transport] {
+        assert_eq!(body["model"], "mistral-large-4", "{body}");
+        assert_eq!(body["reasoning_effort"], "medium", "{body}");
+        assert_eq!(body["max_tokens"], 8192, "{body}");
+        for key in ["chat_template_kwargs", "think", "enable_thinking"] {
+            assert!(body.get(key).is_none(), "{key}: {body}");
+        }
     }
 }
 

@@ -8381,8 +8381,10 @@ dependencies = [
  "csv",
  "dotenvy",
  "hmac 0.12.1",
- "reqwest 0.12.28",
+ "indexmap 2.14.2",
+ "reqwest 0.13.5",
  "rgaa-catalogue",
+ "rgaa-collecteur-domaine",
  "rgaa-core",
  "rgaa-license",
  "rgaa-obscura",
@@ -8398,12 +8400,25 @@ dependencies = [
  "subtle",
  "thiserror 2.0.21",
  "tokio",
+ "toml",
  "tower",
  "tower-http 0.5.2",
  "tracing",
  "tracing-subscriber",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "rgaa-audit-securite"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rgaa-collecteur-domaine",
+ "rgaa-core",
+ "serde",
+ "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]
@@ -8527,6 +8542,29 @@ dependencies = [
  "tokio-rustls",
  "url",
  "x509-cert",
+]
+
+[[package]]
+name = "rgaa-connecteurs"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "getrandom 0.2.17",
+ "reqwest 0.12.28",
+ "rgaa-local-store",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
 ]
 
 [[package]]
@@ -8660,6 +8698,7 @@ dependencies = [
  "dotenvy",
  "futures-util",
  "keyring",
+ "libc",
  "reqwest 0.12.28",
  "rgaa-analysis",
  "rgaa-brief",
@@ -8797,6 +8836,7 @@ version = "0.1.0"
 dependencies = [
  "hmac 0.12.1",
  "indexmap 2.14.2",
+ "rgaa-collecteur-domaine",
  "rgaa-core",
  "schemars 1.2.3",
  "serde",
@@ -8804,6 +8844,8 @@ dependencies = [
  "sha2 0.10.9",
  "subtle",
  "thiserror 2.0.21",
+ "tokio",
+ "toml",
 ]
 
 [[package]]

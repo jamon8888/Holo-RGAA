@@ -1,3 +1,4 @@
+pub mod alertes;
 pub mod batch;
 pub mod compte;
 pub mod opportunite;

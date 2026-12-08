@@ -5,6 +5,7 @@
 //! valeur collectée. Une lecture en échec n'est jamais traitée comme une absence.
 
 use std::future::Future;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::OnceLock;
 
 use indexmap::IndexMap;
@@ -282,12 +283,50 @@ fn mecanisme(terme: &str) -> String {
     terme[..fin].to_ascii_lowercase()
 }
 
+/// RFC 7208 §5 : le terme finit dans l'enregistrement proposé ; mal formé, il donnerait
+/// `permerror` à tout le domaine. Les macros ne sont pas acceptées.
 fn mecanisme_fourni(terme: &str) -> bool {
-    ["a", "mx", "ip4", "ip6", "include", "exists"].contains(&mecanisme(terme).as_str())
-        && !terme.contains('=')
-        && terme
-            .bytes()
-            .all(|o| o.is_ascii_alphanumeric() || b".:/_-+".contains(&o))
+    let terme = terme.strip_prefix(['+', '-', '~', '?']).unwrap_or(terme);
+    let (nom, reste) = terme.split_at(terme.find([':', '/']).unwrap_or(terme.len()));
+    let (cible, masque) = match reste.strip_prefix(':') {
+        Some(valeur) => {
+            let (cible, masque) = valeur.split_at(valeur.find('/').unwrap_or(valeur.len()));
+            (Some(cible), masque)
+        }
+        None => (None, reste),
+    };
+    let borne = |longueur: &str, max: u8| {
+        longueur.bytes().all(|o| o.is_ascii_digit())
+            && longueur.parse::<u8>().is_ok_and(|n| n <= max)
+    };
+    let prefixe = |masque: &str, max: u8| {
+        masque.is_empty() || masque.strip_prefix('/').is_some_and(|l| borne(l, max))
+    };
+    match (nom.to_ascii_lowercase().as_str(), cible) {
+        ("ip4", Some(ip)) => ip.parse::<Ipv4Addr>().is_ok() && prefixe(masque, 32),
+        ("ip6", Some(ip)) => ip.parse::<Ipv6Addr>().is_ok() && prefixe(masque, 128),
+        ("include" | "exists", Some(domaine)) => domaine_fourni(domaine) && masque.is_empty(),
+        ("a" | "mx", domaine) => {
+            let (v4, v6) = masque
+                .split_once("//")
+                .map_or((masque, None), |(v4, v6)| (v4, Some(v6)));
+            domaine.is_none_or(domaine_fourni)
+                && prefixe(v4, 32)
+                && v6.is_none_or(|l| borne(l, 128))
+        }
+        _ => false,
+    }
+}
+
+fn domaine_fourni(domaine: &str) -> bool {
+    let domaine = domaine.strip_suffix('.').unwrap_or(domaine);
+    domaine.contains('.')
+        && domaine.split('.').all(|label| {
+            !label.is_empty()
+                && label
+                    .bytes()
+                    .all(|o| o.is_ascii_alphanumeric() || o == b'-' || o == b'_')
+        })
 }
 
 fn spf(

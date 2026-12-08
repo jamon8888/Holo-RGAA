@@ -227,7 +227,31 @@ fn spf_sans_emetteur_publie_attend_le_titulaire() {
     let correctif = proposition(Controle::Spf, &[], &liste);
     assert_eq!(correctif.attendu, "v=spf1 mx include:_spf.example.net ~all");
 
-    for refuse in ["+all", "mx all", "include:a\"b", "redirect=example.net"] {
+    for accepte in [
+        "-ip4:192.0.2.0/24",
+        "ip6:2001:db8::/32",
+        "a:mail.example.net/24//64",
+        "mx//64",
+        "exists:_spf.example.net.",
+    ] {
+        let liste = avec(Emetteurs::Mecanismes(vec![accepte.into()]));
+        let correctif = proposition(Controle::Spf, &[], &liste);
+        assert_eq!(correctif.attendu, format!("v=spf1 {accepte} ~all"));
+    }
+
+    for refuse in [
+        "+all",
+        "mx all",
+        "include:a\"b",
+        "redirect=example.net",
+        "ip4:pas-une-ip",
+        "ip4:192.0.2.0/33",
+        "ip6:192.0.2.1",
+        "include",
+        "include:invalide..example.net",
+        "a/",
+        "++mx",
+    ] {
         let constat = Constat {
             controle: Controle::Spf,
             valeur: Lecture::Lue(vec![]),

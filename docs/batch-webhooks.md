@@ -117,6 +117,27 @@ The server's own implementation is `rgaa_api::webhook`, and
 `webhook::verify` is the receiver-side function — usable directly if your
 receiver is also Rust.
 
+## Veille alerts (F-VEI-4)
+
+`rgaa_api::alertes::LivraisonAlertes::envoyer` POSTs alerts with the same
+header and signature, so the verifiers above apply unchanged. HTTPS only,
+no redirects, at most three attempts (network error, 429 or 5xx), each
+signed with a fresh timestamp. Nothing calls it on a schedule yet.
+
+```json
+{"alertes": [
+  {"controle": "veille.certificat-expirant", "type": "certificat_expirant",
+   "hote": "exemple.fr", "expire_le": "2027-01-01T00:00:00Z"},
+  {"controle": "veille.nouveau-traceur", "type": "nouveau_traceur",
+   "page": "https://exemple.fr/", "domaine": "tracker.example"},
+  {"controle": "veille.regression", "type": "regression",
+   "page": "https://exemple.fr/contact", "critere": "1.1"}
+]}
+```
+
+Page URLs are sent without credentials, query string or fragment. The path
+is kept.
+
 ## Rotating the secret
 
 Accept either of two secrets during a rollover and retire the old one once

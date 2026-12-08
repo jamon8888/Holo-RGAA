@@ -44,7 +44,7 @@ source de découverte du plugin.
 
 ## Outils MCP
 
-Le serveur enregistre actuellement ces 19 outils :
+Le serveur enregistre actuellement ces 20 outils :
 
 | Outil | Rôle |
 |---|---|

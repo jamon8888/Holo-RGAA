@@ -203,7 +203,7 @@ do not control.
 
 ## 3. MCP tools
 
-Nineteen tools are registered. These names are what the server answers to —
+Twenty tools are registered. These names are what the server answers to —
 verify against `#[tool(name = ...)]` in
 `rgaa-rs/crates/rgaa-mcp/src/server.rs`, or just call `tools/list`.
 

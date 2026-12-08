@@ -8,7 +8,7 @@ mod controle;
 mod rendu;
 
 use chrono::NaiveDate;
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use rgaa_catalogue::{citable_offers, Catalogue, FourchettePrix};
 use rgaa_core::CriterionStatus;
 use rgaa_leviers::{usable_levers, Registre};
@@ -129,6 +129,8 @@ pub enum ErreurPlan {
     LevierInconnu(String),
     #[error("offre absente du catalogue : {0}")]
     OffreInconnue(String),
+    #[error("offre non validée, non citable (R9) : {0}")]
+    OffreNonCitable(String),
     #[error("domaine déclaré deux fois : {0:?}")]
     DomaineDuplique(Domaine),
 }
@@ -163,6 +165,11 @@ impl PlanCompte {
             if let Some(id) = &regle.offre_id {
                 if !catalogue.offres.iter().any(|offre| &offre.id == id) {
                     return Err(ErreurPlan::OffreInconnue(id.clone()));
+                }
+                // R9 : une offre non validée n'est jamais citée ; refuser plutôt
+                // que d'omettre l'offre en silence.
+                if !citable_offers(catalogue).any(|offre| &offre.id == id) {
+                    return Err(ErreurPlan::OffreNonCitable(id.clone()));
                 }
             }
             if par_domaine.insert(regle.domaine, regle).is_some() {
@@ -215,9 +222,9 @@ fn remplir(
     date: NaiveDate,
 ) {
     let mut ecarts: IndexMap<&str, Vec<String>> = IndexMap::new();
-    let mut a_revoir: Vec<String> = Vec::new();
-    let mut sans_preuve: Vec<String> = Vec::new();
-    let mut conformes: Vec<String> = Vec::new();
+    let mut a_revoir: IndexSet<String> = IndexSet::new();
+    let mut sans_preuve: IndexSet<String> = IndexSet::new();
+    let mut conformes: IndexSet<String> = IndexSet::new();
     let mut vus = 0;
     for constat in constats.iter().filter(|c| c.domaine == section.domaine) {
         vus += 1;
@@ -244,13 +251,19 @@ fn remplir(
     if vus == 0 {
         section.mentions.push(Mention::AucunConstat);
     } else if ecarts.is_empty() && a_revoir.is_empty() && sans_preuve.is_empty() {
-        section.mentions.push(Mention::AucunEcart(conformes));
+        section
+            .mentions
+            .push(Mention::AucunEcart(conformes.into_iter().collect()));
     }
     if !a_revoir.is_empty() {
-        section.mentions.push(Mention::ARevoir(a_revoir));
+        section
+            .mentions
+            .push(Mention::ARevoir(a_revoir.into_iter().collect()));
     }
     if !sans_preuve.is_empty() {
-        section.mentions.push(Mention::SansPreuve(sans_preuve));
+        section
+            .mentions
+            .push(Mention::SansPreuve(sans_preuve.into_iter().collect()));
     }
     if ecarts.is_empty() {
         return;
@@ -292,8 +305,6 @@ fn remplir(
         .collect();
 }
 
-fn ajouter(liste: &mut Vec<String>, valeur: &str) {
-    if !liste.iter().any(|v| v == valeur) {
-        liste.push(valeur.to_owned());
-    }
+fn ajouter(liste: &mut IndexSet<String>, valeur: &str) {
+    liste.insert(valeur.to_owned());
 }

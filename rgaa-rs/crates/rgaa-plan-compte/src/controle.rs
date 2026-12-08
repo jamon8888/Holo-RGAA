@@ -25,6 +25,9 @@ pub enum Blocage {
 }
 
 /// Plan qui a passé le contrôleur : seul ce type se rend en livrable.
+///
+/// Emprunte `leviers` et `catalogue` avec la durée de vie `'a` : les deux
+/// références doivent rester valides aussi longtemps que le `PlanControle`.
 #[derive(Debug)]
 pub struct PlanControle<'a> {
     pub(crate) plan: Plan,
@@ -38,6 +41,9 @@ impl Controleur {
     /// Bloque le plan au premier écart, en les listant tous.
     ///
     /// `preuves` : les empreintes réellement versées au bundle, fournies à part des constats.
+    ///
+    /// Les deux variantes doivent être traitées : `Ok(PlanControle)` seul se rend,
+    /// `Err(Vec<Blocage>)` liste les écarts et ne doit pas être ignoré.
     #[must_use = "un plan bloqué ne peut pas être soumis à validation"]
     pub fn controler<'a>(
         plan: Plan,

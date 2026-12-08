@@ -143,6 +143,17 @@ fn levier_inconnu_refuse() {
 }
 
 #[test]
+fn offre_non_validee_refusee() {
+    let (mut socle, dossier) = (socle(), dossier(EDITEUR));
+    // L'offre existe au catalogue mais n'est pas validée : elle n'est pas citable (R9).
+    socle.catalogue.offres[0].validation = None;
+    assert_eq!(
+        assembler(&dossier, &socle),
+        Err(ErreurPlan::OffreNonCitable("offre-fixture".into()))
+    );
+}
+
+#[test]
 fn controleur_bloque_chaque_cas() {
     type Alteration = fn(&mut Plan);
     let (socle, dossier) = (socle(), dossier(EDITEUR));

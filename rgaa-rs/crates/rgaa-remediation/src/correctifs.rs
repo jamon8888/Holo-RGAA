@@ -466,6 +466,9 @@ fn dmarc(
         match lues.get_mut("p") {
             Some((_, valeur)) => *valeur = voulue.texte().into(),
             None => {
+                // `v=DMARC1` est toujours en première position : il est parsé en premier et
+                // n'est jamais retiré. RFC 9989 : seule la position de `v` est imposée,
+                // l'ordre des autres balises est libre ; `min` couvre un enregistrement vide.
                 let rang = 1.min(lues.len());
                 lues.shift_insert(rang, "p".into(), ("p".into(), voulue.texte().into()));
             }
@@ -528,13 +531,15 @@ fn dmarc(
     Ok(Brouillon::Texte(enregistrement.join("; "), remarques))
 }
 
+/// RFC 6797 §6.1 : `max-age` est une suite de chiffres, sans guillemets. Une valeur entre
+/// guillemets est ignorée par les navigateurs ; la considérer comme en place serait faux.
 fn max_age(valeur: &str) -> Option<u64> {
     valeur.split(';').find_map(|directive| {
         let (nom, age) = directive.split_once('=')?;
         if !nom.trim().eq_ignore_ascii_case("max-age") {
             return None;
         }
-        age.trim().trim_matches('"').parse().ok()
+        age.trim().parse().ok()
     })
 }
 
@@ -596,7 +601,8 @@ fn en_tete(controle: Controle, gabarit: &Gabarit, valeurs: &[String]) -> Brouill
             }
             remarques.push(
                 "À envoyer en HTTPS seulement ; les navigateurs retiennent la règle pendant \
-                 toute la durée max-age. includeSubDomains n'est pas ajouté."
+                 toute la durée max-age. includeSubDomains et preload ne sont pas ajoutés : \
+                 ils sont conservés s'ils sont déjà publiés."
                     .into(),
             );
         }
@@ -629,6 +635,8 @@ fn annoter(prefixe: &str, remarques: &[String], corps: &str) -> String {
 
 fn variantes_dns(nom: &str, attendu: &str, remarques: &[String]) -> IndexMap<String, String> {
     // Une chaîne TXT est limitée à 255 octets (RFC 7208 §3.3) ; `attendu` est de l'ASCII.
+    // Le résolveur concatène les chaînes dans l'ordre, sans espace : couper au milieu d'un
+    // jeton ne change donc pas l'enregistrement lu (voir le test de découpe en chaînes de 255).
     let chaines: Vec<String> = attendu
         .as_bytes()
         .chunks(255)

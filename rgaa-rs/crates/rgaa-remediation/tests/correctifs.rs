@@ -146,6 +146,38 @@ fn en_tetes_insuffisants() {
 }
 
 #[test]
+fn politiques_referrer_acceptees_sont_reconnues() {
+    let gabarit = &gabarits().unwrap()[&Controle::ReferrerPolicy];
+    for politique in &gabarit.acceptees {
+        assert_eq!(
+            resultat(Controle::ReferrerPolicy, &[politique], &rien()),
+            Resultat::DejaEnPlace,
+            "{politique} configurée comme acceptée mais pas reconnue"
+        );
+    }
+}
+
+#[test]
+fn hsts_max_age_entre_guillemets_n_est_pas_en_place() {
+    let publie = "max-age=\"63072000\"";
+    assert!(matches!(
+        resultat(Controle::Hsts, &[publie], &rien()),
+        Resultat::Proposition(_)
+    ));
+    let correctif = proposition(Controle::Hsts, &[], &rien());
+    let preuve = preuve(
+        "",
+        "",
+        "https://exemple.fr/",
+        &[("strict-transport-security", publie)],
+    );
+    assert!(matches!(
+        Correctifs::verifier(&correctif, &preuve).unwrap(),
+        Verdict::PasEnPlace(_)
+    ));
+}
+
+#[test]
 fn spf_existant_preserve() {
     for (publie, attendu) in [
         (

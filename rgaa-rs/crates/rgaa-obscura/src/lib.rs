@@ -72,7 +72,7 @@ pub struct CapturedCookie {
 }
 
 /// Requests and cookies of one page loaded in a fresh browser context.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 pub struct NetworkCapture {
     pub requests: Vec<NetworkRequest>,
     /// `None` when the browser did not return its cookie jar.
@@ -4303,6 +4303,24 @@ impl Drop for ObscuraBridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn network_capture_serializes_requests_and_cookie_metadata() {
+        let capture = NetworkCapture {
+            requests: Vec::new(),
+            cookies: Some(vec![CapturedCookie {
+                name: "sid".to_owned(),
+                domain: "example.test".to_owned(),
+                path: "/".to_owned(),
+                secure: true,
+                http_only: true,
+                session: false,
+            }]),
+        };
+        let json = serde_json::to_value(&capture).expect("capture sérialisable");
+        assert_eq!(json["requests"], serde_json::json!([]));
+        assert_eq!(json["cookies"][0]["name"], "sid");
+    }
 
     #[test]
     fn extract_current_url_from_cdp_response_handles_valid_and_empty() {

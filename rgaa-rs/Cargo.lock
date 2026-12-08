@@ -8407,6 +8407,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rgaa-audit-securite"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rgaa-collecteur-domaine",
+ "rgaa-core",
+ "serde",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
 name = "rgaa-brief"
 version = "0.1.0"
 dependencies = [

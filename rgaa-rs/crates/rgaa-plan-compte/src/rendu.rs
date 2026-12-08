@@ -55,7 +55,7 @@ fn texte(mention: &Mention) -> String {
     }
 }
 
-impl PlanControle<'_> {
+impl PlanControle<'_, '_> {
     #[must_use]
     pub fn plan(&self) -> &Plan {
         &self.plan

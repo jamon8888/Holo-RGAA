@@ -123,7 +123,7 @@ pub struct Plan {
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ErreurPlan {
-    #[error("registre de leviers invalide")]
+    #[error("assemblage : registre de leviers invalide")]
     RegistreInvalide,
     #[error("levier absent du registre F-LEV-1 : {0}")]
     LevierInconnu(String),

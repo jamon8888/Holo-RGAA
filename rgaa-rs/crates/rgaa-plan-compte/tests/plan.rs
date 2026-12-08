@@ -158,11 +158,19 @@ fn controleur_bloque_chaque_cas() {
     type Alteration = fn(&mut Plan);
     let (socle, dossier) = (socle(), dossier(EDITEUR));
     // La première ligne de l'éditeur est celle d'obsolescence, avec offre et prix.
-    let cas: [(&str, Alteration, Blocage); 5] = [
+    let cas: [(&str, Alteration, Blocage); 6] = [
         (
             "sans preuve",
             |p| p.domaines[0].lignes[0].preuves.clear(),
             Blocage::SansPreuve("depot.fin_de_vie".into()),
+        ),
+        (
+            "empreinte mal formée",
+            |p| p.domaines[0].lignes[0].preuves = vec!["not-a-hash".into()],
+            Blocage::EmpreinteInvalide {
+                controle: "depot.fin_de_vie".into(),
+                empreinte: "not-a-hash".into(),
+            },
         ),
         (
             "preuve inexistante",

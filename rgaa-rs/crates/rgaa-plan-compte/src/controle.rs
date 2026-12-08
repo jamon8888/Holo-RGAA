@@ -10,10 +10,12 @@ use crate::{empreinte_valide, Mention, Plan};
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum Blocage {
-    #[error("registre de leviers invalide")]
+    #[error("contrôle : registre de leviers invalide")]
     RegistreInvalide,
     #[error("{0} : affirmation sans preuve")]
     SansPreuve(String),
+    #[error("{controle} : empreinte mal formée {empreinte}")]
+    EmpreinteInvalide { controle: String, empreinte: String },
     #[error("{controle} : preuve inexistante {empreinte}")]
     PreuveInconnue { controle: String, empreinte: String },
     #[error("levier absent de F-LEV-1 ou non revu : {0}")]
@@ -26,13 +28,13 @@ pub enum Blocage {
 
 /// Plan qui a passé le contrôleur : seul ce type se rend en livrable.
 ///
-/// Emprunte `leviers` et `catalogue` avec la durée de vie `'a` : les deux
-/// références doivent rester valides aussi longtemps que le `PlanControle`.
+/// Emprunte `leviers` et `catalogue` avec les durées de vie `'a` et `'b` :
+/// chaque référence doit rester valide aussi longtemps que le `PlanControle`.
 #[derive(Debug)]
-pub struct PlanControle<'a> {
+pub struct PlanControle<'a, 'b> {
     pub(crate) plan: Plan,
     pub(crate) leviers: &'a Registre,
-    pub(crate) catalogue: &'a Catalogue,
+    pub(crate) catalogue: &'b Catalogue,
 }
 
 pub struct Controleur;
@@ -45,18 +47,24 @@ impl Controleur {
     /// Les deux variantes doivent être traitées : `Ok(PlanControle)` seul se rend,
     /// `Err(Vec<Blocage>)` liste les écarts et ne doit pas être ignoré.
     #[must_use = "un plan bloqué ne peut pas être soumis à validation"]
-    pub fn controler<'a>(
+    pub fn controler<'a, 'b>(
         plan: Plan,
         preuves: &HashSet<String>,
         leviers: &'a Registre,
-        catalogue: &'a Catalogue,
-    ) -> Result<PlanControle<'a>, Vec<Blocage>> {
+        catalogue: &'b Catalogue,
+    ) -> Result<PlanControle<'a, 'b>, Vec<Blocage>> {
         let mut blocages = Vec::new();
         if rgaa_leviers::validate(leviers).is_err() {
             blocages.push(Blocage::RegistreInvalide);
         }
+        // Une empreinte mal formée n'est pas "inexistante" : on distingue les deux cas.
         let verifier = |controle: &str, empreinte: &str, blocages: &mut Vec<Blocage>| {
-            if !empreinte_valide(empreinte) || !preuves.contains(empreinte) {
+            if !empreinte_valide(empreinte) {
+                blocages.push(Blocage::EmpreinteInvalide {
+                    controle: controle.to_owned(),
+                    empreinte: empreinte.to_owned(),
+                });
+            } else if !preuves.contains(empreinte) {
                 blocages.push(Blocage::PreuveInconnue {
                     controle: controle.to_owned(),
                     empreinte: empreinte.to_owned(),

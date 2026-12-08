@@ -531,15 +531,14 @@ fn dmarc(
     Ok(Brouillon::Texte(enregistrement.join("; "), remarques))
 }
 
-/// RFC 6797 §6.1 : `max-age` est une suite de chiffres, sans guillemets. Une valeur entre
-/// guillemets est ignorée par les navigateurs ; la considérer comme en place serait faux.
+/// RFC 6797 §6.1.1 et §6.2 : la valeur de `max-age` peut être entre guillemets.
 fn max_age(valeur: &str) -> Option<u64> {
     valeur.split(';').find_map(|directive| {
         let (nom, age) = directive.split_once('=')?;
         if !nom.trim().eq_ignore_ascii_case("max-age") {
             return None;
         }
-        age.trim().parse().ok()
+        age.trim().trim_matches('"').parse().ok()
     })
 }
 

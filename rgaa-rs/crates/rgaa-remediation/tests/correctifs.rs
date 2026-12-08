@@ -158,12 +158,12 @@ fn politiques_referrer_acceptees_sont_reconnues() {
 }
 
 #[test]
-fn hsts_max_age_entre_guillemets_n_est_pas_en_place() {
+fn hsts_max_age_entre_guillemets_est_en_place() {
     let publie = "max-age=\"63072000\"";
-    assert!(matches!(
+    assert_eq!(
         resultat(Controle::Hsts, &[publie], &rien()),
-        Resultat::Proposition(_)
-    ));
+        Resultat::DejaEnPlace
+    );
     let correctif = proposition(Controle::Hsts, &[], &rien());
     let preuve = preuve(
         "",
@@ -173,7 +173,7 @@ fn hsts_max_age_entre_guillemets_n_est_pas_en_place() {
     );
     assert!(matches!(
         Correctifs::verifier(&correctif, &preuve).unwrap(),
-        Verdict::PasEnPlace(_)
+        Verdict::EnPlace
     ));
 }
 

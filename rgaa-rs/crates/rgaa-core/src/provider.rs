@@ -166,17 +166,18 @@ pub const FORBIDDEN_AGENT_HOSTS: &[&str] = &[
 /// dot. `None` when the string carries no authority.
 #[must_use]
 pub fn endpoint_host(base_url: &str) -> Option<String> {
-    let after_scheme = base_url
-        .split_once("://")
-        .map_or(base_url, |(_, rest)| rest);
-    let authority = after_scheme.split(['/', '?', '#']).next()?;
-    let hostport = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    let host = if let Some(inside) = hostport.strip_prefix('[') {
-        inside.split_once(']').map_or(hostport, |(h, _)| h)
-    } else {
-        hostport.split_once(':').map_or(hostport, |(h, _)| h)
-    };
-    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    // Same parser as the transports: splitting by hand disagrees with it on `\`,
+    // which moves the real destination. `host:port` without a scheme has no host.
+    let url = reqwest::Url::parse(base_url)
+        .ok()
+        .filter(reqwest::Url::has_host)
+        .or_else(|| reqwest::Url::parse(&format!("http://{base_url}")).ok())?;
+    let host = url
+        .host_str()?
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
     (!host.is_empty()).then_some(host)
 }
 
@@ -1728,6 +1729,22 @@ mod tests {
             assert_eq!(s.base_url, url, "{url} was refused in Souverain mode");
             assert_eq!(s.mode, LlmMode::Byok);
         }
+    }
+
+    #[test]
+    fn endpoint_host_follows_the_transport_parser() {
+        for (url, host) in [
+            (r"http://external.example\@localhost/v1", "external.example"),
+            (r"https:\\api.anthropic.com/v1", "api.anthropic.com"),
+            ("localhost:11434/v1", "localhost"),
+            ("http://user@[::1]:8000/v1", "::1"),
+            ("https://API.Example.com./v1", "api.example.com"),
+        ] {
+            assert_eq!(endpoint_host(url).as_deref(), Some(host), "{url}");
+        }
+        assert!(!is_loopback_endpoint(
+            r"http://external.example\@localhost/v1"
+        ));
     }
 
     #[test]

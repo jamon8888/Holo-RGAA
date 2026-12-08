@@ -433,34 +433,7 @@ async fn read_catalogue_file(path: &str, max_bytes: usize) -> Result<String, Mcp
 
 #[cfg(unix)]
 fn no_follow_flag() -> i32 {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
-        0x20000
-    }
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "dragonfly",
-        target_os = "openbsd",
-        target_os = "netbsd"
-    ))]
-    {
-        0x100
-    }
-    #[cfg(not(any(
-        target_os = "linux",
-        target_os = "android",
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "dragonfly",
-        target_os = "openbsd",
-        target_os = "netbsd"
-    )))]
-    {
-        compile_error!("atomic no-follow catalogue opens are unsupported on this Unix target")
-    }
+    libc::O_NOFOLLOW
 }
 
 async fn evaluate_brief_opportunities(
@@ -723,6 +696,16 @@ pub(crate) fn validate_account_id(value: &str) -> Result<(), McpFailure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Comparer les valeurs ne suffit pas : 0x20000 est juste sur x86_64 (la CI) et faux
+    // sur aarch64. On vérifie la source, sans les blancs pour ignorer la mise en forme ;
+    // concat! évite que le motif se trouve lui-même.
+    #[cfg(unix)]
+    #[test]
+    fn no_follow_flag_comes_from_libc() {
+        let source: String = include_str!("compte.rs").split_whitespace().collect();
+        assert!(source.contains(concat!("fnno_follow_flag()->i32{libc::", "O_NOFOLLOW}")));
+    }
 
     fn proposition(source_url: &str) -> CompteProposerLevierInput {
         serde_json::from_value(serde_json::json!({

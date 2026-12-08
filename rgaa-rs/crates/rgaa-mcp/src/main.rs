@@ -16,7 +16,7 @@ fn main() -> anyhow::Result<()> {
         println!("rgaa-mcp {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    // SAFETY: this runs synchronously before Tokio creates worker threads.
+    // SAFETY: this runs synchronously before the Tokio runtime is built, so no worker thread exists yet.
     unsafe { rgaa_mcp::secrets::load_mcp_secrets(false)? };
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()

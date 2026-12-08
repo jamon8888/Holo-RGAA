@@ -779,11 +779,13 @@ pub fn default_tool_server() -> ToolServer {
     )
 }
 
-/// Charge les sources de configuration et d'identifiant du serveur HTTP.
+/// Loads the configuration and identity sources for the HTTP server.
 ///
 /// # Safety
 ///
-/// À appeler avant de créer des threads ou de leur donner accès à l'environnement du processus.
+/// Call before creating any thread or giving one access to the process
+/// environment: this function mutates it through `std::env::set_var`, which is
+/// not safe against concurrent access.
 pub unsafe fn load_mcp_secrets() -> Result<(), ServeError> {
     // SAFETY: the caller guarantees process environment is not accessed concurrently.
     unsafe { rgaa_mcp::secrets::load_mcp_secrets(true) }

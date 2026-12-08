@@ -28,17 +28,18 @@ const API_KEY_ENVS: &[&str] = &[
     "VLLM_API_KEY",
 ];
 
-/// Loads API key sources for the MCP binaries in priority order.
+/// Loads API key sources into the process environment for the MCP binaries.
 ///
 /// # Errors
 ///
 /// Returns an error when a configured credential or secret file is unsafe or
 /// cannot be read. An unavailable system keyring is treated as a fallback.
-/// Loads API key sources into the process environment before starting the server.
 ///
 /// # Safety
 ///
-/// Call before other threads are started or can access process environment.
+/// Call before starting any other thread or allowing one to access the process
+/// environment: this function calls `std::env::set_var`, which is not safe
+/// against concurrent reads or writes of the environment.
 pub unsafe fn load_mcp_secrets(use_systemd_credential: bool) -> Result<()> {
     (|| -> Result<()> {
         let process_keys: Vec<_> = API_KEY_ENVS

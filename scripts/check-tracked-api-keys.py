@@ -33,6 +33,9 @@ def main() -> int:
     assert find_api_key(b"sk-" + b"A" * 24), "secret detector missed its minimum length"
     assert find_api_key(b"MISTRAL_API_KEY=" + b"F" * 32), "Mistral key self-check failed"
     assert find_api_key(b"MISTRAL_API_KEY=" + b"AbCdEfGh" * 3), "Mistral key self-check missed uppercase"
+    assert find_api_key(b"export MISTRAL_API_KEY='" + b"A" * 32 + b"'"), "secret detector missed a quoted key inside a longer line"
+    assert find_api_key(b"prefix gsk_" + b"B" * 32 + b" suffix"), "secret detector missed a key surrounded by other text"
+    assert find_api_key(b"sk-" + b"C" * 40 + b" trailing"), "secret detector missed a provider key in a longer line"
 
     index_entries = subprocess.run(
         ["git", "ls-files", "--stage", "-z"], check=True, capture_output=True

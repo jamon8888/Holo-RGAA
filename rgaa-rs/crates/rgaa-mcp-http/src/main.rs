@@ -16,7 +16,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some("--help" | "-h" | "--version" | "-V")
         )
     }) {
-        // SAFETY: this runs synchronously before Tokio creates worker threads.
+        // SAFETY: this runs synchronously before the Tokio runtime is built, so no worker thread exists yet.
         unsafe { rgaa_mcp_http::load_mcp_secrets()? };
     }
     let cli = Cli::parse();

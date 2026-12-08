@@ -72,6 +72,8 @@ pub struct Inventaire {
     pub cookies: Option<Vec<CookieDepose>>,
     /// Empreinte de toute la capture, preuve du verdict même sans constat.
     pub empreinte_capture: String,
+    /// Adresses versionnées des listes consultées, même quand aucune n'a rien reconnu.
+    pub listes: Vec<&'static str>,
 }
 
 pub struct TraceursAuditor;
@@ -154,6 +156,7 @@ impl TraceursAuditor {
             requetes_tierces,
             cookies,
             empreinte_capture: sha256(&serde_json::json!(empreintes)),
+            listes: LISTES.map(|l| entete(l, "! source: ")).to_vec(),
         }
     }
 }
@@ -190,18 +193,19 @@ pub fn traceur_connu(hote: &str) -> Option<&'static TraceurConnu> {
     }
 }
 
+fn entete(liste: &'static str, cle: &str) -> &'static str {
+    liste
+        .lines()
+        .find_map(|ligne| ligne.strip_prefix(cle))
+        .unwrap_or_default()
+}
+
 fn index() -> &'static HashMap<&'static str, TraceurConnu> {
     static INDEX: OnceLock<HashMap<&str, TraceurConnu>> = OnceLock::new();
     INDEX.get_or_init(|| {
         let mut index = HashMap::new();
         for liste in LISTES {
-            let entete = |cle| {
-                liste
-                    .lines()
-                    .find_map(|ligne| ligne.strip_prefix(cle))
-                    .unwrap_or_default()
-            };
-            let (categorie, source) = (entete("! categorie: "), entete("! source: "));
+            let (categorie, source) = (entete(liste, "! categorie: "), entete(liste, "! source: "));
             for domaine in liste.lines().filter_map(domaine_de_regle) {
                 index.entry(domaine).or_insert(TraceurConnu {
                     domaine,

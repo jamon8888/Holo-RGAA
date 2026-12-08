@@ -48,6 +48,12 @@ fn page_sans_traceur_passe() {
     assert_eq!(inventaire.statut, CriterionStatus::Pass);
     assert!(inventaire.requetes_tierces.is_empty());
     assert!(inventaire.empreinte_capture.starts_with("sha256:"));
+    // Sans aucun constat, le verdict dit quelles versions des listes il a consultées.
+    assert_eq!(inventaire.listes.len(), 6);
+    assert!(inventaire
+        .listes
+        .iter()
+        .all(|l| l.starts_with("https://github.com/easylist/easylist/blob/")));
 }
 
 #[test]

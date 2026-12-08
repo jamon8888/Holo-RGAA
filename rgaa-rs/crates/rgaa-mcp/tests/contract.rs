@@ -36,6 +36,7 @@ fn exposes_every_registered_agent_tool() {
         "compte_add_asset",
         "compte_import",
         "compte_brief",
+        "compte_proposer_levier",
     ];
     #[cfg(feature = "dev-explore")]
     expected.insert(0, "explore");

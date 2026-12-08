@@ -68,6 +68,7 @@ pub fn tool_license(tool: &str) -> Option<ToolLicense> {
         | "compte_add_asset"
         | "compte_import"
         | "compte_brief"
+        | "compte_proposer_levier"
         | "initialize"
         | "tools/list" => Exempt,
         // shortcut: unmetered today (its handler never calls `admit`); decide whether it

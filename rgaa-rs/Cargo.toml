@@ -40,6 +40,7 @@ members = [
     "crates/rgaa-brief",
     "crates/rgaa-audit-securite",
     "crates/rgaa-collecteur-domaine",
+    "crates/rgaa-collecteur-depot",
 ]
 
 [workspace.package]

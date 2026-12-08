@@ -1,0 +1,6 @@
+{
+  "name": "boutique",
+  "workspaces": ["packages/*"],
+  "dependencies": { "vue": "^2.6.0", "alias-pad": "npm:left-pad@^1.3.0" },
+  "devDependencies": { "typescript": "~5.4.0" }
+}

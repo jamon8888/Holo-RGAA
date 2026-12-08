@@ -41,6 +41,7 @@ members = [
     "crates/rgaa-audit-securite",
     "crates/rgaa-collecteur-domaine",
     "crates/rgaa-collecteur-depot",
+    "crates/rgaa-connecteurs",
 ]
 
 [workspace.package]

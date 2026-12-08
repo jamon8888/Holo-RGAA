@@ -1,5 +1,6 @@
 mod adapters;
 mod baseline;
+pub mod correctifs;
 mod dedup;
 mod deliverable;
 mod lifecycle;

@@ -1,0 +1,15 @@
+[package]
+name = "rgaa-audit-securite"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Sécurité passive : en-têtes, certificat et versions exposées (F-AUD-3)"
+rust-version.workspace = true
+
+[dependencies]
+rgaa-collecteur-domaine = { path = "../rgaa-collecteur-domaine" }
+rgaa-core = { path = "../rgaa-core" }
+chrono = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+toml = { workspace = true }

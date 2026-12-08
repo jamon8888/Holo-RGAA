@@ -1,0 +1,29 @@
+# Connecteurs sous mandat (PRD Compte F-DIST-5). Adresses et scopes relevés dans
+# la documentation Google le 2026-12-07 (voir `source`).
+schema_version = 1
+
+[oauth]
+autorisation = "https://accounts.google.com/o/oauth2/v2/auth"
+jeton = "https://oauth2.googleapis.com/token"
+revocation = "https://oauth2.googleapis.com/revoke"
+source = "https://developers.google.com/identity/protocols/oauth2/web-server"
+
+[[connecteurs]]
+id = "search-console"
+actif = true
+scopes = ["https://www.googleapis.com/auth/webmasters.readonly"]
+api = "https://www.googleapis.com/webmasters/v3/"
+source = "https://developers.google.com/webmaster-tools/v1/searchanalytics/query"
+
+[[connecteurs]]
+id = "ga4"
+actif = true
+scopes = ["https://www.googleapis.com/auth/analytics.readonly"]
+api = "https://analyticsdata.googleapis.com/v1beta/"
+source = "https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1beta/properties/runReport"
+
+# Aucun CRM cible désigné : désactivé, sans scope ni adresse.
+[[connecteurs]]
+id = "crm-generique"
+actif = false
+source = "docs/wayfinder/research/hc-05-connecteurs.md"

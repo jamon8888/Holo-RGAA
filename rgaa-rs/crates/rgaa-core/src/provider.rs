@@ -166,17 +166,18 @@ pub const FORBIDDEN_AGENT_HOSTS: &[&str] = &[
 /// dot. `None` when the string carries no authority.
 #[must_use]
 pub fn endpoint_host(base_url: &str) -> Option<String> {
-    let after_scheme = base_url
-        .split_once("://")
-        .map_or(base_url, |(_, rest)| rest);
-    let authority = after_scheme.split(['/', '?', '#']).next()?;
-    let hostport = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    let host = if let Some(inside) = hostport.strip_prefix('[') {
-        inside.split_once(']').map_or(hostport, |(h, _)| h)
-    } else {
-        hostport.split_once(':').map_or(hostport, |(h, _)| h)
-    };
-    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    // Same parser as the transports: splitting by hand disagrees with it on `\`,
+    // which moves the real destination. `host:port` without a scheme has no host.
+    let url = reqwest::Url::parse(base_url)
+        .ok()
+        .filter(reqwest::Url::has_host)
+        .or_else(|| reqwest::Url::parse(&format!("http://{base_url}")).ok())?;
+    let host = url
+        .host_str()?
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
     (!host.is_empty()).then_some(host)
 }
 
@@ -193,6 +194,21 @@ pub fn is_agent_publisher_endpoint(base_url: &str) -> bool {
                 .strip_suffix(forbidden)
                 .is_some_and(|prefix| prefix.ends_with('.'))
     })
+}
+
+/// Whether `base_url` points at this machine: `localhost` (and its
+/// subdomains) or a loopback address. A private LAN address is not loopback:
+/// it can be another company's box.
+#[must_use]
+pub fn is_loopback_endpoint(base_url: &str) -> bool {
+    let Some(host) = endpoint_host(base_url) else {
+        return false;
+    };
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// Default request timeout for a hosted API.
@@ -513,7 +529,7 @@ impl LlmSettings {
     ///   [`DEFAULT_MAX_TOKENS`](crate::completion::DEFAULT_MAX_TOKENS)).
     /// - `RGAA_LLM_ENABLE_THINKING` (optional, `true` / `false` / `auto`;
     ///   `auto` switches thinking off on a local runtime and says nothing to
-    ///   a hosted API).
+    ///   a hosted API). `true` / `false` are refused for provider `mistral`.
     /// - `RGAA_LLM_RESPONSE_FORMAT` (optional, `none` / `json_object` /
     ///   `json_schema`; default `none`).
     ///
@@ -711,15 +727,22 @@ impl LlmSettings {
             }
             None => crate::completion::DEFAULT_TEMPERATURE,
         };
-        let max_tokens = match get(&key("MAX_OUTPUT_TOKENS")).or_else(|| get(&key("MAX_TOKENS"))) {
+        // `MAX_OUTPUT_TOKENS` wins; errors must name the one actually read.
+        let output_var = key("MAX_OUTPUT_TOKENS");
+        let max_tokens_var = if get(&output_var).is_some() {
+            output_var
+        } else {
+            key("MAX_TOKENS")
+        };
+        let max_tokens = match get(&max_tokens_var) {
             Some(raw) => {
-                let n = raw.trim().parse::<u32>().map_err(|_| {
-                    config_error(format!("{} is not a whole number", key("MAX_TOKENS")))
-                })?;
+                let n = raw
+                    .trim()
+                    .parse::<u32>()
+                    .map_err(|_| config_error(format!("{max_tokens_var} is not a whole number")))?;
                 if n == 0 {
                     return Err(config_error(format!(
-                        "{} must be greater than 0",
-                        key("MAX_TOKENS")
+                        "{max_tokens_var} must be greater than 0"
                     )));
                 }
                 n
@@ -782,6 +805,14 @@ impl LlmSettings {
                 )))
             }
         };
+        // The Mistral API answers 422 to the thinking keys, on every call.
+        if provider.name == "mistral" && enable_thinking.is_some() && mode.allows_model_calls() {
+            return Err(config_error(format!(
+                "{thinking_var} cannot be set with provider `mistral` (the API rejects the \
+                 thinking keys): unset it or use `auto`, and tune {} instead",
+                key("REASONING_EFFORT")
+            )));
+        }
         let rf_var = key("RESPONSE_FORMAT");
         let response_format = match get(&rf_var) {
             Some(raw) => ResponseFormat::parse(&raw).ok_or_else(|| {
@@ -868,6 +899,29 @@ impl LlmSettings {
         } else {
             hosted_default
         }
+    }
+
+    /// F-AUD-12, NF-1: may the content of an authenticated page go through
+    /// this route? Only a `byok` route to a model on this machine (loopback)
+    /// qualifies. `managed` is the instance gateway, so it is refused
+    /// whatever its URL; a provider preset counts for nothing, since
+    /// `RGAA_LLM_BASE_URL` can point a "local" preset anywhere.
+    ///
+    /// # Errors
+    /// [`RgaaError::Llm`] with code `AUTHENTICATED_PAGE_EXTERNAL_API`.
+    pub fn ensure_accepts_authenticated_page(&self) -> Result<(), RgaaError> {
+        let raison = match self.mode {
+            LlmMode::Byok if is_loopback_endpoint(&self.base_url) => return Ok(()),
+            LlmMode::Byok => format!("l'endpoint {} n'est pas sur ce poste", self.base_url),
+            LlmMode::Managed => "le mode managed passe par la passerelle de l'instance".to_string(),
+            LlmMode::Off => "le mode off n'autorise aucun appel modèle".to_string(),
+        };
+        Err(RgaaError::Llm {
+            message: format!(
+                "page authentifiée refusée (F-AUD-12, NF-1) : {raison} ; seul un modèle local en mode byok la reçoit"
+            ),
+            code: Some("AUTHENTICATED_PAGE_EXTERNAL_API".to_string()),
+        })
     }
 
     /// `None` when the provider needs no key, so a transport can skip the
@@ -973,6 +1027,51 @@ mod tests {
         ]))
         .unwrap_err();
         assert!(err.to_string().contains("cannot both be set"));
+    }
+
+    #[test]
+    fn mistral_refuses_the_thinking_flag_and_names_it() {
+        for (prefix, flag) in [("", "true"), ("", "false"), ("FALLBACK_", "false")] {
+            let thinking = format!("RGAA_LLM_{prefix}ENABLE_THINKING");
+            let vars = |k: &str| {
+                if k == format!("RGAA_LLM_{prefix}PROVIDER") {
+                    Some("mistral".to_string())
+                } else if k == format!("RGAA_LLM_{prefix}API_KEY") {
+                    Some("k".to_string())
+                } else if k == thinking {
+                    Some(flag.to_string())
+                } else if k == "RGAA_LLM_MODE" {
+                    // A fallback route alone resolves to `off`.
+                    Some("byok".to_string())
+                } else {
+                    None
+                }
+            };
+            let err = LlmSettings::from_env_prefixed(prefix, &vars).unwrap_err();
+            assert!(err.to_string().contains(&thinking), "{err}");
+        }
+        let auto = LlmSettings::from_env_with(env(&[
+            ("RGAA_LLM_PROVIDER", "mistral"),
+            ("MISTRAL_API_KEY", "k"),
+            ("RGAA_LLM_ENABLE_THINKING", "auto"),
+        ]))
+        .unwrap();
+        assert_eq!(auto.params.enable_thinking, None);
+    }
+
+    #[test]
+    fn a_bad_output_budget_names_the_variable_that_was_read() {
+        for name in ["RGAA_LLM_MAX_OUTPUT_TOKENS", "RGAA_LLM_MAX_TOKENS"] {
+            for bad in ["0", "lots"] {
+                let err = LlmSettings::from_env_with(env(&[
+                    ("RGAA_LLM_PROVIDER", "mistral"),
+                    ("MISTRAL_API_KEY", "k"),
+                    (name, bad),
+                ]))
+                .unwrap_err();
+                assert!(err.to_string().contains(name), "{name}={bad}: {err}");
+            }
+        }
     }
 
     #[test]
@@ -1690,6 +1789,22 @@ mod tests {
             assert_eq!(s.base_url, url, "{url} was refused in Souverain mode");
             assert_eq!(s.mode, LlmMode::Byok);
         }
+    }
+
+    #[test]
+    fn endpoint_host_follows_the_transport_parser() {
+        for (url, host) in [
+            (r"http://external.example\@localhost/v1", "external.example"),
+            (r"https:\\api.anthropic.com/v1", "api.anthropic.com"),
+            ("localhost:11434/v1", "localhost"),
+            ("http://user@[::1]:8000/v1", "::1"),
+            ("https://API.Example.com./v1", "api.example.com"),
+        ] {
+            assert_eq!(endpoint_host(url).as_deref(), Some(host), "{url}");
+        }
+        assert!(!is_loopback_endpoint(
+            r"http://external.example\@localhost/v1"
+        ));
     }
 
     #[test]

@@ -24,8 +24,10 @@ RGAA_LLM_TIMEOUT_SECS=240
 ```
 
 `medium` est accepté par Mistral Large 4 (`low`, `medium` ou `high`); `none`
-n'est pas valide. Le raisonnement compte dans le budget de sortie et augmente
-la durée des lots. Ces réglages préservent une marge pour le verdict et sa
+n'est pas valide. Ne pas définir `RGAA_LLM_ENABLE_THINKING` (ou le laisser à
+`auto`) : avec le fournisseur `mistral`, `true` et `false` sont refusés au
+démarrage, car l'API rejette ces clés. Le raisonnement compte dans le budget
+de sortie et augmente la durée des lots. Ces réglages préservent une marge pour le verdict et sa
 justification; ils ne garantissent pas le résultat d'un audit sur un autre
 site ou avec un autre débit fournisseur. La variable de clé API n'est pas
 incluse ici : la fournir localement, sans la commiter.

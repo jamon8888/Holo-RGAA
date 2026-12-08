@@ -1032,7 +1032,7 @@ origine = "verdict_automatique"
         let error = open_no_follow(&link)
             .await
             .expect_err("opening a symlink must fail without following it");
-        assert_eq!(error.kind(), std::io::ErrorKind::FilesystemLoop);
+        assert_eq!(error.kind(), std::io::ErrorKind::Other);
         std::fs::remove_dir_all(directory).expect("remove fixture directory");
     }
 

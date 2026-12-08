@@ -1,0 +1,26 @@
+{
+  "nom": "Modifier son adresse de livraison",
+  "authentifie": true,
+  "etapes": [
+    {
+      "url": "https://exemple.fr/connexion",
+      "titre": "Connexion",
+      "formulaires": [{ "champs": 2, "obligatoires": 2 }],
+      "sorties": ["https://exemple.fr/compte"]
+    },
+    {
+      "url": "https://exemple.fr/compte",
+      "titre": "Mon compte",
+      "sorties": ["https://exemple.fr/compte/adresses", "https://exemple.fr/deconnexion"]
+    },
+    {
+      "url": "https://exemple.fr/compte/adresses",
+      "titre": "Mes adresses",
+      "formulaires": [{ "champs": 8, "obligatoires": 6 }]
+    },
+    {
+      "url": "https://exemple.fr/compte/adresses/enregistree",
+      "titre": "Adresse enregistrée"
+    }
+  ]
+}

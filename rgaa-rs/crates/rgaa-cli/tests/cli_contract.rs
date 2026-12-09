@@ -77,6 +77,8 @@ fn report_renders_each_format_without_failing() {
                 ..common()
             },
             input: bundle_path.clone(),
+            marque: None,
+            pdf: None,
         };
         assert_eq!(
             report::run(args).unwrap(),
@@ -93,6 +95,8 @@ fn report_rejects_invalid_bundle_as_invalid_input() {
     let args = ReportArgs {
         common: common(),
         input: path,
+        marque: None,
+        pdf: None,
     };
     let error = report::run(args).expect_err("invalid bundle");
     assert_eq!(error.exit_code(), 2);
@@ -103,6 +107,8 @@ fn report_missing_file_is_execution_error() {
     let args = ReportArgs {
         common: common(),
         input: PathBuf::from("/nonexistent/bundle.json"),
+        marque: None,
+        pdf: None,
     };
     let error = report::run(args).expect_err("missing file");
     assert_eq!(error.exit_code(), 3);

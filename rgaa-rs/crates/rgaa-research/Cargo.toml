@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 rgaa-opportunites = { path = "../rgaa-opportunites" }
+<<<<<<< HEAD
 schemars = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
@@ -16,3 +17,10 @@ thiserror = { workspace = true }
 rgaa-brief = { path = "../rgaa-brief" }
 chrono = { workspace = true }
 serde_json = { workspace = true }
+=======
+rgaa-brief = { path = "../rgaa-brief" }
+chrono = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+>>>>>>> 34599868 (feat(research): noyau Auto Research — plan, co-rank et constats (F-AR))

@@ -87,9 +87,13 @@ pub fn clusteriser(observations: &[Observation], regles: &ReglesClustering) -> V
             } else {
                 communs as f64 / union as f64
             };
+<<<<<<< HEAD
             // Minor 3: require at least one shared URL before applying thresholds
             if communs > 0 && (communs >= regles.min_urls_communes || jaccard >= regles.jaccard_min)
             {
+=======
+            if communs >= regles.min_urls_communes || jaccard >= regles.jaccard_min {
+>>>>>>> 34599868 (feat(research): noyau Auto Research — plan, co-rank et constats (F-AR))
                 unir(&mut parent, i, j);
             }
         }
@@ -119,6 +123,7 @@ pub fn clusteriser(observations: &[Observation], regles: &ReglesClustering) -> V
                 .fold(obs[indices[0]].pages.clone(), |commun, i| {
                     commun.intersection(&obs[*i].pages).cloned().collect()
                 });
+<<<<<<< HEAD
             // Major 1: empty intersection does NOT mean unobserved.
             // - If ALL members have empty pages → NouvellePage (gap).
             // - If some have pages but intersection is empty → Consolidation (divergent pages).
@@ -128,6 +133,11 @@ pub fn clusteriser(observations: &[Observation], regles: &ReglesClustering) -> V
             let cible = if all_empty {
                 Cible::NouvellePage
             } else if any_multi || pages_communes.is_empty() {
+=======
+            let cible = if pages_communes.is_empty() {
+                Cible::NouvellePage
+            } else if indices.iter().any(|i| obs[*i].pages.len() > 1) {
+>>>>>>> 34599868 (feat(research): noyau Auto Research — plan, co-rank et constats (F-AR))
                 Cible::Consolidation
             } else {
                 Cible::MajPage
@@ -187,6 +197,7 @@ mod tests {
     }
 
     #[test]
+<<<<<<< HEAD
     fn chaine_sans_page_commune_n_est_pas_un_gap() {
         // a-b et b-c sont liées (Jaccard 1/3), a et c ne partagent rien.
         let observations = vec![
@@ -201,6 +212,8 @@ mod tests {
     }
 
     #[test]
+=======
+>>>>>>> 34599868 (feat(research): noyau Auto Research — plan, co-rank et constats (F-AR))
     fn seuil_configurable_sans_surprise() {
         let observations = vec![obs("a", &["/1", "/2"], 10), obs("b", &["/1", "/3"], 9)];
         assert_eq!(

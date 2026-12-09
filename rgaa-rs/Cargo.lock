@@ -9010,7 +9010,10 @@ dependencies = [
  "chrono",
  "rgaa-brief",
  "rgaa-opportunites",
+<<<<<<< HEAD
  "schemars 1.2.3",
+=======
+>>>>>>> 34599868 (feat(research): noyau Auto Research — plan, co-rank et constats (F-AR))
  "serde",
  "serde_json",
  "thiserror 2.0.21",

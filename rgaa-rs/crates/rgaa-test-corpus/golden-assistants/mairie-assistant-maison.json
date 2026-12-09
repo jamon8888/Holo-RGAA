@@ -1,0 +1,6 @@
+{
+  "url": "https://mairie-maison.example/",
+  "html": "<!doctype html><html lang=\"fr\"><body><main><h1>Mairie</h1></main><div id=\"chatbot-widget\"><p>Vous parlez à une intelligence artificielle.</p></div><script src=\"/static/chatbot.js\"></script></body></html>",
+  "requetes": ["https://mairie-maison.example/static/chatbot.js"],
+  "attendu": { "assistant": true, "prestataire": null, "role": "fournisseur_probable", "mention": true, "iframe_sans_titre": false }
+}

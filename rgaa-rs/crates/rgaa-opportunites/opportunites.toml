@@ -1,0 +1,34 @@
+# Règles réelles du moteur (F-OPP-1), sans prix ni appel LLM.
+schema_version = 1
+
+[[regles]]
+id = "delivrabilite-spf"
+controles_rgaa = ["deliv.spf.present"]
+offre_id = "delivrabilite"
+levier_id = "expediteurs-email-2024"
+origine = "verdict_automatique"
+pourquoi_maintenant = "La collecte montre un contrôle d'authentification de l'expéditeur à examiner."
+
+[[regles]]
+id = "securite-hsts"
+controles_rgaa = ["secu.hsts"]
+offre_id = "maintenance-prouvee"
+levier_id = "cra-2024-2847"
+origine = "verdict_automatique"
+pourquoi_maintenant = "La capture montre un contrôle de sécurité passive à examiner."
+
+[[regles]]
+id = "traceurs-avant-consentement"
+controles_rgaa = ["traceurs.avant-consentement"]
+offre_id = "mesure-consentement"
+levier_id = "eaa-2019-882"
+origine = "decision_revue"
+pourquoi_maintenant = "La preuve réseau permet de préparer une revue du parcours de consentement."
+
+[[regles]]
+id = "inventaire-depot"
+controles_rgaa = ["depot.inventaire"]
+offre_id = "maintenance-prouvee"
+levier_id = "nis2-2022-2555"
+origine = "decision_revue"
+pourquoi_maintenant = "L'inventaire du dépôt fournit le point de départ d'une revue de maintenance."

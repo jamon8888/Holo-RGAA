@@ -1,0 +1,10 @@
+# Contrôles du domaine « Obsolescence » (F-AUD-4), déclarés en données (F-REF-1).
+# Niveau Automatique : la date de fin vient d'une ligne sourcée de `data/fins-de-vie.toml`,
+# jamais d'une estimation. Ce qui n'y figure pas reste « à revoir ».
+schema_version = 1
+
+[[controles]]
+id = "obso.fin-de-vie"
+regle = "fin-de-vie"
+source = "data/fins-de-vie.toml (endoflife.date, https://endoflife.date/docs/api/) ; composants lus par rgaa-collecteur-domaine::DetecteurStack (F-CAR-3)"
+automatisation = "automatique"

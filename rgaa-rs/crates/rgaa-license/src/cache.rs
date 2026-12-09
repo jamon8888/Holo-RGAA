@@ -89,7 +89,7 @@ impl LicenseCache {
     }
 }
 
-fn load_toml<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, LicenseError> {
+pub(crate) fn load_toml<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, LicenseError> {
     let text = match fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -103,7 +103,7 @@ fn load_toml<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, LicenseError
 
 /// Atomic write: a sibling temp file, created `0600` on unix (the token is a
 /// credential), then renamed over the target.
-fn store_toml<T: Serialize>(path: &Path, value: &T) -> Result<(), LicenseError> {
+pub(crate) fn store_toml<T: Serialize>(path: &Path, value: &T) -> Result<(), LicenseError> {
     let err = |e: &dyn std::fmt::Display| LicenseError::Cache(format!("{}: {e}", path.display()));
     let text = toml::to_string(value).map_err(|e| err(&e))?;
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {

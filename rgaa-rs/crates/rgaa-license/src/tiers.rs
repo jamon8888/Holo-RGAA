@@ -25,15 +25,19 @@ pub enum Feature {
     Remediation,
     Igt,
     Batch,
+    /// Auto Research (D16) : activation du domaine `seo`, jamais vendue au
+    /// palier gratuit (D12).
+    Research,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 5] = [
+    pub const ALL: [Feature; 6] = [
         Feature::StaticLint,
         Feature::FullAudit,
         Feature::Remediation,
         Feature::Igt,
         Feature::Batch,
+        Feature::Research,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -43,6 +47,7 @@ impl Feature {
             Feature::Remediation => "remediation",
             Feature::Igt => "igt",
             Feature::Batch => "batch",
+            Feature::Research => "research",
         }
     }
 
@@ -50,9 +55,11 @@ impl Feature {
     pub fn minimum_tier(self) -> Tier {
         match self {
             Feature::StaticLint => Tier::Free,
-            Feature::FullAudit | Feature::Remediation | Feature::Igt | Feature::Batch => {
-                Tier::Professional
-            }
+            Feature::FullAudit
+            | Feature::Remediation
+            | Feature::Igt
+            | Feature::Batch
+            | Feature::Research => Tier::Professional,
         }
     }
 }
@@ -110,16 +117,19 @@ mod tests {
             (Free, Remediation, false),
             (Free, Igt, false),
             (Free, Batch, false),
+            (Free, Research, false),
             (Professional, StaticLint, true),
             (Professional, FullAudit, true),
             (Professional, Remediation, true),
             (Professional, Igt, true),
             (Professional, Batch, true),
+            (Professional, Research, true),
             (Team, StaticLint, true),
             (Team, FullAudit, true),
             (Team, Remediation, true),
             (Team, Igt, true),
             (Team, Batch, true),
+            (Team, Research, true),
         ];
         assert_eq!(expected.len(), Tier::ALL.len() * Feature::ALL.len());
         for &(tier, feature, allowed) in expected {

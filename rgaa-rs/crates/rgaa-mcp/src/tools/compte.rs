@@ -1,4 +1,7 @@
 use crate::server::McpFailure;
+use chrono::Utc;
+use rgaa_connecteurs::{Periode, LIGNES_PAR_PAGE_MAX};
+use rgaa_research::{estimer, Estimation, EtatPlan, PlanRecherche};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, path::Path};
@@ -130,6 +133,113 @@ pub(crate) async fn compte_proposer_levier(
             McpFailure::unsupported("no lever registry configured; set RGAA_COMPTE_LEVIERS")
         })?;
     deposer_proposition(input, &registre).await
+}
+
+/// Proposition de plan Auto Research (F-AR-1, décisions D7/D8/D16).
+///
+/// `deny_unknown_fields` refuse tout champ prix, statut ou validation fourni
+/// par l'appelant (leçon B9/#613) : le prix vient de la configuration de
+/// l'instance et l'approbation reste un acte humain hors bande (R10).
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CompteProposerRechercheInput {
+    pub compte_id: String,
+    pub description: String,
+    pub marche: String,
+    pub langue: String,
+    #[serde(default)]
+    pub concurrents: Vec<String>,
+    #[serde(default)]
+    pub seeds: Vec<String>,
+    /// Pages à auditer, bornées pour éviter un plan démesuré.
+    pub pages: u32,
+    /// Requêtes à collecter, bornées de la même façon.
+    pub requetes: u32,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CompteProposerRechercheResponse {
+    pub plan_id: String,
+    pub etat: EtatPlan,
+    pub estimation: Estimation,
+    pub periode_debut: String,
+    pub periode_fin: String,
+    /// Toujours `false` ici : la persistance arrive avec le contrat #622.
+    pub stored: bool,
+    /// Pourquoi l'identifiant n'est pas encore relisible (NF-U3).
+    pub raison: String,
+}
+
+pub(crate) async fn compte_proposer_recherche(
+    input: CompteProposerRechercheInput,
+) -> Result<CompteProposerRechercheResponse, McpFailure> {
+    let cout_par_page = std::env::var("RGAA_RESEARCH_COUT_PAR_PAGE")
+        .ok()
+        .filter(|valeur| !valeur.trim().is_empty())
+        .ok_or_else(|| {
+            McpFailure::unsupported(
+                "research cost per page is not configured; set RGAA_RESEARCH_COUT_PAR_PAGE from the instance configuration",
+            )
+        })?
+        .parse::<f64>()
+        .map_err(|_| McpFailure::invalid("invalid research cost per page"))?;
+    proposer_recherche(input, cout_par_page)
+}
+
+fn proposer_recherche(
+    input: CompteProposerRechercheInput,
+    cout_par_page: f64,
+) -> Result<CompteProposerRechercheResponse, McpFailure> {
+    let invalide = |message: &str| McpFailure::invalid(message);
+    if input.compte_id.trim().is_empty() || input.compte_id.chars().count() > 128 {
+        return Err(invalide("invalid account identifier"));
+    }
+    if input.description.trim().is_empty() || input.description.chars().count() > 4096 {
+        return Err(invalide("invalid site description"));
+    }
+    if input.marche.trim().is_empty() || input.langue.trim().is_empty() {
+        return Err(invalide("market and language are required"));
+    }
+    if input.concurrents.len() > 50 || input.seeds.len() > 200 {
+        return Err(invalide("too many competitors or seeds"));
+    }
+    if input.pages > 100_000 || input.requetes > 1_000_000 {
+        return Err(invalide("research limits exceeded"));
+    }
+    if !cout_par_page.is_finite() || cout_par_page < 0.0 {
+        return Err(invalide("invalid research cost per page"));
+    }
+
+    let periode = Periode::courante(Utc::now().date_naive());
+    let plan = PlanRecherche {
+        id: format!(
+            "plan-{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ),
+        compte: input.compte_id,
+        description: input.description,
+        marche: input.marche,
+        langue: input.langue,
+        concurrents: input.concurrents,
+        seeds: input.seeds,
+        etat: EtatPlan::Estimated,
+    };
+    let estimation = estimer(
+        input.pages,
+        input.requetes,
+        cout_par_page,
+        LIGNES_PAR_PAGE_MAX,
+    );
+    Ok(CompteProposerRechercheResponse {
+        plan_id: plan.id,
+        etat: plan.etat,
+        estimation,
+        periode_debut: periode.debut.to_string(),
+        periode_fin: periode.fin.to_string(),
+        stored: false,
+        raison: "plan non persisté : contrat de stockage #622 et approbation #573 non encore disponibles"
+            .into(),
+    })
 }
 
 /// Writes a pending proposal next to the registry. Never writes the registry:
@@ -696,6 +806,50 @@ pub(crate) fn validate_account_id(value: &str) -> Result<(), McpFailure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn recherche_input() -> CompteProposerRechercheInput {
+        serde_json::from_value(serde_json::json!({
+            "compte_id": "compte-1",
+            "description": "Boutique de livres audio",
+            "marche": "FR",
+            "langue": "fr",
+            "concurrents": ["https://concurrent.example/"],
+            "seeds": ["livre audio"],
+            "pages": 10,
+            "requetes": 60000,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn proposition_recherche_refuse_prix_statut_et_validation() {
+        for champ in ["prix", "cout_par_page", "statut", "validation", "approuve"] {
+            let mut valeur = serde_json::to_value(recherche_input()).unwrap();
+            valeur
+                .as_object_mut()
+                .unwrap()
+                .insert(champ.into(), serde_json::json!(1));
+            assert!(
+                serde_json::from_value::<CompteProposerRechercheInput>(valeur).is_err(),
+                "{champ} doit être refusé"
+            );
+        }
+    }
+
+    #[test]
+    fn proposition_recherche_est_estimee_non_persistee_et_sans_approbation() {
+        let reponse = proposer_recherche(recherche_input(), 0.13).unwrap();
+        assert!(reponse.plan_id.starts_with("plan-"));
+        assert_eq!(reponse.etat, EtatPlan::Estimated);
+        assert_eq!(reponse.estimation.cout_estime, 1.3);
+        assert_eq!(reponse.estimation.appels_gsc, 3);
+        assert!(!reponse.stored);
+        assert!(reponse.raison.contains("#622"));
+        let fin = chrono::NaiveDate::parse_from_str(&reponse.periode_fin, "%Y-%m-%d").unwrap();
+        assert_eq!(fin, Utc::now().date_naive() - chrono::Duration::days(3));
+        assert!(reponse.etat.avancer(EtatPlan::Approved).is_err());
+        assert!(proposer_recherche(recherche_input(), -1.0).is_err());
+    }
 
     // Comparer les valeurs ne suffit pas : 0x20000 est juste sur x86_64 (la CI) et faux
     // sur aarch64. On vérifie la source, sans les blancs pour ignorer la mise en forme ;

@@ -152,11 +152,11 @@ jobs:
           # and it deserves the message, not a bare exit 1.
           # `explore` is dev-only (feature `dev-explore`, off by default) and
           # never appears in the published TypeScript types; ignore it here.
-          registered=$(grep -oE 'name = "[a-z_]+"' \
+          registered=$(grep -oE 'name = "[a-z0-9_.-]+"' \
               rgaa-rs/crates/rgaa-mcp/src/server.rs \
             | sed 's/name = "//; s/"//' | sort -u \
             | sed '/^explore$/d' || true)
-          declared=$(grep -oE '^  \| "[a-z_]+"' types/src/tools.d.ts \
+          declared=$(grep -oE '^  \| "[a-z0-9_.-]+"' types/src/tools.d.ts \
             | sed 's/^  | "//; s/"//' | sort -u || true)
           if [ -z "$registered" ] || [ -z "$declared" ]; then
             echo "::error::could not read one of the two tool lists (parser drift?)"

@@ -8450,6 +8450,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rgaa-audit-design-system"
+version = "0.1.0"
+dependencies = [
+ "rgaa-analysis",
+ "rgaa-core",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "rgaa-audit-obsolescence"
 version = "0.1.0"
 dependencies = [
@@ -8461,6 +8472,17 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
+name = "rgaa-audit-performance"
+version = "0.1.0"
+dependencies = [
+ "rgaa-core",
+ "rgaa-obscura",
+ "serde",
+ "serde_json",
  "toml",
 ]
 

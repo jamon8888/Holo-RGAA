@@ -1,0 +1,11 @@
+[Unit]
+Description=Timer mensuel de veille Holo Compte
+
+[Timer]
+OnCalendar=*-*-01 03:00:00 UTC
+Persistent=true
+RandomizedDelaySec=1h
+Unit=veille-agence.service
+
+[Install]
+WantedBy=timers.target

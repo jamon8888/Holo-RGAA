@@ -12,6 +12,9 @@ use std::sync::{Arc, RwLock};
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{json, Value};
 
+use crate::accounts::{
+    FollowedAccount, FollowedAccounts, DEFAULT_FOLLOWED_ACCOUNTS_CAP, FOLLOWED_FILE,
+};
 use crate::cache::{LicenseCache, LicenseFile, LICENSE_FILE, LICENSE_KEY_ENV, USAGE_FILE};
 use crate::clock::{Clock, SystemClock};
 use crate::error::LicenseError;
@@ -105,6 +108,9 @@ pub struct GateConfig {
     /// calls, so only the instance-paid paths (managed gateway, hosted
     /// servers) stay behind Professional.
     pub byok_audit: bool,
+    /// Followed client accounts per calendar month included in the plan
+    /// (O-7); beyond it they are counted as resold watch, never refused.
+    pub followed_accounts_cap: u32,
 }
 
 impl Default for GateConfig {
@@ -115,6 +121,7 @@ impl Default for GateConfig {
             enforce_quota: true,
             upgrade_url: None,
             byok_audit: false,
+            followed_accounts_cap: DEFAULT_FOLLOWED_ACCOUNTS_CAP,
         }
     }
 }
@@ -148,6 +155,7 @@ pub struct LicenseGate {
     clock: Arc<dyn Clock>,
     config: GateConfig,
     reporter: Option<UsageReporter>,
+    followed: FollowedAccounts,
 }
 
 impl LicenseGate {
@@ -165,6 +173,7 @@ impl LicenseGate {
             clock,
             config,
             reporter: None,
+            followed: FollowedAccounts::in_memory(),
         }
     }
 
@@ -227,7 +236,10 @@ impl LicenseGate {
             Ok(v) => (v, None),
             Err(e) => (LicenseVerifier::new(vec![]), Some(e)),
         };
-        let gate = Self::new(verifier, Arc::new(counter), clock, config);
+        let mut gate = Self::new(verifier, Arc::new(counter), clock, config);
+        if let Some(d) = &dir {
+            gate.followed = FollowedAccounts::persistent(d.join(FOLLOWED_FILE));
+        }
 
         // Trimmed, as the verifier does, so whitespace cannot mint a fresh baseline.
         let env_token = std::env::var(LICENSE_KEY_ENV)
@@ -407,6 +419,20 @@ impl LicenseGate {
             Ok(decision) => decision,
             Err(e) => std::panic::resume_unwind(e.into_panic()),
         }
+    }
+
+    /// Whether the MCP tool group `group` may be used now. A group without a
+    /// [`Feature`] is refused; so is every group under an invalid licence.
+    pub fn is_group_enabled(&self, group: &str) -> bool {
+        Feature::from_group(group).is_some_and(|f| self.check(f, 0).is_ok())
+    }
+
+    /// Records a pass on a client account in the current calendar month (O-7).
+    /// Beyond the cap the account is counted as resold watch and still served:
+    /// this never refuses. An `Err` means only that the count was not saved.
+    pub fn track_followed_account(&self, account: &str) -> Result<FollowedAccount, LicenseError> {
+        self.followed
+            .track(account, self.config.followed_accounts_cap, self.clock.now())
     }
 
     /// The decision. `cost == 0` checks access without metering (status

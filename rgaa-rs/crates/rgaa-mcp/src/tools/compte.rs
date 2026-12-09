@@ -159,8 +159,10 @@ pub(crate) async fn compte_demander_validation(
     let id = format!(
         "{}-{}",
         input.compte_id,
-        rgaa_remediation::deliverable_hash(input.empreinte.as_bytes())
-            .trim_start_matches("rgaa-deliverable-v1-")
+        rgaa_remediation::deliverable_hash(
+            format!("{}\0{}", input.cible, input.empreinte).as_bytes()
+        )
+        .trim_start_matches("rgaa-deliverable-v1-")
     );
     let request = serde_json::json!({"demande_id": id, "compte_id": input.compte_id, "cible": input.cible, "empreinte": input.empreinte, "motif": input.motif, "statut": "en_attente"});
     tokio::fs::create_dir_all(&path)
@@ -755,6 +757,29 @@ pub(crate) fn validate_account_id(value: &str) -> Result<(), McpFailure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn validation_requests_for_distinct_targets_do_not_overwrite_each_other() {
+        let directory = tempfile::tempdir().expect("spool");
+        std::env::set_var("RGAA_COMPTE_VALIDATIONS", directory.path());
+        let request = |cible: &str| CompteDemanderValidationInput {
+            compte_id: "00000000-0000-0000-0000-000000000001".into(),
+            cible: cible.into(),
+            empreinte: "sha256:abc".into(),
+            motif: "relecture".into(),
+        };
+        let a = compte_demander_validation(request("livrable-a"))
+            .await
+            .expect("a");
+        let b = compte_demander_validation(request("livrable-b"))
+            .await
+            .expect("b");
+        assert_ne!(a.demande_id, b.demande_id);
+        assert_eq!(
+            std::fs::read_dir(directory.path()).expect("spool").count(),
+            2
+        );
+    }
 
     // Comparer les valeurs ne suffit pas : 0x20000 est juste sur x86_64 (la CI) et faux
     // sur aarch64. On vérifie la source, sans les blancs pour ignorer la mise en forme ;

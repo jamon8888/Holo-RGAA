@@ -75,7 +75,8 @@ pub async fn submit(
         evidence_digest: input.fingerprint.filter(|v| !v.trim().is_empty()),
         control_version: input.control_version.filter(|v| !v.trim().is_empty()),
         signature: None,
-        business_impact: input.impact,
+        // L'impact métier ne vaut que pour un contrôle ; le formulaire l'envoie toujours.
+        business_impact: input.impact.filter(|_| input.target_kind == "control"),
         carried_from: None,
         event: ReviewEvent {
             status: decision_status,

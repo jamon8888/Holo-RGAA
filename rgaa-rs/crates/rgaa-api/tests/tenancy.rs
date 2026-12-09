@@ -20,8 +20,8 @@ use rgaa_api::routes::{
     admin_auth, audit_auth, ApiKeyValidator, AuthContext, ADMIN_SCOPE, AUDIT_SCOPE, COMPTE_SCOPE,
 };
 use rgaa_api::{build_app_with_api_keys, AppState};
-use rgaa_core::{AuditBundle, AuditConfig, AuditResult, CrawlConfig};
 use rgaa_core::ReviewDecision;
+use rgaa_core::{AuditBundle, AuditConfig, AuditResult, CrawlConfig};
 use rgaa_license::LicenseGate;
 use rgaa_orchestrator::Orchestrator;
 use rgaa_storage::{AuditSummary, Storage, StorageError};
@@ -679,7 +679,9 @@ async fn review_submission_requires_authentication() {
                 .method(Method::POST)
                 .uri("/review/decisions")
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from("target_kind=deliverable&target_id=brief&decision=approuve&reason=ok"))
+                .body(Body::from(
+                    "target_kind=deliverable&target_id=brief&decision=approuve&reason=ok",
+                ))
                 .expect("request"),
         )
         .await
@@ -708,8 +710,41 @@ async fn review_submission_is_signed_and_persisted_without_four_eyes() {
     let rows = storage.review_decisions.lock().unwrap();
     assert_eq!(rows.len(), 1);
     assert!(rows[0].1.signature.is_some());
-    assert!(rows[0].1.verify_signature(&rgaa_core::ReviewSigningKey::new("test-review-key")));
-    assert!(!serde_json::to_string(&rows[0].1).unwrap().contains("test-review-key"));
+    assert!(rows[0]
+        .1
+        .verify_signature(&rgaa_core::ReviewSigningKey::new("test-review-key")));
+    assert!(!serde_json::to_string(&rows[0].1)
+        .unwrap()
+        .contains("test-review-key"));
+}
+
+#[tokio::test]
+async fn review_impact_is_kept_only_for_control_targets() {
+    std::env::set_var("RGAA_REVIEW_SIGNING_KEY", "test-review-key");
+    let storage = Arc::new(TenantStorage::default());
+    for kind in ["deliverable", "control"] {
+        let body =
+            format!("target_kind={kind}&target_id=t&decision=conforme&impact=majeur&reason=ok");
+        let response = app_with_storage(storage.clone())
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/review/decisions")
+                    .header(header::AUTHORIZATION, "Bearer key-a")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(body))
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::CREATED);
+    }
+    let rows = storage.review_decisions.lock().unwrap();
+    assert_eq!(rows[0].1.business_impact, None);
+    assert_eq!(
+        rows[1].1.business_impact,
+        Some(rgaa_core::BusinessImpact::Majeur)
+    );
 }
 
 #[tokio::test]

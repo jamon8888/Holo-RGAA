@@ -120,6 +120,7 @@ async fn tools_list_returns_every_registered_tool() {
             "compte_add_asset",
             "compte_brief",
             "compte_create",
+            "compte_demander_validation",
             "compte_get",
             "compte_import",
             "compte_list",
@@ -198,6 +199,26 @@ async fn compte_tool_is_dispatched_over_http_and_rejects_unknown_input() {
     assert!(
         resp["error"].is_object(),
         "unknown field must fail before network access: {resp}"
+    );
+}
+
+#[tokio::test]
+async fn compte_demander_validation_is_dispatched_over_http() {
+    let (addr, _h) = spawn(Duration::ZERO).await;
+    let resp = rpc(
+        addr,
+        serde_json::json!({
+            "jsonrpc":"2.0","id":10,"method":"tools/call",
+            "params":{"name":"compte_demander_validation","arguments":{
+                "compte_id":"pas-un-uuid","cible":"c","empreinte":"e","motif":"m"
+            }}
+        }),
+    )
+    .await;
+    let message = resp["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        resp["error"].is_object() && !message.contains("unknown tool"),
+        "must reach the handler and fail on the account id: {resp}"
     );
 }
 

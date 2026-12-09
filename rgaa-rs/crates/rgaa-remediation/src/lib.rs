@@ -135,6 +135,31 @@ mod contract_tests {
     }
 
     #[test]
+    fn applying_a_correction_rechecks_approval() {
+        let mut lifecycle = FindingLifecycle::new("f-1");
+        lifecycle
+            .transition(FindingState::Triaged, "auditor", "reviewed")
+            .expect("triaged");
+        lifecycle
+            .transition(FindingState::FixProposed, "auditor", "proposal")
+            .expect("proposed");
+        lifecycle
+            .transition(FindingState::AwaitingApproval, "auditor", "awaiting")
+            .expect("awaiting");
+        let mut proposal = sample_proposal();
+        let key = ApprovalKey::new(b"reviewer-key-0123456789abcdef".to_vec());
+        assert!(lifecycle
+            .apply_approved(&proposal, &key, "reviewer")
+            .is_err());
+        let token = proposal.approval_token(&key);
+        proposal.approve("reviewer", &token, &key).expect("approve");
+        lifecycle
+            .apply_approved(&proposal, &key, "reviewer")
+            .expect("apply");
+        assert_eq!(lifecycle.state, FindingState::Applied);
+    }
+
+    #[test]
     fn batch_preserves_independent_success_and_error_correlations() {
         let policy = RemediationPolicy::default();
         let results = remediate(

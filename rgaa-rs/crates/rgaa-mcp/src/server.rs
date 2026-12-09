@@ -1361,7 +1361,7 @@ pub struct ToolServer {
 
 impl ToolServer {
     #[cfg(not(feature = "dev-explore"))]
-    pub const fn tool_names() -> [&'static str; 20] {
+    pub const fn tool_names() -> [&'static str; 21] {
         [
             "analyze",
             "remediate",
@@ -1383,11 +1383,12 @@ impl ToolServer {
             "compte_import",
             "compte_brief",
             "compte_proposer_levier",
+            "compte_demander_validation",
         ]
     }
 
     #[cfg(feature = "dev-explore")]
-    pub const fn tool_names() -> [&'static str; 21] {
+    pub const fn tool_names() -> [&'static str; 22] {
         [
             "explore",
             "analyze",
@@ -1410,6 +1411,7 @@ impl ToolServer {
             "compte_import",
             "compte_brief",
             "compte_proposer_levier",
+            "compte_demander_validation",
         ]
     }
 
@@ -1606,6 +1608,10 @@ macro_rules! tool_router_impl {
                 #[tool(name = "compte_proposer_levier", description = "Propose adding, changing or removing a regulatory lever, with the consulted page and its date. The proposal stays pending: it never changes the published registry until a human reviewer approves it outside MCP with `rgaa leviers approve`.")]
                 pub async fn compte_proposer_levier(&self, request: rmcp::handler::server::wrapper::Parameters<CompteProposerLevierInput>) -> Result<rmcp::handler::server::wrapper::Json<CompteProposerLevierResponse>, ErrorData> {
                     compte_proposer_levier(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "compte_demander_validation", description = "Create a pending human validation request; this tool never decides, approves, signs or receives a token.")]
+                pub async fn compte_demander_validation(&self, request: rmcp::handler::server::wrapper::Parameters<CompteDemanderValidationInput>) -> Result<rmcp::handler::server::wrapper::Json<CompteDemanderValidationResponse>, ErrorData> {
+                    compte_demander_validation(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
                 #[tool(
                     name = "analyze",

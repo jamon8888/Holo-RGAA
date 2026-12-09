@@ -1250,16 +1250,32 @@ origine = "verdict_automatique"
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("local listener");
         let address = listener.local_addr().expect("listener address");
         let server = std::thread::spawn(move || {
-            for (status, body) in [
+            for (path, status, body) in [
                 (
+                    "/v1/comptes/00000000-0000-0000-0000-000000000001",
                     "200 OK",
                     r#"{"nom":"Prospect API","statut":"prospect","mandat_present":true}"#,
                 ),
                 (
+                    "/v1/agence/memoire",
+                    "200 OK",
+                    r#"{"ton":"direct","secteurs":[],"references":[]}"#,
+                ),
+                (
+                    "/v1/comptes/00000000-0000-0000-0000-000000000001",
                     "200 OK",
                     r#"{"nom":"Prospect API","statut":"prospect","mandat_present":false}"#,
                 ),
-                ("404 Not Found", r#"{"message":"secret-key"}"#),
+                (
+                    "/v1/agence/memoire",
+                    "200 OK",
+                    r#"{"ton":"direct","secteurs":[],"references":[]}"#,
+                ),
+                (
+                    "/v1/comptes/00000000-0000-0000-0000-000000000001",
+                    "404 Not Found",
+                    r#"{"message":"secret-key"}"#,
+                ),
             ] {
                 let (mut stream, _) = listener.accept().expect("local client connection");
                 let mut request = Vec::new();
@@ -1272,7 +1288,7 @@ origine = "verdict_automatique"
                     }
                 }
                 let request = String::from_utf8_lossy(&request);
-                assert!(request.starts_with("GET /v1/comptes/00000000-0000-0000-0000-000000000001"));
+                assert!(request.starts_with(&format!("GET {path}")), "{request}");
                 assert!(request
                     .to_ascii_lowercase()
                     .contains("authorization: bearer secret-key"));

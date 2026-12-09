@@ -9,7 +9,7 @@ use axum::{
     error_handling::HandleErrorLayer,
     http::{HeaderName, Method, StatusCode},
     middleware,
-    routing::{get, post, put},
+    routing::{get, post},
     BoxError, Router,
 };
 use std::sync::Arc;

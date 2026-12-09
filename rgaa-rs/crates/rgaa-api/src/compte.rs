@@ -862,7 +862,9 @@ mod tests {
             references: vec!["référence fictive".into()],
         };
         assert!(valid_memoire(&input));
-        assert!(!serde_json::to_string(&input).unwrap_or_default().contains("prix"));
+        assert!(!serde_json::to_string(&input)
+            .unwrap_or_default()
+            .contains("prix"));
         let trop_long = UpdateAgenceMemoire {
             ton: "x".repeat(2_001),
             secteurs: vec![],

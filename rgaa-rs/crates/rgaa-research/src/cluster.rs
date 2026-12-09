@@ -127,9 +127,8 @@ pub fn clusteriser(observations: &[Observation], regles: &ReglesClustering) -> V
             let any_multi = indices.iter().any(|i| obs[*i].pages.len() > 1);
             let cible = if all_empty {
                 Cible::NouvellePage
+            } else if any_multi || pages_communes.is_empty() {                Cible::NouvellePage
             } else if any_multi || pages_communes.is_empty() {
-                Cible::NouvellePage
-            } else if indices.iter().any(|i| obs[*i].pages.len() > 1) {
                 Cible::Consolidation
             } else {
                 Cible::MajPage

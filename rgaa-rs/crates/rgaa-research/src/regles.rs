@@ -130,6 +130,10 @@ pub fn regles_par_defaut(
     let levier_c = esc(cannibalisation.1);
     let offre_g = esc(gap.0);
     let levier_g = esc(gap.1);
+    // Variables used in format! below; false positive unused warning.
+    let _ = (
+        &offre_s, &levier_s, &offre_c, &levier_c, &offre_g, &levier_g,
+    );
     format!(
         "schema_version = 1\n\
          \n[[regles]]\n\

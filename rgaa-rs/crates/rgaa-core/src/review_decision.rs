@@ -110,7 +110,7 @@ impl ReviewDecision {
         let mut mac = Hmac::<Sha256>::new_from_slice(&key.0).expect("HMAC accepts any key length");
         mac.update(b"rgaa-review-v1\0");
         mac.update(&self.signing_payload());
-        self.signature = Some(hex::encode(mac.finalize().into_bytes()));
+        self.signature = Some(hex(mac.finalize().into_bytes()));
         self
     }
 

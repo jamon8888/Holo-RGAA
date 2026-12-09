@@ -647,6 +647,60 @@ async fn borne_de_securite_marque_l_export_tronque() {
     assert!(rapport.tronque);
 }
 
+/// La borne locale est exacte même quand elle ne tombe pas sur une fin de
+/// page : la dernière page est réduite, pas ajoutée en entier.
+#[tokio::test]
+async fn borne_de_securite_exacte_hors_multiple_de_page() {
+    let banc = banc().await;
+    let compte = Uuid::new_v4();
+    autoriser(&banc, compte, "search-console").await;
+    banc.faux.lock().unwrap().pagination = Some(Pagination {
+        pages: 100,
+        par_page: 2,
+    });
+
+    let demande = DemandeRecherche {
+        row_limit: 3,
+        max_lignes: 4,
+        ..demande_recherche()
+    };
+    let rapport = banc
+        .connecteurs
+        .interroger_recherche(compte, &demande)
+        .await
+        .unwrap();
+    assert_eq!(rapport.nombre_lignes, 4);
+    assert_eq!(rapport.nombre_appels, 2);
+    assert!(rapport.tronque);
+}
+
+/// Une page pleine qui atteint le plafond Google de 50 000 lignes ne prouve
+/// pas que l'export est complet : il est déclaré tronqué.
+#[tokio::test]
+async fn plafond_google_atteint_marque_l_export_tronque() {
+    let banc = banc().await;
+    let compte = Uuid::new_v4();
+    autoriser(&banc, compte, "search-console").await;
+    banc.faux.lock().unwrap().pagination = Some(Pagination {
+        pages: 30_000,
+        par_page: 2,
+    });
+
+    let demande = DemandeRecherche {
+        row_limit: 5,
+        start_row: LIGNES_PAR_JOUR_MAX - 3,
+        ..demande_recherche()
+    };
+    let rapport = banc
+        .connecteurs
+        .interroger_recherche(compte, &demande)
+        .await
+        .unwrap();
+    assert_eq!(rapport.nombre_lignes, 3);
+    assert_eq!(rapport.nombre_appels, 1);
+    assert!(rapport.tronque);
+}
+
 #[test]
 fn periodes_finalisees_a_j_moins_trois() {
     let aujourd_hui = NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();

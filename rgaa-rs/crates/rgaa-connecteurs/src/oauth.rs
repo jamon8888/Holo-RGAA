@@ -248,7 +248,20 @@ impl Connecteurs {
         let mut tronque = false;
 
         loop {
-            let (url, corps) = SearchConsole::appel(api, &demande.page(debut as u32))?;
+            // Ne jamais demander plus que ce qui reste permis : ni au-delà de
+            // `max_lignes`, ni au-delà du plafond Google par jour et par type.
+            let demandees = (demande.row_limit as usize)
+                .min(demande.max_lignes as usize - lignes.len())
+                .min((LIGNES_PAR_JOUR_MAX as usize).saturating_sub(debut));
+            if demandees == 0 {
+                tronque = true; // `start_row` déjà au-delà du plafond Google
+                break;
+            }
+            let page_demande = DemandeRecherche {
+                row_limit: demandees as u32,
+                ..demande.page(debut as u32)
+            };
+            let (url, corps) = SearchConsole::appel(api, &page_demande)?;
             let valeur = self.lire_json(url, &corps, &acces).await?;
             appels += 1;
             let page: RapportRecherche =
@@ -262,15 +275,14 @@ impl Connecteurs {
             brutes.extend(lignes_brutes);
             lignes.extend(page.lignes);
 
-            if recues == 0 || recues < demande.row_limit as usize {
-                break; // dernière page : none partielle ou vide
+            if recues < demandees {
+                break; // dernière page : partielle ou vide, l'export est complet
             }
-            if lignes.len() >= demande.max_lignes as usize {
-                tronque = true;
-                break;
-            }
-            debut += demande.row_limit as usize;
-            if debut >= LIGNES_PAR_JOUR_MAX as usize {
+            debut += recues;
+            // Borne locale ou plafond Google atteint avec une page pleine :
+            // d'autres lignes peuvent exister, l'export est déclaré tronqué.
+            if lignes.len() >= demande.max_lignes as usize || debut >= LIGNES_PAR_JOUR_MAX as usize
+            {
                 tronque = true;
                 break;
             }

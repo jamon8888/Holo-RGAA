@@ -117,7 +117,9 @@ pub fn clusteriser(observations: &[Observation], regles: &ReglesClustering) -> V
                 .fold(obs[indices[0]].pages.clone(), |commun, i| {
                     commun.intersection(&obs[*i].pages).cloned().collect()
                 });
-            let cible = if pages_communes.is_empty() {
+            // Une chaîne de requêtes liées deux à deux peut n'avoir aucune page
+            // commune à toutes : seul un cluster sans aucune page est un gap.
+            let cible = if indices.iter().all(|i| obs[*i].pages.is_empty()) {
                 Cible::NouvellePage
             } else if indices.iter().any(|i| obs[*i].pages.len() > 1) {
                 Cible::Consolidation
@@ -176,6 +178,20 @@ mod tests {
             clusters,
             clusteriser(&observations, &ReglesClustering::default())
         );
+    }
+
+    #[test]
+    fn chaine_sans_page_commune_n_est_pas_un_gap() {
+        // a-b et b-c sont liées (Jaccard 1/3), a et c ne partagent rien.
+        let observations = vec![
+            obs("a", &["/1", "/2"], 30),
+            obs("b", &["/2", "/3"], 20),
+            obs("c", &["/3", "/4"], 10),
+        ];
+        let clusters = clusteriser(&observations, &ReglesClustering::default());
+        assert_eq!(clusters.len(), 1);
+        assert!(clusters[0].pages_communes.is_empty());
+        assert_eq!(clusters[0].cible, Cible::Consolidation);
     }
 
     #[test]

@@ -11,7 +11,7 @@ use rgaa_core::{AuditType, CrawlConfig};
 use rgaa_license::LicenseGate;
 use rgaa_orchestrator::Orchestrator;
 
-use crate::groups::{group_of_tool, AllGroups, GroupGate};
+use crate::groups::{group_of_tool, GroupGate, LicenseGroups};
 use crate::license::{denial_error_data_for_tool, tool_license, LicenseOutcome, ToolLicense};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -1488,6 +1488,10 @@ impl ToolServer {
         storage: Arc<dyn AuditStorageService>,
         analysis: Arc<dyn AnalysisService>,
     ) -> Self {
+        let license = Arc::new(LicenseGate::from_env(
+            false,
+            crate::license::upgrade_url_from_env(),
+        ));
         Self {
             analyze_service: analyze,
             remediation_service: remediation,
@@ -1499,16 +1503,14 @@ impl ToolServer {
             // quota (a counter in a user-writable file is not enforceable on
             // the user's own machine). The hosted HTTP server replaces it
             // with a metering gate through `with_license`.
-            license: Arc::new(LicenseGate::from_env(
-                false,
-                crate::license::upgrade_url_from_env(),
-            )),
-            group_gate: Arc::new(AllGroups),
+            license: Arc::clone(&license),
+            group_gate: Arc::new(LicenseGroups::new(Arc::clone(&license))),
         }
     }
 
     /// Replaces the licence gate every tool call is checked against.
     pub fn with_license(mut self, gate: Arc<LicenseGate>) -> Self {
+        self.group_gate = Arc::new(LicenseGroups::new(Arc::clone(&gate)));
         self.license = gate;
         self
     }
@@ -1525,14 +1527,9 @@ impl ToolServer {
 
     /// Returns only grouped tools covered by the installed plugins/licence.
     pub fn available_tool_names(&self) -> Vec<&'static str> {
-        Self::tool_router()
-            .list_all()
+        Self::tool_names()
             .into_iter()
-            .filter_map(|tool| {
-                let name = tool.name.as_ref();
-                group_of_tool(name).filter(|group| self.group_gate.enabled(group))?;
-                Some(name)
-            })
+            .filter(|name| group_of_tool(name).is_none_or(|group| self.group_gate.enabled(group)))
             .collect()
     }
 
@@ -1640,7 +1637,11 @@ macro_rules! tool_router_impl {
                 #[tool(name = "compte.auditer_compte_client", description = "Auditer les groupes actifs d'un compte client.")]
                 pub async fn auditer_compte_client(&self, request: rmcp::handler::server::wrapper::Parameters<AuditerCompteClientInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     self.admit("compte.auditer_compte_client")?;
-                    auditer_compte_client(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                    let input = request.0;
+                    if let Err(error) = self.license.track_followed_account(&input.compte_id) {
+                        tracing::warn!(error = %error, compte_id = %input.compte_id, "monthly followed-account count was not saved");
+                    }
+                    auditer_compte_client(input).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
                 #[tool(name = "compte.opportunites_compte_client", description = "Lire les opportunités déterministes d'un compte client.")]
                 pub async fn opportunites_compte_client(&self, request: rmcp::handler::server::wrapper::Parameters<CompteClientInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
@@ -2086,7 +2087,7 @@ macro_rules! tool_router_impl {
                 #[tool(name = "get_audit_result", description = "[DEPRECATED] Use a11y.get_audit_result.")]
                 pub async fn alias_get_audit_result(&self, request: rmcp::handler::server::wrapper::Parameters<GetAuditInput>) -> Result<rmcp::handler::server::wrapper::Json<Option<AuditResultDto>>, ErrorData> { self.get_audit_result(request).await }
                 #[tool(name = "list_audits", description = "[DEPRECATED] Use a11y.list_audits.")]
-                pub async fn alias_list_audits(&self, request: rmcp::handler::server::wrapper::Parameters<ListAuditsInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> { self.list_audits(request).await }
+                pub async fn alias_list_audits(&self, request: rmcp::handler::server::wrapper::Parameters<ListAuditsInput>) -> Result<rmcp::handler::server::wrapper::Json<Vec<AuditSummaryDto>>, ErrorData> { self.list_audits(request).await }
                 #[tool(name = "source_map", description = "[DEPRECATED] Use depot.source_map.")]
                 pub async fn alias_source_map(&self, request: rmcp::handler::server::wrapper::Parameters<SourceMapRequest>) -> Result<rmcp::handler::server::wrapper::Json<SourceMapResponse>, ErrorData> { self.source_map(request).await }
                 #[tool(name = "verify_fix", description = "[DEPRECATED] Use a11y.verify_fix.")]

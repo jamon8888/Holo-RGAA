@@ -80,6 +80,16 @@ fn server(gate: Arc<LicenseGate>) -> ToolServer {
     .with_license(gate)
 }
 
+#[test]
+fn default_group_discovery_uses_the_license() {
+    let server = server(free_gate(false));
+    let names = server.available_tool_names();
+    assert!(names.iter().any(|name| *name == "a11y.analyze"));
+    assert!(!names
+        .iter()
+        .any(|name| *name == "compte.auditer_compte_client"));
+}
+
 fn lint_request() -> rgaa_mcp::LintStaticRequest {
     serde_json::from_value(json!({
         "sources": [{"path": "a.html", "content": "<img src=x>"}]

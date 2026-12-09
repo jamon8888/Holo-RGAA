@@ -1,5 +1,9 @@
 //! Groupes de domaines exposés par le moteur MCP.
 
+use std::sync::Arc;
+
+use rgaa_license::LicenseGate;
+
 /// Groupes connus par le moteur. Les noms sont ceux du contrat MCP.
 pub const GROUPS: &[&str] = &[
     "a11y",
@@ -21,7 +25,24 @@ pub trait GroupGate: Send + Sync {
     fn enabled(&self, group: &str) -> bool;
 }
 
-/// Implémentation de transition : tous les groupes sont actifs.
+/// Groupe dont l'accès suit la licence installée.
+pub struct LicenseGroups {
+    license: Arc<LicenseGate>,
+}
+
+impl LicenseGroups {
+    pub fn new(license: Arc<LicenseGate>) -> Self {
+        Self { license }
+    }
+}
+
+impl GroupGate for LicenseGroups {
+    fn enabled(&self, group: &str) -> bool {
+        self.license.is_group_enabled(group)
+    }
+}
+
+/// Implémentation de test et de compatibilité : tous les groupes sont actifs.
 #[derive(Debug, Default)]
 pub struct AllGroups;
 

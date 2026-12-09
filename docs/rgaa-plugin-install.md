@@ -185,6 +185,7 @@ them exactly as written:
 - `compte_import` - Import a bounded URL list or one-column CSV
 - `compte_brief` - Assemble deterministic Markdown from structured account evidence and evaluated opportunities
 - `compte_proposer_levier` - Deposit a regulatory lever proposal for human review (`rgaa leviers`)
+- `compte_demander_validation` - Open a pending request for human validation
 - `igt` - Guided keyboard test (**deprecated**: use `analyze` with `config.igt_tools: ["keyboard"]`)
 
 `audit_url` returns a summary only. For per-criterion detail, call `analyze`

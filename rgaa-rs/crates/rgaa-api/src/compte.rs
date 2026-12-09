@@ -68,6 +68,62 @@ pub fn ensure_mandate(compte: &CompteMandate<'_>, action: ActiveAction) -> Resul
         .ok_or(StatusCode::FORBIDDEN)
 }
 
+fn parse_active_action(value: &str) -> Option<ActiveAction> {
+    Some(match value {
+        "send-form" => ActiveAction::SendForm,
+        "login" => ActiveAction::Login,
+        "connector" => ActiveAction::Connector,
+        "open-pull-request" => ActiveAction::OpenPullRequest,
+        "read-private-repository" => ActiveAction::ReadPrivateRepository,
+        _ => return None,
+    })
+}
+
+/// Gate every active action on the account's current, complete mandate.
+pub async fn active_action(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Path((id, action)): Path<(Uuid, String)>,
+) -> Result<StatusCode, StatusCode> {
+    let action = parse_active_action(&action).ok_or(StatusCode::NOT_FOUND)?;
+    let row = sqlx::query(
+        "SELECT statut, mandat_portees, mandat_date, mandat_signataire, mandat_document FROM comptes_clients WHERE org_id = $1 AND id = $2",
+    )
+    .bind(auth.org_id)
+    .bind(id)
+    .fetch_optional(state.storage.pool())
+    .await
+    .map_err(|error| internal_error("load account mandate", error))?
+    .ok_or(StatusCode::NOT_FOUND)?;
+    let statut: String = row
+        .try_get("statut")
+        .map_err(|error| internal_error("decode account status", error))?;
+    let scopes: Vec<String> = row
+        .try_get("mandat_portees")
+        .map_err(|error| internal_error("decode mandate scopes", error))?;
+    let signatory: Option<String> = row
+        .try_get("mandat_signataire")
+        .map_err(|error| internal_error("decode mandate signatory", error))?;
+    let document: Option<String> = row
+        .try_get("mandat_document")
+        .map_err(|error| internal_error("decode mandate document", error))?;
+    let mandate_date: Option<NaiveDate> = row
+        .try_get("mandat_date")
+        .map_err(|error| internal_error("decode mandate date", error))?;
+    let mandate = mandate_date.map(|signed_date| Mandate {
+        scopes: &scopes,
+        signed_date: Some(signed_date),
+        signatory: signatory.as_deref(),
+        document_reference: document.as_deref(),
+    });
+    let compte = CompteMandate {
+        statut: &statut,
+        mandat: mandate.as_ref(),
+    };
+    ensure_mandate(&compte, action)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 fn mandate_is_complete(mandat: &Mandate<'_>) -> bool {
     !mandat.scopes.is_empty()
         && mandat
@@ -86,6 +142,84 @@ pub struct Compte {
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub suivi_termine_at: Option<NaiveDate>,
     pub mandat_present: bool,
+}
+
+/// Mémoire commerciale de l'agence, conservée dans son instance.
+#[derive(Debug, Serialize)]
+pub struct AgenceMemoire {
+    pub ton: String,
+    pub secteurs: Vec<String>,
+    pub references: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateAgenceMemoire {
+    pub ton: String,
+    pub secteurs: Vec<String>,
+    pub references: Vec<String>,
+}
+
+pub async fn get_memoire(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+) -> Result<Json<AgenceMemoire>, StatusCode> {
+    let row = sqlx::query(
+        "SELECT ton, secteurs, references_agence FROM agence_memoires WHERE org_id = $1",
+    )
+    .bind(auth.org_id)
+    .fetch_optional(state.storage.pool())
+    .await
+    .map_err(|error| internal_error("get agency memory", error))?;
+    let Some(row) = row else {
+        return Ok(Json(AgenceMemoire {
+            ton: String::new(),
+            secteurs: Vec::new(),
+            references: Vec::new(),
+        }));
+    };
+    Ok(Json(AgenceMemoire {
+        ton: row
+            .try_get("ton")
+            .map_err(|error| internal_error("decode agency tone", error))?,
+        secteurs: row
+            .try_get("secteurs")
+            .map_err(|error| internal_error("decode agency sectors", error))?,
+        references: row
+            .try_get("references_agence")
+            .map_err(|error| internal_error("decode agency references", error))?,
+    }))
+}
+
+pub async fn update_memoire(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Json(input): Json<UpdateAgenceMemoire>,
+) -> Result<Json<AgenceMemoire>, StatusCode> {
+    if !valid_memoire(&input) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    sqlx::query("INSERT INTO agence_memoires (org_id, ton, secteurs, references_agence) VALUES ($1, $2, $3, $4) ON CONFLICT (org_id) DO UPDATE SET ton = EXCLUDED.ton, secteurs = EXCLUDED.secteurs, references_agence = EXCLUDED.references_agence, updated_at = now()")
+        .bind(auth.org_id)
+        .bind(&input.ton)
+        .bind(&input.secteurs)
+        .bind(&input.references)
+        .execute(state.storage.pool())
+        .await
+        .map_err(|error| internal_error("update agency memory", error))?;
+    Ok(Json(AgenceMemoire {
+        ton: input.ton,
+        secteurs: input.secteurs,
+        references: input.references,
+    }))
+}
+
+fn valid_memoire(input: &UpdateAgenceMemoire) -> bool {
+    input.ton.chars().count() <= 2_000
+        && input.secteurs.len() <= 100
+        && input.references.len() <= 100
+        && input.secteurs.iter().all(|v| v.chars().count() <= 200)
+        && input.references.iter().all(|v| v.chars().count() <= 2_000)
 }
 
 #[derive(Debug, Serialize)]
@@ -775,6 +909,25 @@ fn sqlstate_status(code: Option<&str>) -> StatusCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memoire_agence_est_bornee_et_ne_contient_pas_de_prix() {
+        let input = UpdateAgenceMemoire {
+            ton: "sobre".into(),
+            secteurs: vec!["e-commerce".into()],
+            references: vec!["référence fictive".into()],
+        };
+        assert!(valid_memoire(&input));
+        assert!(!serde_json::to_string(&input)
+            .unwrap_or_default()
+            .contains("prix"));
+        let trop_long = UpdateAgenceMemoire {
+            ton: "x".repeat(2_001),
+            secteurs: vec![],
+            references: vec![],
+        };
+        assert!(!valid_memoire(&trop_long));
+    }
 
     #[test]
     fn account_response_exposes_mandate_presence_without_mandate_details() {

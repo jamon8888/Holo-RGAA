@@ -142,6 +142,7 @@ pub fn classify_route(method: &Method, path: &str) -> Classification {
     let audits = path == "/v1/audits" || path.starts_with("/v1/audits/");
     let batches = path == "/v1/batches" || path.starts_with("/v1/batches/");
     let comptes = path == "/v1/comptes" || path.starts_with("/v1/comptes/");
+    let memoire = path == "/v1/agence/memoire";
     match path {
         "/v1/audit-bundles" if method == Method::POST => {
             Classification::Metered(Feature::FullAudit, 1)
@@ -150,6 +151,7 @@ pub fn classify_route(method: &Method, path: &str) -> Classification {
         _ if audits => Classification::Access(Feature::FullAudit),
         _ if bundles => Classification::Access(Feature::FullAudit),
         _ if comptes => Classification::Access(Feature::FullAudit),
+        _ if memoire => Classification::Access(Feature::FullAudit),
         "/v1/findings" => Classification::Access(Feature::FullAudit),
         "/v1/policy/evaluate" => Classification::Metered(Feature::Remediation, 1),
         _ if batches => Classification::Access(Feature::Batch),
@@ -290,6 +292,10 @@ pub fn build_app_with_api_keys(
         ));
 
     let compte_routes = Router::new()
+        .route(
+            "/v1/agence/memoire",
+            get(compte::get_memoire).put(compte::update_memoire),
+        )
         .route("/v1/comptes", post(compte::create).get(compte::list))
         .route("/v1/comptes/import", post(compte::import))
         .route("/v1/comptes/tableau-de-bord", get(opportunite::dashboard))
@@ -307,6 +313,10 @@ pub fn build_app_with_api_keys(
             post(compte::add_asset).get(compte::list_assets),
         )
         .route("/v1/comptes/:id/mandat", post(compte::record_mandate))
+        .route(
+            "/v1/comptes/:id/actions/:action",
+            post(compte::active_action),
+        )
         .route("/v1/comptes/:id/fin-suivi", post(compte::end_follow_up))
         .route_layer(middleware::from_fn_with_state(
             license_layer.clone(),

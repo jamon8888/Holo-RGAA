@@ -311,6 +311,135 @@ async fn account_scoped_bundle_replacement_prunes_removed_children() {
 
 #[tokio::test]
 #[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
+async fn account_scoped_writes_refuse_foreign_orgs_foreign_accounts_and_reassignment() {
+    let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");
+    let storage = PostgresStorage::new(&url)
+        .await
+        .expect("connect and migrate schema");
+    let repo = Repository::new(storage.pool());
+    let org_a = repo
+        .create_organization("acct-guard-a", "free")
+        .await
+        .expect("org A");
+    let org_b = repo
+        .create_organization("acct-guard-b", "free")
+        .await
+        .expect("org B");
+    let mut accounts = Vec::new();
+    for org in [&org_a, &org_b, &org_a] {
+        let id = uuid::Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO comptes_clients (id, org_id, nom, statut) VALUES ($1, $2, 'client', 'client')",
+        )
+        .bind(id)
+        .bind(org.id)
+        .execute(storage.pool())
+        .await
+        .expect("account");
+        accounts.push(id);
+    }
+    let (acct_a, acct_b, acct_a2) = (accounts[0], accounts[1], accounts[2]);
+    let id = format!("account-guard-{}", uuid::Uuid::new_v4());
+    let payload = bundle(&id);
+    storage
+        .put_bundle_for_org_and_compte(org_a.id, Some(acct_a), &payload)
+        .await
+        .expect("owner writes");
+
+    // Another organization cannot overwrite the audit or its children.
+    let mut hostile = bundle(&id);
+    hostile.findings[0].rule = "hostile-rule".into();
+    assert!(matches!(
+        storage
+            .put_bundle_for_org_and_compte(org_b.id, Some(acct_b), &hostile)
+            .await,
+        Err(StorageError::NotFound(_))
+    ));
+    let rule: String =
+        sqlx::query_scalar("SELECT rule FROM findings WHERE audit_id=$1 AND finding_id='f-1'")
+            .bind(&id)
+            .fetch_one(storage.pool())
+            .await
+            .expect("rule");
+    assert_eq!(rule, "image-alt", "foreign write must not touch children");
+
+    // Same org, another account: refused, nothing moves.
+    assert!(matches!(
+        storage
+            .put_bundle_for_org_and_compte(org_a.id, Some(acct_a2), &payload)
+            .await,
+        Err(StorageError::Conflict(_))
+    ));
+    let moved: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM findings WHERE audit_id=$1 AND compte_id IS DISTINCT FROM $2",
+    )
+    .bind(&id)
+    .bind(acct_a)
+    .fetch_one(storage.pool())
+    .await
+    .expect("moved");
+    assert_eq!(moved, 0);
+
+    // A replacement refreshes the audit row, not only its JSON.
+    let mut replacement = bundle(&id);
+    replacement.url = "https://replacement.test".into();
+    storage
+        .put_bundle_for_org_and_compte(org_a.id, Some(acct_a), &replacement)
+        .await
+        .expect("replacement");
+    let url: String = sqlx::query_scalar("SELECT url FROM audits WHERE id=$1")
+        .bind(&id)
+        .fetch_one(storage.pool())
+        .await
+        .expect("url");
+    assert_eq!(url, "https://replacement.test");
+
+    // A foreign account is a NotFound, not a database error, for both writers.
+    let fresh = format!("account-guard-{}", uuid::Uuid::new_v4());
+    assert!(matches!(
+        storage
+            .put_bundle_for_org_and_compte(org_a.id, Some(acct_b), &bundle(&fresh))
+            .await,
+        Err(StorageError::NotFound(_))
+    ));
+    assert!(matches!(
+        storage
+            .save_audit_for_org_and_compte(
+                org_a.id,
+                Some(acct_b),
+                &audit(&uuid::Uuid::new_v4().to_string())
+            )
+            .await,
+        Err(StorageError::NotFound(_))
+    ));
+
+    // Deleting the organizations cascades the accounts and their artifacts.
+    for org in [org_a.id, org_b.id] {
+        sqlx::query("DELETE FROM audit_logs WHERE org_id=$1")
+            .bind(org)
+            .execute(storage.pool())
+            .await
+            .expect("logs");
+        sqlx::query("DELETE FROM audit_bundle_versions WHERE org_id=$1")
+            .bind(org)
+            .execute(storage.pool())
+            .await
+            .expect("versions");
+        sqlx::query("DELETE FROM audits WHERE org_id=$1")
+            .bind(org)
+            .execute(storage.pool())
+            .await
+            .expect("audits");
+        sqlx::query("DELETE FROM organizations WHERE id=$1")
+            .bind(org)
+            .execute(storage.pool())
+            .await
+            .expect("org");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
 async fn account_purge_cascades_capture_dom_bundle_and_derivatives() {
     let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");
     let storage = PostgresStorage::new(&url)

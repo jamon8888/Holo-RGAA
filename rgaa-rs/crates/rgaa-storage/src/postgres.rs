@@ -70,6 +70,21 @@ struct AuditSummaryDbRow {
 /// requests, so listing stays fast even at thousands of audits.
 const MAX_LIST_PAGE_SIZE: usize = 200;
 
+/// An account id that is unknown or owned by another organization violates the
+/// composite `(org_id, compte_id)` FK. Report it as `NotFound` (a 404, without
+/// revealing the owner) instead of a generic database error (a 500).
+fn compte_fk_error(error: sqlx::Error, compte_id: Option<Uuid>) -> StorageError {
+    match (&error, compte_id) {
+        (sqlx::Error::Database(db), Some(compte_id))
+            if db.is_foreign_key_violation()
+                && db.constraint().is_some_and(|c| c.ends_with("_compte")) =>
+        {
+            StorageError::NotFound(compte_id.to_string())
+        }
+        _ => error.into(),
+    }
+}
+
 #[async_trait]
 impl Storage for PostgresStorage {
     // Unscoped callers (orchestrator, CLI, MCP) keep their old behaviour:
@@ -189,7 +204,8 @@ impl Storage for PostgresStorage {
         )
         .bind(&id).bind(&audit.url).bind(&data).bind(audit.taux_global)
         .bind(&audit.etat_conformite).bind(org_id).bind(compte_id)
-        .execute(&self.pool).await?;
+        .execute(&self.pool).await
+        .map_err(|e| compte_fk_error(e, compte_id))?;
         if written.rows_affected() == 0 {
             return match self.get_audit_for_org(org_id, &id).await? {
                 None => Err(StorageError::NotFound(id)),
@@ -481,6 +497,16 @@ impl Storage for PostgresStorage {
         // The account FK is composite (org_id, compte_id), so PostgreSQL rejects
         // cross-organization account ids atomically with the bundle transaction.
         let mut tx = self.pool.begin().await?;
+        // Same guard as `put_bundle_for_org`: another organization must not
+        // reach (or overwrite the children of) an existing audit id.
+        let owner: Option<(Uuid,)> =
+            sqlx::query_as("SELECT org_id FROM audits WHERE id = $1 FOR UPDATE")
+                .bind(&bundle.audit_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if owner.is_some_and(|(owner,)| owner != org_id) {
+            return Err(StorageError::NotFound(bundle.audit_id.clone()));
+        }
         let data = serde_json::to_value(bundle)?;
         let passed = bundle.summary.passed;
         let failed = bundle.summary.failed;
@@ -490,10 +516,17 @@ impl Storage for PostgresStorage {
         } else {
             0.0
         };
-        sqlx::query("INSERT INTO audits (id, url, data, taux_global, etat_conformite, schema_version, audit_id, config, org_id, compte_id, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW(),NOW()) ON CONFLICT (id) DO UPDATE SET data=EXCLUDED.data, updated_at=NOW() WHERE audits.org_id=EXCLUDED.org_id AND audits.compte_id IS NOT DISTINCT FROM EXCLUDED.compte_id")
+        let written = sqlx::query("INSERT INTO audits (id, url, data, taux_global, etat_conformite, schema_version, audit_id, config, org_id, compte_id, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW(),NOW()) ON CONFLICT (id) DO UPDATE SET url=EXCLUDED.url, data=EXCLUDED.data, taux_global=EXCLUDED.taux_global, etat_conformite=EXCLUDED.etat_conformite, audit_id=EXCLUDED.audit_id, schema_version=EXCLUDED.schema_version, config=EXCLUDED.config, updated_at=NOW() WHERE audits.org_id=EXCLUDED.org_id AND audits.compte_id IS NOT DISTINCT FROM EXCLUDED.compte_id")
             .bind(&bundle.audit_id).bind(&bundle.url).bind(data).bind(taux).bind("incomplet")
             .bind(&bundle.schema_version).bind(&bundle.audit_id).bind(serde_json::to_value(&bundle.config)?)
-            .bind(org_id).bind(compte_id).execute(&mut *tx).await?;
+            .bind(org_id).bind(compte_id).execute(&mut *tx).await
+            .map_err(|e| compte_fk_error(e, compte_id))?;
+        // The owner is this organization (checked above), so a refused upsert
+        // means the audit is already attached to another account (or none):
+        // reassigning it would split its children from the audit row.
+        if written.rows_affected() == 0 {
+            return Err(StorageError::Conflict(bundle.audit_id.clone()));
+        }
         let finding_ids: Vec<&str> = bundle.findings.iter().map(|f| f.id.as_str()).collect();
         for finding in &bundle.findings {
             sqlx::query("INSERT INTO findings (id,audit_id,finding_id,rule,criterion_id,url,target,component_path,status,severity,fingerprint,evidence_kind,evidence_hash,source,details,org_id,compte_id,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,NOW()) ON CONFLICT (audit_id,finding_id) DO UPDATE SET rule=EXCLUDED.rule,criterion_id=EXCLUDED.criterion_id,url=EXCLUDED.url,target=EXCLUDED.target,component_path=EXCLUDED.component_path,status=EXCLUDED.status,severity=EXCLUDED.severity,fingerprint=EXCLUDED.fingerprint,evidence_kind=EXCLUDED.evidence_kind,evidence_hash=EXCLUDED.evidence_hash,source=EXCLUDED.source,details=EXCLUDED.details,compte_id=EXCLUDED.compte_id")

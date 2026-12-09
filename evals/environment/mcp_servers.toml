@@ -1,0 +1,6 @@
+# Environment SkillEvaluator Tier 3, fixture-only.
+# Le serveur n'est lancé qu'en évaluation ; aucune base ni donnée de compte client.
+[mcp_servers.holo-mcp]
+command = "cargo"
+args = ["run", "--manifest-path", "rgaa-rs/Cargo.toml", "-p", "rgaa-mcp", "--", "stdio"]
+env = { RGAA_EVAL_FIXTURES = "rgaa-rs/crates/rgaa-test-corpus/golden-accounts" }

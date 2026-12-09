@@ -25,6 +25,8 @@ fn evidence_id(id: &str) -> &str {
 pub struct GoldenAccount {
     pub account_id: String,
     pub site: String,
+    pub domain: String,
+    pub expected_opportunities: Vec<String>,
     pub cases: Vec<GoldenCase>,
 }
 
@@ -56,6 +58,8 @@ pub async fn run_golden_account(
         .map_err(|error| format!("invalid golden account: {error}"))?;
     if account.account_id.trim().is_empty()
         || account.site.trim().is_empty()
+        || account.domain.trim().is_empty()
+        || account.expected_opportunities.is_empty()
         || account.cases.is_empty()
     {
         return Err("golden account requires an id, site, and at least one case".into());

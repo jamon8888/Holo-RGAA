@@ -548,14 +548,14 @@ impl Storage for PostgresStorage {
             .map(|c| c.checkpoint_id.as_str())
             .collect();
         for checkpoint in &bundle.checkpoints {
-            sqlx::query("INSERT INTO checkpoints (id,audit_id,checkpoint_id,criterion_id,status,evidence,summary,org_id,compte_id,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW()) ON CONFLICT (audit_id,checkpoint_id) DO UPDATE SET status=EXCLUDED.status,summary=EXCLUDED.summary,compte_id=EXCLUDED.compte_id")
+            sqlx::query("INSERT INTO checkpoints (id,audit_id,checkpoint_id,criterion_id,status,evidence,summary,org_id,compte_id,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW()) ON CONFLICT (audit_id,checkpoint_id) DO UPDATE SET criterion_id=EXCLUDED.criterion_id,status=EXCLUDED.status,evidence=EXCLUDED.evidence,summary=EXCLUDED.summary,compte_id=EXCLUDED.compte_id")
                 .bind(Uuid::new_v4()).bind(&bundle.audit_id).bind(&checkpoint.checkpoint_id).bind(&checkpoint.criterion_id)
                 .bind(format!("{:?}", checkpoint.status)).bind(serde_json::to_value(&checkpoint.evidence)?).bind(&checkpoint.summary)
                 .bind(org_id).bind(compte_id).execute(&mut *tx).await?;
         }
         sqlx::query("DELETE FROM checkpoints WHERE audit_id=$1 AND org_id=$2 AND compte_id IS NOT DISTINCT FROM $3 AND NOT (checkpoint_id=ANY($4))")
             .bind(&bundle.audit_id).bind(org_id).bind(compte_id).bind(&checkpoint_ids).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO audit_bundle_versions (id,audit_id,version,bundle_hash,schema_version,org_id,compte_id,uploaded_at) VALUES ($1,$2,COALESCE((SELECT MAX(version) FROM audit_bundle_versions WHERE audit_id=$2 AND org_id=$5 AND compte_id IS NOT DISTINCT FROM $6),0)+1,$3,$4,$5,$6,NOW())")
+        sqlx::query("INSERT INTO audit_bundle_versions (id,audit_id,version,bundle_hash,schema_version,org_id,compte_id,uploaded_at) VALUES ($1,$2,COALESCE((SELECT MAX(version) FROM audit_bundle_versions WHERE audit_id=$2 AND org_id=$5 AND compte_id IS NOT DISTINCT FROM $6),0)+1,$3,$4,$5,$6,NOW()) ON CONFLICT (audit_id,version) DO NOTHING")
             .bind(Uuid::new_v4()).bind(&bundle.audit_id).bind(compute_bundle_hash(bundle)?).bind(&bundle.schema_version).bind(org_id).bind(compte_id).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO audit_logs (id,audit_id,action,org_id,compte_id,timestamp) VALUES ($1,$2,'bundle_saved',$3,$4,NOW())")
             .bind(Uuid::new_v4()).bind(&bundle.audit_id).bind(org_id).bind(compte_id).execute(&mut *tx).await?;

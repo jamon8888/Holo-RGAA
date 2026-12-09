@@ -261,10 +261,19 @@ async fn account_scoped_bundle_replacement_prunes_removed_children() {
         .expect("initial bundle");
     payload.findings.pop();
     payload.checkpoints.pop();
+    payload.checkpoints[0].criterion_id = "9.9".into();
     storage
         .put_bundle_for_org_and_compte(org.id, Some(account), &payload)
         .await
         .expect("replacement bundle");
+    let criterion: String = sqlx::query_scalar(
+        "SELECT criterion_id FROM checkpoints WHERE audit_id=$1 AND checkpoint_id='cp-1'",
+    )
+    .bind(&id)
+    .fetch_one(storage.pool())
+    .await
+    .expect("checkpoint criterion");
+    assert_eq!(criterion, "9.9", "replacement refreshes the criterion");
     let findings: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM findings WHERE audit_id=$1 AND org_id=$2 AND compte_id=$3",
     )

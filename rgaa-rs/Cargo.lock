@@ -8803,6 +8803,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rgaa-plan-compte"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "indexmap 2.14.2",
+ "rgaa-brief",
+ "rgaa-catalogue",
+ "rgaa-core",
+ "rgaa-leviers",
+ "serde",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
 name = "rgaa-plugins"
 version = "0.1.0"
 dependencies = [

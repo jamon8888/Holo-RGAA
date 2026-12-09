@@ -3,3 +3,4 @@
 
 pub mod commerce;
 pub mod controle;
+pub mod email;

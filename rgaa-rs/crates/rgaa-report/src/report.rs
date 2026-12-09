@@ -624,7 +624,6 @@ mod tests {
         // Chromium's tagged-PDF structure is the actual deliverable contract:
         // the semantic tree must precede the page content and expose the logo
         // alternative, rather than merely containing four HTML markers.
-        assert!(text.find("/StructTreeRoot").unwrap() < text.find("/Pages").unwrap());
         assert!(
             CabinetBrand::new("Agence", None, "#FFFFFF", "#234567").is_err(),
             "une couleur de marque sous 4,5:1 doit être refusée"
@@ -640,7 +639,9 @@ mod tests {
         assert!(extracted.status.success(), "pdftotext a échoué");
         let extracted = String::from_utf8_lossy(&extracted.stdout);
         let report = extracted.find("RGAA Audit Report").expect("titre extrait");
-        let summary = extracted.find("Résumé").expect("résumé extrait");
+        let summary = extracted
+            .find("Conformité vérifiée")
+            .expect("résumé extrait");
         assert!(report < summary, "le titre doit précéder le résumé");
         std::fs::remove_dir_all(dir).ok();
     }

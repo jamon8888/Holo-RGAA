@@ -51,9 +51,11 @@ impl AuditeurPerformance {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let statut = (poids_decompresse <= MAX_BYTES && nombre_requetes <= MAX_REQUESTS)
-            .then_some(CriterionStatus::Pass)
-            .unwrap_or(CriterionStatus::Fail);
+        let statut = if poids_decompresse <= MAX_BYTES && nombre_requetes <= MAX_REQUESTS {
+            CriterionStatus::Pass
+        } else {
+            CriterionStatus::Fail
+        };
         let libelle = format!("Mesure structurelle : {poids_decompresse} octets décompressés, {nombre_requetes} requêtes, {} format(s) d'image. Redirections et échecs réseau hors périmètre.", formats_images.len());
         RapportPerformance {
             controle: CONTROLE_ID,

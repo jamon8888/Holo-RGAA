@@ -1361,7 +1361,7 @@ pub struct ToolServer {
 
 impl ToolServer {
     #[cfg(not(feature = "dev-explore"))]
-    pub const fn tool_names() -> [&'static str; 20] {
+    pub const fn tool_names() -> [&'static str; 21] {
         [
             "analyze",
             "remediate",

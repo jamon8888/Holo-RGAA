@@ -250,11 +250,16 @@ impl Connecteurs {
         loop {
             // Ne jamais demander plus que ce qui reste permis : ni au-delà de
             // `max_lignes`, ni au-delà du plafond Google par jour et par type.
+            // `debut` est l'offset absolu de la prochaine requête (mis à jour à chaque itération).
+            let lignes_locales = lignes.len();
+            let offset_absolu = debut;
+            let reste_max = (demande.max_lignes as usize).saturating_sub(lignes_locales);
+            let reste_google = (LIGNES_PAR_JOUR_MAX as usize).saturating_sub(offset_absolu);
             let demandees = (demande.row_limit as usize)
-                .min(demande.max_lignes as usize - lignes.len())
-                .min((LIGNES_PAR_JOUR_MAX as usize).saturating_sub(debut));
+                .min(reste_max)
+                .min(reste_google);
             if demandees == 0 {
-                tronque = true; // `start_row` déjà au-delà du plafond Google
+                tronque = true;
                 break;
             }
             let page_demande = DemandeRecherche {
@@ -281,7 +286,9 @@ impl Connecteurs {
             debut += recues;
             // Borne locale ou plafond Google atteint avec une page pleine :
             // d'autres lignes peuvent exister, l'export est déclaré tronqué.
-            if lignes.len() >= demande.max_lignes as usize || debut >= LIGNES_PAR_JOUR_MAX as usize
+            let offset_absolu = debut;
+            if lignes.len() >= demande.max_lignes as usize
+                || offset_absolu >= LIGNES_PAR_JOUR_MAX as usize
             {
                 tronque = true;
                 break;

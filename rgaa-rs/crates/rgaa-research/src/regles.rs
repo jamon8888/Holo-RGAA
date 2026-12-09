@@ -116,6 +116,22 @@ pub fn regles_par_defaut(
     cannibalisation: (&str, &str),
     gap: (&str, &str),
 ) -> String {
+    // Minor 4: escape catalogue identifiers for TOML (backslash, quote, newline)
+    fn esc(s: &str) -> String {
+        s.replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', "\\n")
+    }
+    let offre_s = esc(striking.0);
+    let levier_s = esc(striking.1);
+    let offre_c = esc(cannibalisation.0);
+    let levier_c = esc(cannibalisation.1);
+    let offre_g = esc(gap.0);
+    let levier_g = esc(gap.1);
+    // Variables used in format! below; false positive unused warning.
+    let _ = (
+        &offre_s, &levier_s, &offre_c, &levier_c, &offre_g, &levier_g,
+    );
     format!(
         "schema_version = 1\n\
          \n[[regles]]\n\

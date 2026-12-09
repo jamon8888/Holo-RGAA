@@ -87,7 +87,9 @@ pub fn clusteriser(observations: &[Observation], regles: &ReglesClustering) -> V
             } else {
                 communs as f64 / union as f64
             };
-            if communs >= regles.min_urls_communes || jaccard >= regles.jaccard_min {
+            // Minor 3: require at least one shared URL before applying thresholds
+            if communs > 0 && (communs >= regles.min_urls_communes || jaccard >= regles.jaccard_min)
+            {
                 unir(&mut parent, i, j);
             }
         }
@@ -117,11 +119,15 @@ pub fn clusteriser(observations: &[Observation], regles: &ReglesClustering) -> V
                 .fold(obs[indices[0]].pages.clone(), |commun, i| {
                     commun.intersection(&obs[*i].pages).cloned().collect()
                 });
-            // Une chaîne de requêtes liées deux à deux peut n'avoir aucune page
-            // commune à toutes : seul un cluster sans aucune page est un gap.
-            let cible = if indices.iter().all(|i| obs[*i].pages.is_empty()) {
+            // Major 1: empty intersection does NOT mean unobserved.
+            // - If ALL members have empty pages → NouvellePage (gap).
+            // - If some have pages but intersection is empty → Consolidation (divergent pages).
+            // - If intersection non-empty → MajPage (shared page) or Consolidation if any has >1 page.
+            let all_empty = indices.iter().all(|i| obs[*i].pages.is_empty());
+            let any_multi = indices.iter().any(|i| obs[*i].pages.len() > 1);
+            let cible = if all_empty {
                 Cible::NouvellePage
-            } else if indices.iter().any(|i| obs[*i].pages.len() > 1) {
+            } else if any_multi || pages_communes.is_empty() {
                 Cible::Consolidation
             } else {
                 Cible::MajPage

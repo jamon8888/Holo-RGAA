@@ -622,6 +622,35 @@ async fn pagination_search_console_jusqu_a_la_page_vide_et_preuve_deterministe()
 }
 
 #[tokio::test]
+async fn borne_de_securite_60k_lignes_tronque_a_50k_et_deux_appels() {
+    // Pré-condition : le test d'acceptation demande 60 000 lignes simulées,
+    // mais le plafond API (50 000) et le page size (25 000) font que l'export
+    // est tronqué à 50 000 en exactement 2 appels (pas 3).
+    let banc = banc().await;
+    let compte = Uuid::new_v4();
+    autoriser(&banc, compte, "search-console").await;
+    banc.faux.lock().unwrap().pagination = Some(Pagination {
+        pages: 100,
+        par_page: 25_000,
+    });
+
+    let demande = DemandeRecherche {
+        row_limit: 25_000,
+        max_lignes: 50_000,
+        ..demande_recherche()
+    };
+    let rapport = banc
+        .connecteurs
+        .interroger_recherche(compte, &demande)
+        .await
+        .unwrap();
+
+    assert_eq!(rapport.nombre_lignes, 50_000);
+    assert_eq!(rapport.nombre_appels, 2); // 25k + 25k = 50k, puis troncature
+    assert!(rapport.tronque);
+}
+
+#[tokio::test]
 async fn borne_de_securite_marque_l_export_tronque() {
     let banc = banc().await;
     let compte = Uuid::new_v4();
@@ -681,8 +710,10 @@ async fn plafond_google_atteint_marque_l_export_tronque() {
     let banc = banc().await;
     let compte = Uuid::new_v4();
     autoriser(&banc, compte, "search-console").await;
+    // Simuler un Google "infini" : 1M lignes bien au-delà du plafond 50 000.
+    // Le client doit s'arrêter au plafond, pas le mock.
     banc.faux.lock().unwrap().pagination = Some(Pagination {
-        pages: 30_000,
+        pages: 500_000,
         par_page: 2,
     });
 

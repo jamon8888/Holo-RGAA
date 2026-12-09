@@ -43,6 +43,7 @@ members = [
     "crates/rgaa-collecteur-domaine",
     "crates/rgaa-plan-compte",
     "crates/rgaa-collecteur-depot",
+    "crates/rgaa-audit-contenu",
     "crates/rgaa-connecteurs",
 ]
 

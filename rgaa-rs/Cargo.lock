@@ -8410,6 +8410,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rgaa-audit-contenu"
+version = "0.1.0"
+dependencies = [
+ "rgaa-analysis-text",
+ "rgaa-core",
+ "serde",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
 name = "rgaa-audit-delivrabilite"
 version = "0.1.0"
 dependencies = [

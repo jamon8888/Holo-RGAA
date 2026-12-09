@@ -12,7 +12,12 @@ use crate::evidence::{EvidenceArtifact, EvidenceStore};
 use crate::guided::{GuidedAction, GuidedExecutor, GuidedObservation, GuidedRunResult, GuidedTest};
 use crate::results::{AnalyzePageResult, ObscuraError};
 
-const AXE_CORE_CDN: &str = "https://cdnjs.cloudflare.com/ajax/libs/axe-core/4.9.1/axe.min.js";
+/// Returns the embedded axe-core source (with CSSOM priority shim prepended).
+/// Uses the same embedded source as the CDP-based bridge.
+fn fetch_embedded_axe_source() -> String {
+    use crate::{CSSOM_PRIORITY_SHIM, EMBEDDED_AXE_CORE};
+    format!("{CSSOM_PRIORITY_SHIM}\n{EMBEDDED_AXE_CORE}")
+}
 
 #[derive(Debug, Deserialize)]
 struct AxeViolationPayload {
@@ -534,12 +539,7 @@ impl ObscuraNative {
             .build()
             .map_err(|e| ObscuraError::ProcessStartup(format!("failed to create browser: {e}")))?;
 
-        let axe_source = reqwest::get(AXE_CORE_CDN)
-            .await
-            .map_err(|e| ObscuraError::ProcessStartup(format!("failed to fetch axe-core: {e}")))?
-            .text()
-            .await
-            .map_err(|e| ObscuraError::ProcessStartup(format!("failed to read axe-core: {e}")))?;
+        let axe_source = fetch_embedded_axe_source();
 
         let (tx, rx) = std_mpsc::sync_channel(1);
 

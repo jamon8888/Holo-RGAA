@@ -2,7 +2,7 @@ use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
 use std::collections::HashMap;
 use std::process::Stdio;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::net::TcpStream;
 use tokio::process::{Child, Command};
@@ -115,8 +115,6 @@ use rgaa_rules::AxeMapper;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-const AXE_CORE_CDN: &str = "https://cdnjs.cloudflare.com/ajax/libs/axe-core/4.9.1/axe.min.js";
-
 /// Obscura 0.2.4 keeps `!important` inside `style.getPropertyValue()` and answers `""` to
 /// `getPropertyPriority()`, so axe's `avoid-inline-spacing` (10.12) could never fire.
 /// A conforming engine never puts `!important` in the value, so there the shim is inert.
@@ -130,8 +128,9 @@ const CSSOM_PRIORITY_SHIM: &str = r#"(() => {
   };
 })();"#;
 
-/// Cached axe-core source to avoid repeated CDN downloads
-static AXE_CORE_CACHE: OnceLock<String> = OnceLock::new();
+/// Embedded axe-core 4.9.1 source (minified) for offline audits and reproducibility.
+/// Previously fetched from CDN at runtime; now embedded at compile time.
+const EMBEDDED_AXE_CORE: &str = include_str!("../assets/axe-core-4.9.1.min.js");
 
 /// Pinned substrate version. Keep in sync with `OBSCURA_VERSION` in
 /// `install.sh` / `install.ps1` and the e2e gate in `ci.yml`.
@@ -1018,28 +1017,7 @@ impl ObscuraBridge {
     ) -> Result<AnalyzePageResult, ObscuraError> {
         request.validate_supported()?;
         let started = Instant::now();
-        let axe_source = match timeout(
-            Duration::from_millis(request.config.timeout_ms),
-            self.fetch_axe_source(),
-        )
-        .await
-        {
-            Ok(Ok(source)) => source,
-            Ok(Err(error)) => {
-                return Ok(AnalyzePageResult::failed(
-                    &request.url,
-                    Self::classify_error(error),
-                    started.elapsed().as_millis() as u64,
-                ))
-            }
-            Err(_) => {
-                return Ok(AnalyzePageResult::failed(
-                    &request.url,
-                    ObscuraError::Timeout("timed out fetching axe-core".into()),
-                    started.elapsed().as_millis() as u64,
-                ))
-            }
-        };
+        let axe_source = self.fetch_axe_source();
         let mut attempt = 0;
         let (raw, evidence, igt, final_url) = loop {
             let result = timeout(
@@ -1878,20 +1856,10 @@ impl ObscuraBridge {
             .ok_or_else(|| "No webSocketDebuggerUrl in /json/version".to_string())
     }
 
-    /// Fetch the axe-core source once (used by single and batch runs)
-    async fn fetch_axe_source(&self) -> Result<String, String> {
-        if let Some(cached) = AXE_CORE_CACHE.get() {
-            return Ok(cached.clone());
-        }
-        let source = reqwest::get(AXE_CORE_CDN)
-            .await
-            .map_err(|e| format!("Failed to fetch axe-core: {e}"))?
-            .text()
-            .await
-            .map_err(|e| format!("Failed to read axe-core: {e}"))?;
-        let source = format!("{CSSOM_PRIORITY_SHIM}\n{source}");
-        AXE_CORE_CACHE.set(source.clone()).ok();
-        Ok(source)
+    /// Return the embedded axe-core source (with CSSOM priority shim prepended).
+    /// Embedded at compile time for offline audits and reproducibility.
+    fn fetch_axe_source(&self) -> String {
+        format!("{CSSOM_PRIORITY_SHIM}\n{EMBEDDED_AXE_CORE}")
     }
 
     /// Run axe-core against `url` using a pre-fetched axe-core source string.
@@ -2576,8 +2544,8 @@ impl ObscuraBridge {
             concurrency, "Running batch axe-core audit via CDP (pooled)"
         );
 
-        // Fetch axe-core once for the whole batch.
-        let axe_source = self.fetch_axe_source().await?;
+        // Fetch axe-core once for the whole batch (embedded, synchronous).
+        let axe_source = self.fetch_axe_source();
         let url_count = urls.len();
         let mut audits = futures_util::stream::iter(urls.into_iter().map(|url| {
             let axe = axe_source.clone();

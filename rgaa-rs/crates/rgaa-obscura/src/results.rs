@@ -1,4 +1,4 @@
-use crate::guided::TerminationReason;
+use crate::{guided::TerminationReason, NetworkCapture};
 use rgaa_core::{EvidenceRef, Finding, PageError};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -92,6 +92,8 @@ pub struct AnalyzePageResult {
     /// Self-reported substrate version (`<binary> --version`), set by `analyze`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub obscura_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<NetworkCapture>,
 }
 
 impl AnalyzePageResult {
@@ -106,6 +108,7 @@ impl AnalyzePageResult {
             duration_ms,
             igt: None,
             obscura_version: None,
+            network: None,
         }
     }
 
@@ -165,6 +168,7 @@ mod tests {
             duration_ms: 1,
             igt: None,
             obscura_version: None,
+            network: None,
         };
         assert!(!result.is_clean_complete());
     }

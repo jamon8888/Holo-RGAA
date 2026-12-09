@@ -128,6 +128,7 @@ async fn tools_list_returns_every_registered_tool() {
             "igt",
             "lint_static",
             "list_analysis_plugins",
+            "list_audits",
             "list_criteria",
             "remediate",
             "run_analysis_plugin",

@@ -162,13 +162,14 @@ rgaa-cli policy --baseline baseline.json --current current.json
 
 ### MCP Server (Claude Code)
 
-The MCP server provides twelve RGAA tools plus six Compte tools that require
+The MCP server provides thirteen RGAA tools plus six Compte tools that require
 the agency API configuration. These are the names the server registers; call
 them exactly as written:
 
 - `analyze` - Per-criterion findings for one page, with evidence and justification
 - `audit_url` - Full site audit through the orchestrator; returns a summary (`taux_global`, `etat_conformite`) plus `sampled_page_urls`
 - `get_audit_result` - Retrieve a previously run audit by `audit_id`
+- `list_audits` - List stored audit summaries, newest first; `limit` defaults to 50 and is clamped to 1–200, with an `offset` for pagination
 - `get_test_methodology` - Official RGAA method for one test key, or `null` when it is outside RGAA 4.1.2
 - `lint_static` - Static accessibility lint of HTML/JSX/TSX/Vue source: rule, severity, line/column and a fix hint, against a selectable profile (`rgaa-4.1`, `wcag-2.1-aa`, `section-508`). No browser and no build, so it suits an edit loop — a first pass over source, not a conformance verdict
 - `list_analysis_plugins` - Compiled analysis plugins, their tests, models and sidecar commands

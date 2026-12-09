@@ -490,6 +490,8 @@ pub async fn auth_middleware(
 fn map_storage_error(error: StorageError) -> StatusCode {
     match error {
         StorageError::NotFound(_) => StatusCode::NOT_FOUND,
+        StorageError::Conflict(_) => StatusCode::CONFLICT,
+        StorageError::InvalidAuditId => StatusCode::BAD_REQUEST,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
@@ -604,6 +606,51 @@ pub async fn create_audit_bundle(
         schema_version: payload.bundle.schema_version.clone(),
         created_at: chrono::Utc::now(),
     }))
+}
+
+/// Saves a complete pipeline result under the authenticated organization's scope.
+pub async fn create_audit_result(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Json(audit): Json<AuditResult>,
+) -> Result<Json<AuditResult>, StatusCode> {
+    Uuid::parse_str(&audit.audit_id).map_err(|_| StatusCode::BAD_REQUEST)?;
+    state
+        .storage
+        .save_audit_for_org(auth.org_id, &audit)
+        .await
+        .map_err(map_storage_error)?;
+    Ok(Json(audit))
+}
+
+/// Reads a complete result; foreign-organization ids are indistinguishable from misses.
+pub async fn get_audit_result(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Path(id): Path<String>,
+) -> Result<Json<AuditResult>, StatusCode> {
+    state
+        .storage
+        .get_audit_for_org(auth.org_id, &id)
+        .await
+        .map_err(map_storage_error)?
+        .map(Json)
+        .ok_or(StatusCode::NOT_FOUND)
+}
+
+pub async fn list_audit_results(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListBundlesQuery>,
+) -> Result<Json<Vec<rgaa_storage::AuditSummary>>, StatusCode> {
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    let offset = query.offset.unwrap_or(0);
+    let rows = state
+        .storage
+        .list_audits_for_org(auth.org_id, limit, offset)
+        .await
+        .map_err(map_storage_error)?;
+    Ok(Json(rows))
 }
 
 pub async fn get_audit_bundle(

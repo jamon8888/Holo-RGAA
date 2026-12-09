@@ -139,12 +139,15 @@ where
 #[must_use]
 pub fn classify_route(method: &Method, path: &str) -> Classification {
     let bundles = path == "/v1/audit-bundles" || path.starts_with("/v1/audit-bundles/");
+    let audits = path == "/v1/audits" || path.starts_with("/v1/audits/");
     let batches = path == "/v1/batches" || path.starts_with("/v1/batches/");
     let comptes = path == "/v1/comptes" || path.starts_with("/v1/comptes/");
     match path {
         "/v1/audit-bundles" if method == Method::POST => {
             Classification::Metered(Feature::FullAudit, 1)
         }
+        "/v1/audits" if method == Method::POST => Classification::Metered(Feature::FullAudit, 1),
+        _ if audits => Classification::Access(Feature::FullAudit),
         _ if bundles => Classification::Access(Feature::FullAudit),
         _ if comptes => Classification::Access(Feature::FullAudit),
         "/v1/findings" => Classification::Access(Feature::FullAudit),
@@ -262,6 +265,11 @@ pub fn build_app_with_api_keys(
     // the wrong reason, since every id returned 404. Do not "modernise" these
     // back to braces without bumping axum first.
     let protected_routes = Router::new()
+        .route(
+            "/v1/audits",
+            get(routes::list_audit_results).post(routes::create_audit_result),
+        )
+        .route("/v1/audits/:id", get(routes::get_audit_result))
         .route("/v1/audit-bundles", post(routes::create_audit_bundle))
         .route("/v1/audit-bundles/:id", get(routes::get_audit_bundle))
         .route("/v1/audit-bundles", get(routes::list_audit_bundles))

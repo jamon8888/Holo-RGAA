@@ -312,6 +312,15 @@ async fn assembled_router_rejects_keys_with_the_wrong_scope() {
     )
     .await;
     assert_eq!(audit.status(), StatusCode::UNAUTHORIZED);
+    let result = send(
+        &app,
+        Method::GET,
+        "/v1/audits/some-id",
+        Some("admin-test-key"),
+        None,
+    )
+    .await;
+    assert_eq!(result.status(), StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
@@ -322,6 +331,8 @@ async fn api_key_auth_runs_before_the_licence_check() {
     let cases = [
         (Method::POST, "/v1/audit-bundles", Some(bundle_body())),
         (Method::GET, "/v1/audit-bundles", None),
+        (Method::POST, "/v1/audits", Some(bundle_body())),
+        (Method::GET, "/v1/audits", None),
         (Method::POST, "/v1/policy/evaluate", Some(bundle_body())),
         (Method::POST, "/v1/batches", Some(batch_body(1))),
         (Method::GET, "/v1/batches/x", None),
@@ -354,6 +365,16 @@ async fn free_tier_gets_402_feature_not_in_tier() {
     assert_eq!(body["code"], "feature_not_in_tier");
     assert_eq!(body["required_tier"], "professional");
     assert_eq!(body["upgrade_url"], "https://example.test/upgrade");
+
+    let result = send(
+        &app,
+        Method::POST,
+        "/v1/audits",
+        Some(KEY),
+        Some(json!({ "audit_id": "license-test" })),
+    )
+    .await;
+    assert_eq!(result.status(), StatusCode::PAYMENT_REQUIRED);
 
     let r = send(
         &app,
@@ -388,6 +409,9 @@ async fn professional_passes_and_gets_licence_headers() {
 
     // Reads are access checks: headers, no consumption.
     let r = send(&app, Method::GET, "/v1/audit-bundles", Some(KEY), None).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(hdr(&r, "x-ratelimit-remaining"), Some("499"));
+    let r = send(&app, Method::GET, "/v1/audits", Some(KEY), None).await;
     assert_eq!(r.status(), StatusCode::OK);
     assert_eq!(hdr(&r, "x-ratelimit-remaining"), Some("499"));
     assert_eq!(gate.snapshot().rate.remaining, 499);
@@ -568,6 +592,9 @@ fn every_v1_route_has_the_agreed_classification() {
     use Feature::{Batch, FullAudit, Remediation};
     let cases = [
         (Method::POST, "/v1/audit-bundles", Metered(FullAudit, 1)),
+        (Method::POST, "/v1/audits", Metered(FullAudit, 1)),
+        (Method::GET, "/v1/audits", Access(FullAudit)),
+        (Method::GET, "/v1/audits/a-1", Access(FullAudit)),
         (Method::GET, "/v1/audit-bundles", Access(FullAudit)),
         (Method::GET, "/v1/audit-bundles/a-1", Access(FullAudit)),
         (Method::DELETE, "/v1/audit-bundles/a-1", Access(FullAudit)),

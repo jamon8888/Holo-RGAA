@@ -86,6 +86,7 @@ impl HistoryEntry {
 struct HistoryState {
     entries: Vec<HistoryEntry>,
     list_state: ListState,
+    page_offset: usize,
     /// Set when a load or a detail read fails, shown instead of the detail.
     message: Option<String>,
 }
@@ -95,6 +96,7 @@ impl HistoryState {
         Self {
             entries: Vec::new(),
             list_state: ListState::default(),
+            page_offset: 0,
             message: None,
         }
     }
@@ -133,7 +135,7 @@ impl HistoryState {
     }
 
     fn reload(&mut self, storage: &Storage) {
-        match load_entries(storage) {
+        match load_entries(storage, self.page_offset) {
             Ok(entries) => {
                 self.entries = entries;
                 self.message = None;
@@ -141,6 +143,22 @@ impl HistoryState {
             }
             Err(e) => self.message = Some(format!("failed to read audit history: {e}")),
         }
+    }
+
+    fn next_page(&mut self, storage: &Storage) {
+        if self.entries.len() < PAGE_SIZE {
+            return;
+        }
+        self.page_offset = self.page_offset.saturating_add(PAGE_SIZE);
+        self.reload(storage);
+    }
+
+    fn previous_page(&mut self, storage: &Storage) {
+        if self.page_offset == 0 {
+            return;
+        }
+        self.page_offset = self.page_offset.saturating_sub(PAGE_SIZE);
+        self.reload(storage);
     }
 
     /// Read the stored result for the selected row and cache its counts.
@@ -169,9 +187,9 @@ impl HistoryState {
     }
 }
 
-fn load_entries(storage: &Storage) -> Result<Vec<HistoryEntry>, StorageError> {
+fn load_entries(storage: &Storage, offset: usize) -> Result<Vec<HistoryEntry>, StorageError> {
     Ok(storage
-        .list_audits(PAGE_SIZE)?
+        .list_audits(PAGE_SIZE, offset)?
         .iter()
         .map(HistoryEntry::from_summary)
         .collect())
@@ -212,6 +230,8 @@ fn history_loop(
                 KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('Q') => break,
                 KeyCode::Down | KeyCode::Char('j') => state.next(),
                 KeyCode::Up | KeyCode::Char('k') => state.previous(),
+                KeyCode::PageDown | KeyCode::Char('n') => state.next_page(storage),
+                KeyCode::PageUp | KeyCode::Char('p') => state.previous_page(storage),
                 KeyCode::Enter => state.load_detail(storage),
                 KeyCode::Char('r') | KeyCode::Char('R') => state.reload(storage),
                 _ => {}
@@ -234,9 +254,11 @@ fn render_history_view(frame: &mut Frame, state: &mut HistoryState) {
 }
 
 fn render_history_list(frame: &mut Frame, state: &mut HistoryState, area: Rect) {
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title("Audit History (r: reload, q: back)");
+    let block = Block::default().borders(Borders::ALL).title(format!(
+        "Audit History ({}–{}; n/p: page, r: reload, q: back)",
+        state.page_offset + usize::from(!state.entries.is_empty()),
+        state.page_offset + state.entries.len()
+    ));
 
     if state.entries.is_empty() {
         frame.render_widget(

@@ -5,8 +5,8 @@
 Le test `pdf_marque_blanche_est_accessible_et_refuse_une_palette_sous_contraste`
 (`rgaa-report/src/report.rs`) vérifie la langue française, le titre PDF, l'arbre
 de structure, l'alternative du logo, l'ordre de lecture et le contraste. Il
-n'a pas tourné localement faute de Chromium ; le job CI « PDF marque blanche
-(Chrome) » l'exécute.
+est exécuté avec `RGAA_CHROMIUM` ; l'invocation passe `--no-sandbox`, requis
+par le binaire headless local quand les user namespaces sont désactivés.
 
 ## Page de revue réelle
 
@@ -19,14 +19,18 @@ par défaut sont affichés ; aucune clé de signature n'est rendue.
 
 Le test `rgaa-api::review::tests::page_contains_three_queues_and_accessibility_contract`
 vérifie le rendu réel : langue, titres, empreinte, labels, `aria-live`, erreur
-annoncée, raccourcis et réglage quatre yeux. Le contrat
+annoncée, raccourcis et réglage quatre yeux. Le rendu a aussi été chargé dans
+Chromium headless via `RGAA_CHROMIUM` : axe-core 4.10.2 a trouvé **0 violation**,
+l'arbre d'accessibilité contient 149 nœuds, le parcours clavier visible suit
+les quatre raccourcis puis le formulaire, et le contraste du texte principal
+mesuré est de 15,31:1. Le contrat
 `rgaa-mcp/tests/compte_surface.rs` interdit les opérations MCP de
 signature/approbation et les primitives de clé.
 
 Le linter statique `rgaa-linter/tests/deliverables.rs` contrôle encore la
 maquette historique ; il ne couvre pas une réponse Axum dynamique. Le contrôle
-Chromium (arbre d'accessibilité, clavier réel et contraste calculé) n'a pas
-tourné localement, faute de Chromium ; il reste à câbler dans la CI sur `/review`.
+Chromium ci-dessus est une preuve locale du rendu de `/review` ; il n'est pas
+encore câblé dans la CI comme test navigateur permanent.
 
 ## Maquette obsolète et limites
 

@@ -23,7 +23,12 @@ pub fn print_to_pdf_chromium(
     let mut print_to_pdf = OsString::from("--print-to-pdf=");
     print_to_pdf.push(pdf);
     let output = Command::new(chromium_bin)
-        .args(["--headless", "--disable-gpu", "--no-pdf-header-footer"])
+        .args([
+            "--headless",
+            "--disable-gpu",
+            "--no-sandbox",
+            "--no-pdf-header-footer",
+        ])
         .arg(print_to_pdf)
         .arg(html)
         .output()

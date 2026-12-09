@@ -11,6 +11,6 @@ pub mod types;
 
 pub use egress::{forbidden_domain, is_forbidden_ip, public_http_url, PublicResolver};
 pub use error::SpiderError;
-pub use inventory::{inventory, Asset, AssetInventory, AssetKind};
+pub use inventory::{inventory, measure_coverage, Asset, AssetCoverage, AssetInventory, AssetKind};
 pub use spider_tool::SpiderTool;
 pub use types::{CrawlSiteArgs, CrawlSiteOutput, CrawlStats, PageSummary};

@@ -449,6 +449,7 @@ mod tests {
             status,
             target: "example.test".into(),
             details: None,
+            citations: Vec::new(),
         };
         let mut previous =
             rgaa_core::AuditBundle::new("p", "https://example.test", Default::default());
@@ -473,6 +474,7 @@ mod tests {
             status: CriterionStatus::Fail,
             target: "example.test".into(),
             details: None,
+            citations: Vec::new(),
         });
         let mut current =
             rgaa_core::AuditBundle::new("c", "https://example.test", Default::default());
@@ -481,6 +483,7 @@ mod tests {
             status: CriterionStatus::Pass,
             target: "example.test".into(),
             details: Some("deterministic".into()),
+            citations: Vec::new(),
         });
 
         let diff = compare(&previous, &current);
@@ -495,5 +498,49 @@ mod tests {
         .unwrap();
         assert!(!legacy.as_object().unwrap().contains_key("controls"));
         let _: rgaa_core::AuditBundle = serde_json::from_value(legacy).unwrap();
+    }
+
+    #[test]
+    fn capture_verdict_bundle_diff_keeps_control_citation() {
+        let preuve = rgaa_collecteur_domaine::Preuve {
+            url: "https://example.test/".into(),
+            domaine: Some("example.test".into()),
+            resolveur: "fixture".into(),
+            spf: rgaa_collecteur_domaine::Lecture::Lue(vec!["v=spf1 -all".into()]),
+            dmarc: rgaa_collecteur_domaine::Lecture::Lue(vec![]),
+            mx: rgaa_collecteur_domaine::Lecture::Lue(vec![]),
+            certificat: rgaa_collecteur_domaine::Lecture::NonApplicable,
+            http: rgaa_collecteur_domaine::Lecture::NonApplicable,
+        };
+        let hash = preuve.sha256().expect("fixture capture hash");
+        let citation = rgaa_core::Citation::crawl(
+            &preuve.url,
+            "2026-12-09T00:00:00Z",
+            format!("sha256:{hash}"),
+        );
+        let control = |status, citations| rgaa_core::ControlResult {
+            id: "deliv.spf.present".into(),
+            status,
+            target: preuve.url.clone(),
+            details: Some(hash.clone()),
+            citations,
+        };
+        let mut previous = rgaa_core::AuditBundle::new("previous", &preuve.url, Default::default());
+        previous
+            .controls
+            .push(control(CriterionStatus::Fail, vec![citation.clone()]));
+        let mut current = rgaa_core::AuditBundle::new("current", &preuve.url, Default::default());
+        current
+            .controls
+            .push(control(CriterionStatus::Pass, vec![citation]));
+
+        let diff = compare(&previous, &current);
+        assert_eq!(diff.resolved_controls.len(), 1);
+        assert_eq!(diff.resolved_controls[0].id, "deliv.spf.present");
+        assert_eq!(diff.resolved_controls[0].citations.len(), 1);
+        assert!(matches!(
+            &diff.resolved_controls[0].citations[0],
+            rgaa_core::Citation::Crawl { evidence_hash, .. } if evidence_hash == &format!("sha256:{hash}")
+        ));
     }
 }

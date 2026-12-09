@@ -270,6 +270,13 @@ struct CompteBriefAsset {
     valeur: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct MemoireAgence {
+    ton: String,
+    secteurs: Vec<String>,
+    references: Vec<String>,
+}
+
 pub(crate) async fn compte_brief(input: CompteBriefInput) -> Result<String, McpFailure> {
     let base = std::env::var("RGAA_COMPTE_BASE_URL").map_err(|_| compte_configuration_error())?;
     let key = std::env::var("RGAA_COMPTE_API_KEY").map_err(|_| compte_configuration_error())?;
@@ -312,7 +319,11 @@ async fn compte_brief_to(
         Some(paths) => Some(evaluate_brief_opportunities(&input.opportunites, date, paths).await?),
         None => None,
     };
-    build_compte_brief(input, account, date, opportunites)
+    let memoire_value =
+        compte_request_to(base, key, reqwest::Method::GET, "/v1/agence/memoire", None).await?;
+    let memoire: MemoireAgence = serde_json::from_value(memoire_value)
+        .map_err(|_| McpFailure::execution("Compte API returned invalid agency memory"))?;
+    build_compte_brief(input, account, date, opportunites, memoire)
 }
 
 fn validate_brief_assets(
@@ -337,6 +348,7 @@ fn build_compte_brief(
     account: CompteBriefAccount,
     date: chrono::NaiveDate,
     opportunites: Option<Vec<rgaa_opportunites::Opportunite>>,
+    memoire: MemoireAgence,
 ) -> Result<String, McpFailure> {
     let compte = rgaa_brief::Compte {
         nom: account.nom,
@@ -371,6 +383,24 @@ fn build_compte_brief(
     .to_markdown();
     if opportunites.is_none() {
         markdown.push_str("\n\nOpportunités non évaluées : aucun catalogue d’instance configuré.");
+    }
+    if !memoire.ton.trim().is_empty()
+        || !memoire.secteurs.is_empty()
+        || !memoire.references.is_empty()
+    {
+        markdown.push_str("\n\nMémoire de l’agence");
+        if !memoire.ton.trim().is_empty() {
+            markdown.push_str("\n- Ton : ");
+            markdown.push_str(memoire.ton.trim());
+        }
+        if !memoire.secteurs.is_empty() {
+            markdown.push_str("\n- Secteurs : ");
+            markdown.push_str(&memoire.secteurs.join(", "));
+        }
+        if !memoire.references.is_empty() {
+            markdown.push_str("\n- Références : ");
+            markdown.push_str(&memoire.references.join(", "));
+        }
     }
     Ok(markdown)
 }
@@ -823,12 +853,33 @@ mod tests {
             mandat_present: false,
         };
         let date = parse_brief_date("2026-12-04").expect("fixture date");
-        let markdown =
-            build_compte_brief(input.clone(), account.clone(), date, None).expect("brief");
+        let markdown = build_compte_brief(
+            input.clone(),
+            account.clone(),
+            date,
+            None,
+            MemoireAgence {
+                ton: String::new(),
+                secteurs: vec![],
+                references: vec![],
+            },
+        )
+        .expect("brief");
         assert!(markdown.contains("aucun catalogue d’instance configuré"));
         assert_eq!(
             markdown,
-            build_compte_brief(input, account, date, None).expect("brief")
+            build_compte_brief(
+                input,
+                account,
+                date,
+                None,
+                MemoireAgence {
+                    ton: String::new(),
+                    secteurs: vec![],
+                    references: vec![]
+                }
+            )
+            .expect("brief")
         );
     }
 
@@ -966,6 +1017,11 @@ origine = "verdict_automatique"
             },
             date,
             Some(opportunities),
+            MemoireAgence {
+                ton: String::new(),
+                secteurs: vec![],
+                references: vec![],
+            },
         )
         .expect("brief with catalogue opportunity");
         assert!(markdown.contains("Offre factice"));

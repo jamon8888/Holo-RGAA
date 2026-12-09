@@ -474,7 +474,7 @@ impl ObscuraBridge {
     pub async fn capture_network(
         &self,
         url: &str,
-        host_is_public: Option<&dyn Fn(&str) -> bool>,
+        host_is_public: Option<&(dyn Fn(&str) -> bool + Sync)>,
     ) -> Result<Vec<NetworkRequest>, String> {
         Ok(self
             .capture_network_with_cookies(url, host_is_public)
@@ -487,7 +487,7 @@ impl ObscuraBridge {
     pub async fn capture_network_with_cookies(
         &self,
         url: &str,
-        host_is_public: Option<&dyn Fn(&str) -> bool>,
+        host_is_public: Option<&(dyn Fn(&str) -> bool + Sync)>,
     ) -> Result<NetworkCapture, String> {
         let Some(host_is_public) = host_is_public else {
             return Ok(NetworkCapture::default());

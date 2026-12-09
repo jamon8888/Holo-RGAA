@@ -1,0 +1,35 @@
+# ESN fictive, éditrice d'une application installée : CRA applicable.
+preuves = ["sha256:inventaire-editeur", "sha256:obs", "sha256:eaa", "sha256:secu", "sha256:cra"]
+
+[compte]
+nom = "ESN fictive éditrice"
+fabricant_produit_distribue = true
+
+[inventaire]
+empreinte = "sha256:inventaire-editeur"
+dependances = 42
+lacunes = 0
+
+[[constats]]
+domaine = "obsolescence"
+controle = "depot.fin_de_vie"
+verdict = "fail"
+empreinte = "sha256:obs"
+
+[[constats]]
+domaine = "eaa"
+controle = "rgaa:1.1"
+verdict = "fail"
+empreinte = "sha256:eaa"
+
+[[constats]]
+domaine = "securite_passive"
+controle = "secu.fixture"
+verdict = "pass"
+empreinte = "sha256:secu"
+
+[[constats]]
+domaine = "cra"
+controle = "depot.vulnerabilites"
+verdict = "fail"
+empreinte = "sha256:cra"

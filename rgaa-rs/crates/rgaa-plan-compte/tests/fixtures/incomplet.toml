@@ -1,0 +1,29 @@
+# ESN fictive au dossier incomplet : rien ne doit se transformer en affirmation.
+preuves = ["sha256:inventaire-incomplet", "sha256:ia"]
+
+[compte]
+nom = "ESN fictive incomplète"
+fabricant_produit_distribue = true
+
+[inventaire]
+empreinte = "sha256:inventaire-incomplet"
+dependances = 3
+lacunes = 2
+
+[[constats]]
+domaine = "obsolescence"
+controle = "depot.fin_de_vie"
+verdict = "needs_review"
+empreinte = "sha256:obs"
+
+[[constats]]
+domaine = "securite_passive"
+controle = "secu.fixture"
+verdict = "fail"
+empreinte = ""
+
+[[constats]]
+domaine = "ai_act"
+controle = "ia.mention"
+verdict = "fail"
+empreinte = "sha256:ia"

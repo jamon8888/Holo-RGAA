@@ -211,7 +211,9 @@ impl Brief {
     }
 }
 
-fn markdown_text(value: &str) -> String {
+/// Échappe un texte dynamique inséré dans un livrable Markdown.
+#[must_use]
+pub fn markdown_text(value: &str) -> String {
     value
         .chars()
         .map(|char| match char {

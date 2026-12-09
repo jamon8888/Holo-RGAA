@@ -8,6 +8,40 @@ pub struct GetAuditInput {
     pub audit_id: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ListAuditsInput {
+    #[serde(default = "default_audit_page_size")]
+    pub limit: usize,
+    #[serde(default)]
+    pub offset: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct AuditSummaryDto {
+    pub id: String,
+    pub url: String,
+    pub taux_global: f64,
+    pub etat_conformite: String,
+    #[schemars(with = "String")]
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+impl From<rgaa_local_store::AuditSummary> for AuditSummaryDto {
+    fn from(summary: rgaa_local_store::AuditSummary) -> Self {
+        Self {
+            id: summary.id,
+            url: summary.url,
+            taux_global: summary.taux_global,
+            etat_conformite: summary.etat_conformite,
+            created_at: summary.created_at,
+        }
+    }
+}
+
+fn default_audit_page_size() -> usize {
+    50
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct AuditResultDto {
     pub audit_id: String,

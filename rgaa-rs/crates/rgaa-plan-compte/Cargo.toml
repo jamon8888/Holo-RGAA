@@ -1,0 +1,18 @@
+[package]
+name = "rgaa-plan-compte"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+
+[dependencies]
+chrono = { workspace = true }
+indexmap = { workspace = true }
+rgaa-brief = { path = "../rgaa-brief" }
+rgaa-catalogue = { path = "../rgaa-catalogue" }
+rgaa-core = { path = "../rgaa-core" }
+rgaa-leviers = { path = "../rgaa-leviers" }
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+toml = { workspace = true }

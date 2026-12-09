@@ -11,4 +11,5 @@ rgaa-obscura = { path = "../rgaa-obscura" }
 serde = { workspace = true }
 
 [dev-dependencies]
+serde_json = { workspace = true }
 toml = { workspace = true }

@@ -8453,6 +8453,7 @@ dependencies = [
  "rgaa-core",
  "rgaa-obscura",
  "serde",
+ "serde_json",
  "toml",
 ]
 

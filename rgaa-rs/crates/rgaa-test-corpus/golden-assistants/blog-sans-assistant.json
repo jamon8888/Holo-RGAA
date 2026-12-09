@@ -1,0 +1,6 @@
+{
+  "url": "https://blog-sans.example/",
+  "html": "<!doctype html><html lang=\"fr\"><body><article><h1>L'intelligence artificielle en 2026</h1><p>Un chatbot n'est pas un assistant au sens du RGAA ; assistant virtuel, intelligence artificielle : des mots, pas un widget.</p></article><script>var chatbot = 'texte de script ignoré';</script></body></html>",
+  "requetes": ["https://blog-sans.example/"],
+  "attendu": { "assistant": false, "prestataire": null, "role": null, "mention": false, "iframe_sans_titre": false }
+}

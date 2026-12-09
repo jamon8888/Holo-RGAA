@@ -60,6 +60,7 @@ impl AnalyzeService for StubAnalyze {
                 duration_ms: 1,
                 igt: None,
                 obscura_version: None,
+                network: None,
             })
         })
     }

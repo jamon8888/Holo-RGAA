@@ -265,6 +265,153 @@ pub fn assemble_page_audit(
 
     // Preserve a row for every in-scope criterion, while keeping silence
     // unresolved rather than turning it into an automatic pass.
+    // Use EnginePlan to route each criterion to its correct primary engine.
+    for criterion in RgaaCriteria::all() {
+        if !audit_type.contains(criterion.id) {
+            continue;
+        }
+        let primary_engine = EnginePlan::primary(&criterion.id);
+        // Criterion owned by axe-core: keep axe-core verdict, mark as routed
+        if primary_engine == Some(PlanEngine::AxeCore) {
+            all_results
+                .entry(criterion.id.to_string())
+                .or_insert_with(|| CriterionResult {
+                    criterion_id: criterion.id.to_string(),
+                    title: criterion.title.to_string(),
+                    classification: criterion.classification,
+                    status: CriterionStatus::NotTested,
+                    violations: vec![],
+                    confidence: None,
+                    raw_confidence: None,
+                    justification: Some("Axe-core route — verdict from axe-core phase".into()),
+                    source: "axe-core-plan".into(),
+                    citations: vec![],
+                    considered_sources: vec![],
+                    tests: vec![],
+                    automated_verdict: None,
+                    verdict_basis: vec![],
+                    evidence: Vec::new(),
+                    confidence_calibration_version: None,
+                    review_required: false,
+                    review_reason: None,
+                    verified_status: None,
+                    review_events: Vec::new(),
+                });
+            continue;
+        }
+        // Criterion owned by deterministic: keep deterministic probe verdict
+        if primary_engine == Some(PlanEngine::Deterministic) {
+            all_results
+                .entry(criterion.id.to_string())
+                .or_insert_with(|| CriterionResult {
+                    criterion_id: criterion.id.to_string(),
+                    title: criterion.title.to_string(),
+                    classification: criterion.classification,
+                    status: CriterionStatus::NotTested,
+                    violations: vec![],
+                    confidence: None,
+                    raw_confidence: None,
+                    justification: Some("Deterministic route — probe verdict to be supplied".into()),
+                    source: "deterministic-plan".into(),
+                    citations: vec![],
+                    considered_sources: vec![],
+                    tests: vec![],
+                    automated_verdict: None,
+                    verdict_basis: vec![],
+                    evidence: Vec::new(),
+                    confidence_calibration_version: None,
+                    review_required: false,
+                    review_reason: None,
+                    verified_status: None,
+                    review_events: Vec::new(),
+                });
+            continue;
+        }
+        // Criterion owned by Holo: will be evaluated by IA
+        if primary_engine == Some(PlanEngine::Holo) {
+            all_results
+                .entry(criterion.id.to_string())
+                .or_insert_with(|| CriterionResult {
+                    criterion_id: criterion.id.to_string(),
+                    title: criterion.title.to_string(),
+                    classification: criterion.classification,
+                    status: CriterionStatus::NotTested,
+                    violations: vec![],
+                    confidence: None,
+                    raw_confidence: None,
+                    justification: Some("Holo route — IA estimate pending".into()),
+                    source: "holo-plan".into(),
+                    citations: vec![],
+                    considered_sources: vec![],
+                    tests: vec![],
+                    automated_verdict: None,
+                    verdict_basis: vec![],
+                    evidence: Vec::new(),
+                    confidence_calibration_version: None,
+                    review_required: false,
+                    review_reason: None,
+                    verified_status: None,
+                    review_events: Vec::new(),
+                });
+            continue;
+        }
+        // Criterion owned by human: manual verification required
+        if primary_engine == Some(PlanEngine::Human) {
+            all_results
+                .entry(criterion.id.to_string())
+                .or_insert_with(|| CriterionResult {
+                    criterion_id: criterion.id.to_string(),
+                    title: criterion.title.to_string(),
+                    classification: Classification::Manuel,
+                    status: CriterionStatus::NeedsReview,
+                    violations: vec![],
+                    confidence: None,
+                    raw_confidence: None,
+                    justification: Some("Human route — manual review required".into()),
+                    source: "human-plan".into(),
+                    citations: vec![],
+                    considered_sources: vec![],
+                    tests: vec![],
+                    automated_verdict: None,
+                    verdict_basis: vec![],
+                    evidence: Vec::new(),
+                    confidence_calibration_version: None,
+                    review_required: true,
+                    review_reason: None,
+                    verified_status: None,
+                    review_events: Vec::new(),
+                });
+            continue;
+        }
+        // Fallback: criterion not in EnginePlan
+        all_results
+            .entry(criterion.id.to_string())
+            .or_insert_with(|| CriterionResult {
+                criterion_id: criterion.id.to_string(),
+                title: criterion.title.to_string(),
+                classification: criterion.classification,
+                status: CriterionStatus::NotTested,
+                violations: vec![],
+                confidence: None,
+                raw_confidence: None,
+                justification: Some("No EnginePlan route found".into()),
+                source: "unrouted".into(),
+                citations: vec![],
+                considered_sources: vec![],
+                tests: vec![],
+                automated_verdict: None,
+                verdict_basis: vec![],
+                evidence: Vec::new(),
+                confidence_calibration_version: None,
+                review_required: false,
+                review_reason: None,
+                verified_status: None,
+                review_events: Vec::new(),
+            });
+        continue;
+    }
+    // Preserve a row for every in-scope criterion, while keeping silence
+    // unresolved rather than turning it into an automatic pass.
     for criterion in RgaaCriteria::all() {
         if !audit_type.contains(criterion.id) {
             continue;

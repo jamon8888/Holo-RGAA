@@ -120,6 +120,7 @@ async fn tools_list_returns_every_registered_tool() {
             "compte_add_asset",
             "compte_brief",
             "compte_create",
+            "compte_demander_validation",
             "compte_get",
             "compte_import",
             "compte_list",
@@ -198,6 +199,24 @@ async fn compte_tool_is_dispatched_over_http_and_rejects_unknown_input() {
     assert!(
         resp["error"].is_object(),
         "unknown field must fail before network access: {resp}"
+    );
+}
+
+#[tokio::test]
+async fn validation_request_reaches_the_http_handler() {
+    let (addr, _h) = spawn(Duration::ZERO).await;
+    let response = rpc(addr, serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "compte_demander_validation", "arguments": {
+            "compte_id": "00000000-0000-0000-0000-000000000001", "cible": "", "empreinte": "hash", "motif": "test"
+        }}
+    })).await;
+    assert!(
+        response["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("validation request fields must not be empty"),
+        "{response}"
     );
 }
 

@@ -21,7 +21,7 @@ pub fn regles_du_depot() -> Result<Regles, ErreurChargement> {
     depuis_toml(REGLES_TOML)
 }
 
-const CONTROLES_EXISTANTS: &[&str] = &[
+const CONTROLES_METIER: &[&str] = &[
     "deliv.spf.present",
     "deliv.dmarc.present",
     "deliv.mx.present",
@@ -90,7 +90,7 @@ pub enum Violation {
     ControleInexistant { regle: String, controle: String },
 }
 
-/// Vérifie les identifiants, déclencheurs, contrôles au format `N.M` et offres référencées.
+/// Vérifie les identifiants, déclencheurs, critères RGAA ou contrôles métier et offres référencées.
 #[must_use = "les violations doivent être corrigées avant publication"]
 pub fn validate(regles: &Regles, catalogue: &Catalogue) -> Result<(), Vec<Violation>> {
     let mut violations = Vec::new();
@@ -105,6 +105,11 @@ pub fn validate(regles: &Regles, catalogue: &Catalogue) -> Result<(), Vec<Violat
             violations.push(Violation::AucunDeclencheur(regle.id.clone()));
         }
         for controle in &regle.controles_rgaa {
+            if CONTROLES_METIER.contains(&controle.as_str())
+                || rgaa_core::RgaaCriteria::find(controle).is_some()
+            {
+                continue;
+            }
             let mut parties = controle.split('.');
             let valide = parties.next().is_some_and(|partie| {
                 !partie.is_empty() && partie.bytes().all(|b| b.is_ascii_digit())
@@ -116,8 +121,7 @@ pub fn validate(regles: &Regles, catalogue: &Catalogue) -> Result<(), Vec<Violat
                     regle: regle.id.clone(),
                     controle: controle.clone(),
                 });
-            }
-            if valide && !CONTROLES_EXISTANTS.contains(&controle.as_str()) {
+            } else {
                 violations.push(Violation::ControleInexistant {
                     regle: regle.id.clone(),
                     controle: controle.clone(),

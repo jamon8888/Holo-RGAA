@@ -1,0 +1,8 @@
+{
+  "name": "rgaa-video",
+  "version": "0.1.0",
+  "description": "Plugin vidéo sur le moteur MCP partagé.",
+  "author": { "name": "Holo RGAA", "url": "https://github.com/jamon8888/Holo-RGAA" },
+  "license": "MIT",
+  "keywords": ["video", "audit", "mcp"]
+}

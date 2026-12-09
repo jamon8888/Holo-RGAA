@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "rgaa-mcp": {
+      "type": "stdio",
+      "command": "rgaa-mcp",
+      "args": ["--groups", "obso"]
+    }
+  }
+}

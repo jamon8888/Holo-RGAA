@@ -3,7 +3,7 @@ name = "rgaa-collecteur-domaine"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Collecte passive d'un domaine : DNS (SPF, DMARC, MX), certificat TLS, en-têtes HTTP"
+description = "Collecte passive d'un domaine : DNS (SPF, DMARC, MX), certificat TLS, en-têtes HTTP, stack"
 rust-version.workspace = true
 
 [dependencies]
@@ -14,6 +14,8 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 # `hazmat` : seulement pour le profil `Raw`, qui lit les certificats hors RFC 5280.
 x509-cert = { version = "0.3", default-features = false, features = ["std", "hazmat"] }
 psl = "2"
+# Déjà compilé via spider : lecture des marqueurs HTML (F-CAR-3).
+lol_html = "2"
 sha2 = "0.10"
 url = "2"
 chrono = { workspace = true }

@@ -110,7 +110,8 @@ expected_tools="$(
             print line
             in_tool = 0
         }
-    ' "$SOURCE" | sort
+    ' "$SOURCE" | sort | grep -vx explore
+    # shortcut: `explore` n'existe qu'avec la feature dev-explore, absente des binaires testés ; parser les #[cfg] si d'autres outils sont gatés.
 )"
 
 if [ -z "$expected_tools" ]; then

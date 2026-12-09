@@ -364,7 +364,11 @@ pub fn render_declaration_fr_with_brand(
     let _ = writeln!(out, "<html lang=\"fr\">");
     let _ = writeln!(out, "<head><meta charset=\"utf-8\">");
     if let Some(brand) = brand {
-        let _ = writeln!(out, "<style>header {{ background: linear-gradient(135deg, {}, {}); color: #fff; padding: 1rem; }} .brand-logo {{ max-height: 3rem; max-width: 12rem; }}</style>", brand.primary_color, brand.secondary_color);
+        let _ = writeln!(
+            out,
+            "{}<style>header {{ padding: 1rem; }}</style>",
+            brand.style_html()
+        );
     }
     let _ = writeln!(
         out,
@@ -373,12 +377,7 @@ pub fn render_declaration_fr_with_brand(
     );
     let _ = writeln!(out, "<body><main>");
     if let Some(brand) = brand {
-        let logo = brand
-            .logo_data_uri
-            .as_ref()
-            .map(|uri| format!("<img class=\"brand-logo\" alt=\"\" src=\"{uri}\"> "))
-            .unwrap_or_default();
-        let _ = writeln!(out, "<header>{logo}{}</header>", echappe(&brand.name));
+        let _ = writeln!(out, "<header>{}</header>", brand.identity_html());
     }
     let _ = writeln!(out, "<h1>Déclaration d'accessibilité</h1>");
     let _ = writeln!(

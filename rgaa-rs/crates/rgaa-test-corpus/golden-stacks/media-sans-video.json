@@ -1,0 +1,30 @@
+{
+  "account_id": "media-sans-video",
+  "url": "https://media-sans-video.example/",
+  "en_tetes": {
+    "x-powered-by": [
+      "Next.js"
+    ],
+    "server": [
+      "cloudflare"
+    ]
+  },
+  "html": "<!doctype html><html lang=\"fr\"><body><div id=\"__next\"></div><script id=\"__NEXT_DATA__\" type=\"application/json\">{}</script><script src=\"/_next/static/chunks/main-8d3f1a.js\"></script></body></html>",
+  "requetes": [
+    "https://media-sans-video.example/_next/static/chunks/main-8d3f1a.js"
+  ],
+  "attendu": [
+    {
+      "nom": "nextjs",
+      "version": null
+    },
+    {
+      "nom": "cloudflare",
+      "version": null
+    },
+    {
+      "nom": "react",
+      "version": null
+    }
+  ]
+}

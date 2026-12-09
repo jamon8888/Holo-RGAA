@@ -336,6 +336,8 @@ fn assert_cli_report_does_not_claim_conformance(audit: &AuditResult) {
             log_file: None,
         },
         input,
+        marque: None,
+        pdf: None,
     })
     .expect("CLI report renderer should succeed");
     assert_eq!(exit, 0);

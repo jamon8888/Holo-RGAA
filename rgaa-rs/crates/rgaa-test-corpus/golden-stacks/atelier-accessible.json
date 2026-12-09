@@ -1,0 +1,46 @@
+{
+  "account_id": "atelier-accessible",
+  "url": "https://atelier.example/",
+  "en_tetes": {
+    "server": [
+      "Apache/2.4.57 (Debian)"
+    ],
+    "x-powered-by": [
+      "PHP/8.1.2"
+    ],
+    "link": [
+      "<https://atelier.example/wp-json/>; rel=\"https://api.w.org/\""
+    ]
+  },
+  "html": "<!doctype html><html lang=\"fr\"><head><meta name=\"generator\" content=\"WordPress 6.4.2\"><!-- <meta name=\"generator\" content=\"WordPress 4.0\"> --><meta name=\"generator\" content=\"WooCommerce 8.4.0\"><link rel=\"stylesheet\" href=\"/wp-content/themes/atelier/style.css?ver=6.4.2\"><script src=\"/wp-includes/js/jquery/jquery.min.js?ver=3.7.1\"></script></head><body><p>Nous avons quitté Drupal 7.1 en 2020.</p><a href=\"https://partenaire.test/sites/default/files/plaquette.pdf\">Plaquette</a><img src=\"https://partenaire.test/sites/default/files/logo.png\" alt=\"Partenaire\"></body></html>",
+  "requetes": [
+    "https://atelier.example/wp-includes/js/jquery/jquery.min.js?ver=3.7.1",
+    "https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"
+  ],
+  "attendu": [
+    {
+      "nom": "wordpress",
+      "version": "6.4.2"
+    },
+    {
+      "nom": "woocommerce",
+      "version": "8.4.0"
+    },
+    {
+      "nom": "php",
+      "version": "8.1.2"
+    },
+    {
+      "nom": "apache-http-server",
+      "version": "2.4.57"
+    },
+    {
+      "nom": "jquery",
+      "version": null
+    },
+    {
+      "nom": "bootstrap",
+      "version": "5.3.2"
+    }
+  ]
+}

@@ -234,6 +234,83 @@ async fn org_isolation_stale_children_hash_and_cascade() {
 
 #[tokio::test]
 #[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
+async fn account_scoped_bundle_replacement_prunes_removed_children() {
+    let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");
+    let storage = PostgresStorage::new(&url)
+        .await
+        .expect("connect and migrate schema");
+    let repo = Repository::new(storage.pool());
+    let org = repo
+        .create_organization("account-bundle-replace", "free")
+        .await
+        .expect("org");
+    let account = uuid::Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO comptes_clients (id, org_id, nom, statut) VALUES ($1, $2, 'client', 'client')",
+    )
+    .bind(account)
+    .bind(org.id)
+    .execute(storage.pool())
+    .await
+    .expect("account");
+    let id = format!("account-replace-{}", uuid::Uuid::new_v4());
+    let mut payload = bundle(&id);
+    storage
+        .put_bundle_for_org_and_compte(org.id, Some(account), &payload)
+        .await
+        .expect("initial bundle");
+    payload.findings.pop();
+    payload.checkpoints.pop();
+    storage
+        .put_bundle_for_org_and_compte(org.id, Some(account), &payload)
+        .await
+        .expect("replacement bundle");
+    let findings: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM findings WHERE audit_id=$1 AND org_id=$2 AND compte_id=$3",
+    )
+    .bind(&id)
+    .bind(org.id)
+    .bind(account)
+    .fetch_one(storage.pool())
+    .await
+    .expect("findings");
+    let checkpoints: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM checkpoints WHERE audit_id=$1 AND org_id=$2 AND compte_id=$3",
+    )
+    .bind(&id)
+    .bind(org.id)
+    .bind(account)
+    .fetch_one(storage.pool())
+    .await
+    .expect("checkpoints");
+    assert_eq!((findings, checkpoints), (1, 1));
+    sqlx::query("DELETE FROM audit_logs WHERE audit_id=$1 AND org_id=$2")
+        .bind(&id)
+        .bind(org.id)
+        .execute(storage.pool())
+        .await
+        .expect("cleanup logs");
+    sqlx::query("DELETE FROM audit_bundle_versions WHERE audit_id=$1 AND org_id=$2")
+        .bind(&id)
+        .bind(org.id)
+        .execute(storage.pool())
+        .await
+        .expect("cleanup bundles");
+    sqlx::query("DELETE FROM audits WHERE id=$1 AND org_id=$2")
+        .bind(&id)
+        .bind(org.id)
+        .execute(storage.pool())
+        .await
+        .expect("cleanup audit");
+    sqlx::query("DELETE FROM organizations WHERE id=$1")
+        .bind(org.id)
+        .execute(storage.pool())
+        .await
+        .expect("cleanup");
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
 async fn account_purge_cascades_capture_dom_bundle_and_derivatives() {
     let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");
     let storage = PostgresStorage::new(&url)
@@ -351,6 +428,13 @@ async fn account_purge_cascades_capture_dom_bundle_and_derivatives() {
             .await
             .expect("survivor audit");
     assert_eq!(survivor_count, 1, "purge crossed account boundary");
+
+    sqlx::query("DELETE FROM audits WHERE org_id = $1 AND compte_id = $2")
+        .bind(org.id)
+        .bind(survivor)
+        .execute(storage.pool())
+        .await
+        .expect("cleanup survivor audit");
 
     sqlx::query("DELETE FROM organizations WHERE id = $1")
         .bind(org.id)

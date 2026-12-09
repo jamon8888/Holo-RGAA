@@ -494,21 +494,35 @@ impl Storage for PostgresStorage {
             .bind(&bundle.audit_id).bind(&bundle.url).bind(data).bind(taux).bind("incomplet")
             .bind(&bundle.schema_version).bind(&bundle.audit_id).bind(serde_json::to_value(&bundle.config)?)
             .bind(org_id).bind(compte_id).execute(&mut *tx).await?;
-        // Reuse the established writer for the detailed children only when no
-        // account is requested; account-scoped writes are intentionally explicit.
+        let finding_ids: Vec<&str> = bundle.findings.iter().map(|f| f.id.as_str()).collect();
         for finding in &bundle.findings {
-            sqlx::query("INSERT INTO findings (id,audit_id,finding_id,rule,url,target,status,source,details,org_id,compte_id,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NOW()) ON CONFLICT (audit_id,finding_id) DO UPDATE SET details=EXCLUDED.details,status=EXCLUDED.status,compte_id=EXCLUDED.compte_id")
+            sqlx::query("INSERT INTO findings (id,audit_id,finding_id,rule,criterion_id,url,target,component_path,status,severity,fingerprint,evidence_kind,evidence_hash,source,details,org_id,compte_id,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,NOW()) ON CONFLICT (audit_id,finding_id) DO UPDATE SET rule=EXCLUDED.rule,criterion_id=EXCLUDED.criterion_id,url=EXCLUDED.url,target=EXCLUDED.target,component_path=EXCLUDED.component_path,status=EXCLUDED.status,severity=EXCLUDED.severity,fingerprint=EXCLUDED.fingerprint,evidence_kind=EXCLUDED.evidence_kind,evidence_hash=EXCLUDED.evidence_hash,source=EXCLUDED.source,details=EXCLUDED.details,compte_id=EXCLUDED.compte_id")
                 .bind(Uuid::new_v4()).bind(&bundle.audit_id).bind(&finding.id).bind(&finding.rule)
-                .bind(&finding.url).bind(&finding.target).bind(format!("{:?}", finding.status)).bind(&finding.source)
-                .bind(serde_json::to_value(&finding.details)?).bind(org_id).bind(compte_id).execute(&mut *tx).await?;
+                .bind(finding.criterion_id.as_ref().map(|id| id.finding_wire_id().into_owned()))
+                .bind(&finding.url).bind(&finding.target).bind(&finding.component_path)
+                .bind(format!("{:?}", finding.status)).bind(&finding.severity)
+                .bind(rgaa_core::FindingFingerprint::from_finding(finding))
+                .bind(finding.evidence.iter().map(|e| e.kind.clone()).collect::<Vec<_>>())
+                .bind(finding.evidence.iter().map(|e| e.hash.clone()).collect::<Vec<_>>())
+                .bind(&finding.source).bind(serde_json::to_value(&finding.details)?).bind(org_id).bind(compte_id)
+                .execute(&mut *tx).await?;
         }
+        sqlx::query("DELETE FROM findings WHERE audit_id=$1 AND org_id=$2 AND compte_id IS NOT DISTINCT FROM $3 AND NOT (finding_id=ANY($4))")
+            .bind(&bundle.audit_id).bind(org_id).bind(compte_id).bind(&finding_ids).execute(&mut *tx).await?;
+        let checkpoint_ids: Vec<&str> = bundle
+            .checkpoints
+            .iter()
+            .map(|c| c.checkpoint_id.as_str())
+            .collect();
         for checkpoint in &bundle.checkpoints {
             sqlx::query("INSERT INTO checkpoints (id,audit_id,checkpoint_id,criterion_id,status,evidence,summary,org_id,compte_id,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW()) ON CONFLICT (audit_id,checkpoint_id) DO UPDATE SET status=EXCLUDED.status,summary=EXCLUDED.summary,compte_id=EXCLUDED.compte_id")
                 .bind(Uuid::new_v4()).bind(&bundle.audit_id).bind(&checkpoint.checkpoint_id).bind(&checkpoint.criterion_id)
                 .bind(format!("{:?}", checkpoint.status)).bind(serde_json::to_value(&checkpoint.evidence)?).bind(&checkpoint.summary)
                 .bind(org_id).bind(compte_id).execute(&mut *tx).await?;
         }
-        sqlx::query("INSERT INTO audit_bundle_versions (id,audit_id,version,bundle_hash,schema_version,org_id,compte_id,uploaded_at) VALUES ($1,$2,COALESCE((SELECT MAX(version) FROM audit_bundle_versions WHERE audit_id=$2 AND org_id=$6),0)+1,$3,$4,$5,$6,NOW())")
+        sqlx::query("DELETE FROM checkpoints WHERE audit_id=$1 AND org_id=$2 AND compte_id IS NOT DISTINCT FROM $3 AND NOT (checkpoint_id=ANY($4))")
+            .bind(&bundle.audit_id).bind(org_id).bind(compte_id).bind(&checkpoint_ids).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO audit_bundle_versions (id,audit_id,version,bundle_hash,schema_version,org_id,compte_id,uploaded_at) VALUES ($1,$2,COALESCE((SELECT MAX(version) FROM audit_bundle_versions WHERE audit_id=$2 AND org_id=$5 AND compte_id IS NOT DISTINCT FROM $6),0)+1,$3,$4,$5,$6,NOW())")
             .bind(Uuid::new_v4()).bind(&bundle.audit_id).bind(compute_bundle_hash(bundle)?).bind(&bundle.schema_version).bind(org_id).bind(compte_id).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO audit_logs (id,audit_id,action,org_id,compte_id,timestamp) VALUES ($1,$2,'bundle_saved',$3,$4,NOW())")
             .bind(Uuid::new_v4()).bind(&bundle.audit_id).bind(org_id).bind(compte_id).execute(&mut *tx).await?;

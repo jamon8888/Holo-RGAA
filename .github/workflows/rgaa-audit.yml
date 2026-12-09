@@ -30,6 +30,10 @@ env:
   RGA_AUDIT_MODE: ${{ github.event.inputs.mode || 'smoke' }}
   RGA_BASELINE_AUDIT_ID: ${{ github.event.inputs.baseline_audit_id }}
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   prepare:
     name: Prepare audit environment

@@ -45,6 +45,8 @@ members = [
     "crates/rgaa-plan-compte",
     "crates/rgaa-collecteur-depot",
     "crates/rgaa-audit-contenu",
+    "crates/rgaa-audit-obsolescence",
+    "crates/rgaa-audit-assistants-ia",
     "crates/rgaa-audit-performance",
     "crates/rgaa-audit-design-system",
     "crates/rgaa-connecteurs",

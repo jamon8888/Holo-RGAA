@@ -1,0 +1,251 @@
+//! Routes `/v1/research` (#749, F-AR-1) : plans Auto Research en Mode
+//! Instance.
+//!
+//! Un plan est un livrable (R10/D7) : l'API crée et lit, elle n'approuve
+//! jamais. Les prix viennent de la configuration de l'instance
+//! (`RGAA_RESEARCH_COUT_PAR_PAGE`), jamais du corps de la requête (R9,
+//! DC-5) ; la création part en `pending_approval` comme dans
+//! `rgaa-research::EtatPlan`.
+
+use axum::{
+    extract::{Extension, Path, Query, State},
+    http::StatusCode,
+    routing::{get, post},
+    Json, Router,
+};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{routes::AuthContext, AppState};
+
+const MAX_DESCRIPTION_CHARS: usize = 4_096;
+const MAX_CONCURRENTS: usize = 50;
+const MAX_SEEDS: usize = 200;
+const MAX_PAGES: u32 = 100_000;
+const MAX_REQUETES: u32 = 1_000_000;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateResearchPlan {
+    pub compte_id: Uuid,
+    pub description: String,
+    pub marche: String,
+    pub langue: String,
+    #[serde(default)]
+    pub concurrents: Vec<String>,
+    #[serde(default)]
+    pub seeds: Vec<String>,
+    pub pages: u32,
+    pub requetes: u32,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct ResearchPlan {
+    pub id: Uuid,
+    pub compte_id: Uuid,
+    pub statut: String,
+    pub description: String,
+    pub marche: String,
+    pub langue: String,
+    pub concurrents: Vec<String>,
+    pub seeds: Vec<String>,
+    pub pages_cibles: i32,
+    pub requetes_ciblees: i32,
+    pub estimation_cout: f64,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Tarif par page depuis la configuration de l'instance. Sans réglage, la
+/// création de plan est refusée avec l'instruction (aucun prix dans le code).
+pub fn cout_par_page() -> Result<f64, String> {
+    std::env::var("RGAA_RESEARCH_COUT_PAR_PAGE")
+        .ok()
+        .filter(|valeur| !valeur.trim().is_empty())
+        .ok_or_else(|| {
+            "research cost per page is not configured; set RGAA_RESEARCH_COUT_PAR_PAGE from the instance configuration"
+                .to_string()
+        })?
+        .parse::<f64>()
+        .map_err(|_| "invalid research cost per page".to_string())
+        .and_then(|cout| {
+            if cout.is_finite() && cout >= 0.0 {
+                Ok(cout)
+            } else {
+                Err("invalid research cost per page".to_string())
+            }
+        })
+}
+
+fn estimation(pages: u32, cout_par_page: f64) -> f64 {
+    (f64::from(pages) * cout_par_page * 100.0).round() / 100.0
+}
+
+fn valider(demande: &CreateResearchPlan) -> Result<(), (StatusCode, String)> {
+    if demande.description.trim().is_empty()
+        || demande.description.chars().count() > MAX_DESCRIPTION_CHARS
+    {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "description invalide".into(),
+        ));
+    }
+    if demande.marche.trim().is_empty() || demande.langue.trim().is_empty() {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "marche et langue obligatoires".into(),
+        ));
+    }
+    if demande.concurrents.len() > MAX_CONCURRENTS {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "trop de concurrents".into(),
+        ));
+    }
+    if demande.seeds.len() > MAX_SEEDS {
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, "trop de seeds".into()));
+    }
+    if demande.pages == 0 || demande.pages > MAX_PAGES {
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, "pages hors bornes".into()));
+    }
+    if demande.requetes == 0 || demande.requetes > MAX_REQUETES {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "requetes hors bornes".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Crée un plan en `pending_approval`, borné au tenant. Le compte doit
+/// appartenir à l'organisation : la jointure garantit la frontière tenant.
+#[tracing::instrument(skip(state, auth), fields(org_id = %auth.org_id))]
+pub async fn create_plan(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Json(demande): Json<CreateResearchPlan>,
+) -> Result<(StatusCode, Json<ResearchPlan>), (StatusCode, String)> {
+    valider(&demande)?;
+    let cout = cout_par_page().map_err(|message| (StatusCode::PRECONDITION_FAILED, message))?;
+    let estimation = estimation(demande.pages, cout);
+
+    let plan: ResearchPlan = sqlx::query_as::<_, ResearchPlan>(
+        "INSERT INTO research_plans
+            (org_id, compte_id, statut, description, marche, langue,
+             concurrents, seeds, pages_ciblees, requetes_ciblees, estimation_cout)
+         SELECT $1, c.id, 'pending_approval', $3, $4, $5, $6, $7, $8, $9, $10
+         FROM comptes_clients c
+         WHERE c.org_id = $1 AND c.id = $2
+         RETURNING id, compte_id, statut, description, marche, langue,
+                   concurrents, seeds, pages_ciblees, requetes_ciblees,
+                   estimation_cout, created_at",
+    )
+    .bind(auth.org_id)
+    .bind(demande.compte_id)
+    .bind(demande.description.trim())
+    .bind(demande.marche.trim())
+    .bind(demande.langue.trim())
+    .bind(&demande.concurrents)
+    .bind(&demande.seeds)
+    .bind(i32::try_from(demande.pages).unwrap_or(i32::MAX))
+    .bind(i32::try_from(demande.requetes).unwrap_or(i32::MAX))
+    .bind(estimation)
+    .fetch_one(state.storage.pool())
+    .await
+    .map_err(|erreur| match erreur {
+        sqlx::Error::RowNotFound => (
+            StatusCode::NOT_FOUND,
+            "compte inconnu pour cette organisation".into(),
+        ),
+        autre => (StatusCode::INTERNAL_SERVER_ERROR, autre.to_string()),
+    })?;
+
+    Ok((StatusCode::CREATED, Json(plan)))
+}
+
+/// Lit un plan, borné au tenant (U-3 : tout identifiant renvoyé est relisible).
+pub async fn get_plan(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Path(plan_id): Path<Uuid>,
+) -> Result<Json<ResearchPlan>, (StatusCode, String)> {
+    let plan: ResearchPlan = sqlx::query_as::<_, ResearchPlan>(
+        "SELECT id, compte_id, statut, description, marche, langue,
+                concurrents, seeds, pages_ciblees, requetes_ciblees,
+                estimation_cout, created_at
+         FROM research_plans
+         WHERE org_id = $1 AND id = $2",
+    )
+    .bind(auth.org_id)
+    .bind(plan_id)
+    .fetch_optional(state.storage.pool())
+    .await
+    .map_err(|erreur| (StatusCode::INTERNAL_SERVER_ERROR, erreur.to_string()))?
+    .ok_or((StatusCode::NOT_FOUND, "plan inconnu".into()))?;
+
+    Ok(Json(plan))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ListResearchPlans {
+    #[serde(default)]
+    pub compte_id: Option<Uuid>,
+    #[serde(default)]
+    pub limit: Option<i64>,
+    #[serde(default)]
+    pub offset: Option<i64>,
+}
+
+pub async fn list_plans(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Query(params): Query<ListResearchPlans>,
+) -> Result<Json<Vec<ResearchPlan>>, (StatusCode, String)> {
+    let limite = params.limit.unwrap_or(50).clamp(1, 200);
+    let decalage = params.offset.unwrap_or(0).max(0);
+    let plans = match params.compte_id {
+        Some(compte_id) => {
+            sqlx::query_as::<_, ResearchPlan>(
+                "SELECT id, compte_id, statut, description, marche, langue,
+                        concurrents, seeds, pages_ciblees, requetes_ciblees,
+                        estimation_cout, created_at
+                 FROM research_plans
+                 WHERE org_id = $1 AND compte_id = $2
+                 ORDER BY created_at DESC
+                 LIMIT $3 OFFSET $4",
+            )
+            .bind(auth.org_id)
+            .bind(compte_id)
+            .bind(limite)
+            .bind(decalage)
+            .fetch_all(state.storage.pool())
+            .await
+        }
+        None => {
+            sqlx::query_as::<_, ResearchPlan>(
+                "SELECT id, compte_id, statut, description, marche, langue,
+                        concurrents, seeds, pages_ciblees, requetes_ciblees,
+                        estimation_cout, created_at
+                 FROM research_plans
+                 WHERE org_id = $1
+                 ORDER BY created_at DESC
+                 LIMIT $2 OFFSET $3",
+            )
+            .bind(auth.org_id)
+            .bind(limite)
+            .bind(decalage)
+            .fetch_all(state.storage.pool())
+            .await
+        }
+    }
+    .map_err(|erreur| (StatusCode::INTERNAL_SERVER_ERROR, erreur.to_string()))?;
+
+    Ok(Json(plans))
+}
+
+/// Le contrat U-3 : tout identifiant renvoyé est relisible. Ces routes ne
+/// touchent jamais la route historique `/audit`.
+pub fn research_router() -> Router<AppState> {
+    Router::new()
+        .route("/v1/research/plans", post(create_plan).get(list_plans))
+        .route("/v1/research/plans/:id", get(get_plan))
+}

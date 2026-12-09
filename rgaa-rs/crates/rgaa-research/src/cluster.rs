@@ -124,6 +124,7 @@ pub fn clusteriser(observations: &[Observation], regles: &ReglesClustering) -> V
                     commun.intersection(&obs[*i].pages).cloned().collect()
                 });
 <<<<<<< HEAD
+<<<<<<< HEAD
             // Major 1: empty intersection does NOT mean unobserved.
             // - If ALL members have empty pages → NouvellePage (gap).
             // - If some have pages but intersection is empty → Consolidation (divergent pages).
@@ -135,6 +136,11 @@ pub fn clusteriser(observations: &[Observation], regles: &ReglesClustering) -> V
             } else if any_multi || pages_communes.is_empty() {
 =======
             let cible = if pages_communes.is_empty() {
+=======
+            // Une chaîne de requêtes liées deux à deux peut n'avoir aucune page
+            // commune à toutes : seul un cluster sans aucune page est un gap.
+            let cible = if indices.iter().all(|i| obs[*i].pages.is_empty()) {
+>>>>>>> a44ab7c5 (fix(auto-research): borne max_lignes exacte, export tronqué signalé, gap de cluster)
                 Cible::NouvellePage
             } else if indices.iter().any(|i| obs[*i].pages.len() > 1) {
 >>>>>>> 34599868 (feat(research): noyau Auto Research — plan, co-rank et constats (F-AR))
@@ -198,6 +204,9 @@ mod tests {
 
     #[test]
 <<<<<<< HEAD
+<<<<<<< HEAD
+=======
+>>>>>>> a44ab7c5 (fix(auto-research): borne max_lignes exacte, export tronqué signalé, gap de cluster)
     fn chaine_sans_page_commune_n_est_pas_un_gap() {
         // a-b et b-c sont liées (Jaccard 1/3), a et c ne partagent rien.
         let observations = vec![
@@ -212,8 +221,11 @@ mod tests {
     }
 
     #[test]
+<<<<<<< HEAD
 =======
 >>>>>>> 34599868 (feat(research): noyau Auto Research — plan, co-rank et constats (F-AR))
+=======
+>>>>>>> a44ab7c5 (fix(auto-research): borne max_lignes exacte, export tronqué signalé, gap de cluster)
     fn seuil_configurable_sans_surprise() {
         let observations = vec![obs("a", &["/1", "/2"], 10), obs("b", &["/1", "/3"], 9)];
         assert_eq!(

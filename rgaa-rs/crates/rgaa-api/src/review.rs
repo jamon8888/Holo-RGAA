@@ -3,9 +3,109 @@
 //! The page is deliberately served by the instance API. MCP has no route to
 //! this module and receives neither a signing key nor a decision writer.
 
-use axum::{extract::Extension, response::Html};
+use axum::{
+    extract::{Extension, Form, State},
+    http::StatusCode,
+    response::{Html, IntoResponse, Response},
+};
+use chrono::Utc;
+use rgaa_core::{
+    BusinessImpact, CriterionStatus, ReviewDecision, ReviewEvent, ReviewSigningKey, ReviewTarget,
+};
+use serde::Deserialize;
+use uuid::Uuid;
 
 use crate::routes::AuthContext;
+use crate::AppState;
+
+#[derive(Debug, Deserialize)]
+pub struct ReviewSubmission {
+    #[serde(default = "default_target_kind")]
+    pub target_kind: String,
+    #[serde(default)]
+    pub target_id: String,
+    pub decision: String,
+    pub impact: Option<BusinessImpact>,
+    pub reason: String,
+    pub fingerprint: Option<String>,
+    pub control_version: Option<String>,
+    pub test_key: Option<String>,
+}
+
+fn default_target_kind() -> String {
+    "deliverable".to_owned()
+}
+
+/// Records an authenticated, HMAC-signed review decision. The signing key is
+/// read only by the API process and is never placed in a response or tool DTO.
+pub async fn submit(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Form(input): Form<ReviewSubmission>,
+) -> Result<Response, StatusCode> {
+    let decision_status = match input.decision.as_str() {
+        "conforme" | "approuve" => CriterionStatus::Pass,
+        "non_conforme" | "refuse" => CriterionStatus::Fail,
+        "non_applicable" => CriterionStatus::NotApplicable,
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    if input.decision == "refuse" && input.reason.trim().is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let target = match input.target_kind.as_str() {
+        "rgaa_test" => ReviewTarget::RgaaTest {
+            criterion_id: input.target_id.clone(),
+            test_key: input.test_key.clone(),
+        },
+        "control" => ReviewTarget::Control {
+            control_id: input.target_id.clone(),
+        },
+        "deliverable" => ReviewTarget::Deliverable {
+            deliverable_id: input.target_id.clone(),
+        },
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    if input.target_id.trim().is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let account = auth.key_id.to_string();
+    let decision = ReviewDecision {
+        target,
+        account: Some(account.clone()),
+        evidence_digest: input.fingerprint.filter(|v| !v.trim().is_empty()),
+        control_version: input.control_version.filter(|v| !v.trim().is_empty()),
+        signature: None,
+        business_impact: input.impact,
+        carried_from: None,
+        event: ReviewEvent {
+            status: decision_status,
+            author: account,
+            reviewed_at: Utc::now().to_rfc3339(),
+            reason: input.reason,
+            evidence: Vec::new(),
+        },
+    };
+    let key = review_key(auth.key_id).ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+    let decision = decision.sign(&key);
+    let id = state
+        .storage
+        .save_review_decision(auth.org_id, &decision)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok((
+        StatusCode::CREATED,
+        axum::Json(serde_json::json!({ "id": id, "decision": decision })),
+    )
+        .into_response())
+}
+
+fn review_key(key_id: Uuid) -> Option<ReviewSigningKey> {
+    std::env::var(format!("RGAA_REVIEW_SIGNING_KEY_{key_id}"))
+        .or_else(|_| std::env::var("RGAA_REVIEW_SIGNING_KEY"))
+        .ok()
+        .filter(|key| !key.is_empty())
+        .map(ReviewSigningKey::new)
+}
 
 /// Renders the review surface for an authenticated personal account.
 pub async fn page(Extension(auth): Extension<AuthContext>) -> Html<String> {
@@ -40,6 +140,7 @@ pub async fn page(Extension(auth): Extension<AuthContext>) -> Html<String> {
   <article id="detail" class="detail" aria-labelledby="detail-title"><h2 id="detail-title">Détail de la cible sélectionnée</h2>
     <p><strong>Preuve</strong> : capture DOM et mesure associée</p><p>Empreinte : <code>sha256:exemple-a-remplacer</code></p><p>Report : revue le 2026-12-09</p>
     <form method="post" action="/review/decisions"><fieldset><legend>Décision du relecteur</legend>
+      <input type="hidden" name="target_kind" value="deliverable"><input type="hidden" name="target_id" value="rapport-client-2026-12">
       <label for="decision">Statut</label><select id="decision" name="decision"><option value="conforme">Conforme</option><option value="non_conforme">Non conforme</option><option value="non_applicable">Non applicable</option><option value="approuve">Approuvé</option><option value="refuse">Refusé</option></select>
       <label for="impact">Impact métier (contrôles)</label><select id="impact" name="impact"><option value="mineur">Mineur</option><option value="majeur">Majeur</option><option value="bloquant">Bloquant</option></select>
       <label for="reason">Motif <span class="hint">(obligatoire pour un refus)</span></label><textarea id="reason" name="reason" required aria-describedby="reason-error"></textarea><p id="reason-error" role="alert" aria-live="assertive"></p>

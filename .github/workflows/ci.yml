@@ -348,7 +348,7 @@ jobs:
           RUSTC_WRAPPER: sccache
         run: |
           cargo nextest run -p rgaa-api --run-ignored ignored-only \
-            -E 'test(foreign_account_is_hidden_as_not_found) or test(imports_thirty_accounts_in_under_two_minutes)'
+            -E 'test(foreign_account_is_hidden_as_not_found) or test(imports_thirty_accounts_in_under_two_minutes) or test(active_account_routes_refuse_a_prospect_without_mandate)'
           cargo nextest run -p rgaa-storage --run-ignored ignored-only \
             -E 'test(org_isolation_stale_children_hash_and_cascade)'
       # F-VEI-3: the white-label PDF is tagged and keeps the logo's alternative.

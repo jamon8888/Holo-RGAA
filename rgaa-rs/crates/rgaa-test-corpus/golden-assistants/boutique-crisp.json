@@ -1,0 +1,6 @@
+{
+  "url": "https://boutique-crisp.example/",
+  "html": "<!doctype html><html lang=\"fr\"><body><main><h1>Boutique</h1><p>Livraison offerte.</p></main><script src=\"https://client.crisp.chat/l.js\" async></script></body></html>",
+  "requetes": ["https://boutique-crisp.example/", "https://client.crisp.chat/l.js"],
+  "attendu": { "assistant": true, "prestataire": "crisp", "role": "deployeur", "mention": false, "iframe_sans_titre": false }
+}

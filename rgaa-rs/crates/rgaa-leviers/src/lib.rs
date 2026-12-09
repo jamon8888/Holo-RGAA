@@ -12,6 +12,15 @@ use thiserror::Error;
 /// Taille maximale d'un registre de leviers.
 pub const MAX_REGISTRE_BYTES: usize = 1024 * 1024;
 
+/// Registre versionné livré avec le moteur (les leviers restent à revoir par
+/// une personne avant toute utilisation, conformément à R13).
+pub const REGISTRE_TOML: &str = include_str!("../leviers.toml");
+
+/// Charge le registre versionné livré dans le dépôt.
+pub fn registre_du_depot() -> Result<Registre, ErreurChargement> {
+    charger(REGISTRE_TOML)
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Registre {
@@ -78,6 +87,12 @@ pub fn validate(registre: &Registre) -> Result<(), Vec<Violation>> {
             violations.push(Violation {
                 levier_id: id.clone(),
                 message: "source absente",
+            });
+        }
+        if levier.texte.trim().is_empty() || levier.etat.trim().is_empty() {
+            violations.push(Violation {
+                levier_id: id.clone(),
+                message: "texte ou état absent",
             });
         }
         let date = parse_date(&levier.date);
@@ -218,5 +233,13 @@ date_revue_humaine = "2026-01-02"
                 .collect::<Vec<_>>(),
             ["levier-test-revu"]
         );
+    }
+
+    #[test]
+    fn registre_du_depot_contient_les_leviers_prd_sans_revue_humaine() {
+        let registre = registre_du_depot().expect("registre livré valide");
+        assert_eq!(registre.leviers.len(), 5);
+        assert!(registre.leviers.iter().all(|levier| levier.date_revue_humaine.is_none()));
+        assert!(validate(&registre).is_ok());
     }
 }

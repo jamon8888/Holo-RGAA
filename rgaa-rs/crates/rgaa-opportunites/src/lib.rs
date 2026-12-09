@@ -13,6 +13,24 @@ use thiserror::Error;
 /// Taille maximale acceptée pour le fichier de règles.
 pub const MAX_OPPORTUNITES_BYTES: usize = 1024 * 1024;
 
+/// Règles déterministes versionnées livrées avec le moteur.
+pub const REGLES_TOML: &str = include_str!("../opportunites.toml");
+
+/// Charge les règles versionnées livrées dans le dépôt.
+pub fn regles_du_depot() -> Result<Regles, ErreurChargement> {
+    depuis_toml(REGLES_TOML)
+}
+
+const CONTROLES_EXISTANTS: &[&str] = &[
+    "deliv.spf.present",
+    "deliv.dmarc.present",
+    "deliv.mx.present",
+    "secu.hsts",
+    "secu.csp",
+    "traceurs.avant-consentement",
+    "depot.inventaire",
+];
+
 /// Ensemble versionné de règles d'opportunités.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,6 +87,7 @@ pub enum Violation {
     AucunDeclencheur(String),
     ControleInvalide { regle: String, controle: String },
     OffreInexistante { regle: String, offre: String },
+    ControleInexistant { regle: String, controle: String },
 }
 
 /// Vérifie les identifiants, déclencheurs, contrôles au format `N.M` et offres référencées.
@@ -94,6 +113,12 @@ pub fn validate(regles: &Regles, catalogue: &Catalogue) -> Result<(), Vec<Violat
             }) && parties.next().is_none();
             if !valide {
                 violations.push(Violation::ControleInvalide {
+                    regle: regle.id.clone(),
+                    controle: controle.clone(),
+                });
+            }
+            if valide && !CONTROLES_EXISTANTS.contains(&controle.as_str()) {
+                violations.push(Violation::ControleInexistant {
                     regle: regle.id.clone(),
                     controle: controle.clone(),
                 });
@@ -414,5 +439,13 @@ mod tests {
             depuis_toml(source),
             Err(ErreurChargement::Toml(_))
         ));
+    }
+
+    #[test]
+    fn regles_du_depot_citent_des_controles_et_offres_existants() {
+        let regles = regles_du_depot().expect("règles livrées valides");
+        let catalogue = rgaa_catalogue::gabarits().expect("gabarits livrés valides");
+        assert!(validate(&regles, &catalogue).is_ok());
+        assert!(!regles.regles.is_empty());
     }
 }

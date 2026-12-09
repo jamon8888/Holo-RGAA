@@ -1,6 +1,8 @@
+use std::io::Write as _;
 use std::path::Path;
 
 use rgaa_core::AuditBundle;
+use rgaa_report::{CabinetBrand, ReportFormat};
 
 use crate::commands::{parse_format, write_output, CommonArgs};
 use crate::CliError;
@@ -17,6 +19,9 @@ use crate::CliError;
 ///
 /// # Generate JSON report
 /// rgaa audit report --input bundle.json --format json
+///
+/// # White-label PDF with the agency identity (or set RGAA_COMPTE_MARQUE)
+/// rgaa audit report --input bundle.json --marque marque.toml --pdf report.pdf
 /// ```
 #[derive(Debug, clap::Args)]
 pub struct ReportArgs {
@@ -26,6 +31,12 @@ pub struct ReportArgs {
     /// Path to the audit bundle JSON file.
     #[clap(long, value_name = "BUNDLE", help = "Path to audit bundle JSON file")]
     pub input: std::path::PathBuf,
+    /// Agency identity applied to HTML and PDF (default: `RGAA_COMPTE_MARQUE`).
+    #[clap(long, value_name = "MARQUE_TOML")]
+    pub marque: Option<std::path::PathBuf>,
+    /// Print the report to this PDF with Chromium (`RGAA_CHROMIUM`, default `chromium`).
+    #[clap(long, value_name = "PDF", conflicts_with_all = ["format", "output"])]
+    pub pdf: Option<std::path::PathBuf>,
 }
 
 /// Executes the report command.
@@ -37,11 +48,46 @@ pub struct ReportArgs {
 /// Returns `CliError` if the bundle is invalid or rendering fails.
 pub fn run(args: ReportArgs) -> Result<i32, CliError> {
     let bundle = load_bundle(&args)?;
-    let format = parse_format(args.common.format)?;
-    let rendered = rgaa_report::render(&bundle, format)
+    let format = match args.pdf {
+        Some(_) => ReportFormat::Html,
+        None => parse_format(args.common.format)?,
+    };
+    let branded = matches!(format, ReportFormat::Html);
+    if args.marque.is_some() && !branded {
+        return Err(CliError::invalid_input(
+            "--marque s'applique au HTML (--format html) et au PDF (--pdf)",
+        ));
+    }
+    let brand = args
+        .marque
+        .or_else(|| {
+            std::env::var_os("RGAA_COMPTE_MARQUE")
+                .filter(|path| !path.is_empty())
+                .map(Into::into)
+        })
+        .filter(|_| branded)
+        .map(|path| CabinetBrand::charger(&path))
+        .transpose()
+        .map_err(|error| CliError::invalid_input(error.to_string()))?;
+    let rendered = rgaa_report::render_with_brand(&bundle, format, brand.as_ref())
         .map_err(|error| CliError::execution(error.to_string()))?;
-    write_output(&args.common.output, &rendered)?;
+    match args.pdf {
+        Some(pdf) => print_pdf(&rendered, &pdf)?,
+        None => write_output(&args.common.output, &rendered)?,
+    }
     Ok(0)
+}
+
+fn print_pdf(html: &str, pdf: &Path) -> Result<(), CliError> {
+    let io = |error: std::io::Error| CliError::execution(format!("failed to write HTML: {error}"));
+    let mut source = tempfile::Builder::new()
+        .suffix(".html")
+        .tempfile()
+        .map_err(io)?;
+    source.write_all(html.as_bytes()).map_err(io)?;
+    let chromium = std::env::var("RGAA_CHROMIUM").unwrap_or_else(|_| "chromium".into());
+    rgaa_report::pdf::print_to_pdf_chromium(&chromium, source.path(), pdf)
+        .map_err(|error| CliError::execution(error.to_string()))
 }
 
 fn load_bundle(args: &ReportArgs) -> Result<AuditBundle, CliError> {

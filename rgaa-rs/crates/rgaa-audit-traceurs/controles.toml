@@ -1,0 +1,8 @@
+# Contrôles du domaine « Traceurs et consentement », déclarés en données (F-REF-1).
+[[controles]]
+id = "traceurs.avant-consentement"
+source = "PRD Holo Compte F-AUD-7 ; domaines : EasyList, EasyPrivacy et Fanboy Social (listes/)"
+capture = "rgaa_obscura::ObscuraBridge::capture_network_with_cookies"
+automatisation = "automatique"
+# Aucun seuil chiffré : une seule requête vers un domaine listé donne un constat.
+seuils = []

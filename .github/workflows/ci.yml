@@ -191,7 +191,59 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all -- --check
 
+  changes:
+    name: Select CI targets
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    outputs:
+      packages: ${{ steps.select.outputs.packages }}
+      catalogue: ${{ steps.select.outputs.catalogue }}
+      approval: ${{ steps.select.outputs.approval }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - id: select
+        working-directory: rgaa-rs
+        shell: python
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          base, head = os.environ["BASE"], os.environ["HEAD"]
+          pr = os.environ["GITHUB_EVENT_NAME"] == "pull_request"
+          full = base == "0" * 40
+          paths = set()
+          if not full:
+              revision = f"{base}...{head}" if pr else f"{base}..{head}"
+              diff = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", revision])
+              paths = {os.fsdecode(path) for path in diff.split(b"\0") if path}
+          shared = {"Cargo.toml", "Cargo.lock", "rgaa-rs/Cargo.toml", "rgaa-rs/Cargo.lock", "rgaa-rs/rust-toolchain.toml"}
+          full |= bool(paths & shared) or any(path.startswith(("rgaa-rs/crates/rgaa-core/", "rgaa-rs/.cargo/", ".cargo/")) for path in paths)
+          windows = full or any(path.startswith(".github/workflows/") for path in paths)
+          crates = {path.split("/")[2] for path in paths if path.startswith("rgaa-rs/crates/")}
+          packages = ["--workspace"] if full or not pr else []
+          if pr and crates and not full:
+              metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version", "1"]))
+              names = {Path(p["manifest_path"]).parent.relative_to(Path.cwd()).as_posix(): p["name"] for p in metadata["packages"]}
+              for crate in sorted(crates):
+                  name = names.get(f"crates/{crate}")
+                  if name is None:  # Removed or renamed workspace member.
+                      packages = ["--workspace"]
+                      break
+                  packages.extend(["-p", name])
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("packages=" + json.dumps(packages), file=out)
+              print("catalogue=" + str(windows or bool(crates & {"rgaa-mcp", "rgaa-catalogue"})).lower(), file=out)
+              print("approval=" + str(windows or "rgaa-cli" in crates).lower(), file=out)
+
   windows-catalogue:
+    needs: changes
+    if: needs.changes.outputs.catalogue == 'true'
     name: Windows catalogue reparse guard
     runs-on: windows-latest
     timeout-minutes: 90
@@ -213,6 +265,8 @@ jobs:
 
   # The approval-key ACL code is `#[cfg(windows)]`: no Linux job compiles it.
   windows-approval-key:
+    needs: changes
+    if: needs.changes.outputs.approval == 'true'
     name: Windows approval key ACL
     runs-on: windows-latest
     timeout-minutes: 90
@@ -248,6 +302,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   build-and-test:
+    needs: changes
     name: Build & Test
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
     defaults:
@@ -294,6 +349,7 @@ jobs:
       - name: Limit build parallelism (OOM guard)
         run: echo "CARGO_BUILD_JOBS=2" >> "$GITHUB_ENV"
       - name: Build workspace
+        if: github.event_name == 'push'
         env:
           RUSTC_WRAPPER: sccache
           # This workspace produces 5 binaries (rgaa, rgaa-cli, rgaa-api,
@@ -316,6 +372,7 @@ jobs:
           cargo build --workspace --release
           kill "$heartbeat" 2>/dev/null || true
       - name: Upload binaries
+        if: github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
           name: rgaa-rs-bin-linux-x86_64
@@ -326,7 +383,9 @@ jobs:
             rgaa-rs/target/release/rgaa-mcp
           if-no-files-found: error
       - name: Run tests
+        if: needs.changes.outputs.packages != '[]'
         env:
+          PACKAGES: ${{ needs.changes.outputs.packages }}
           RUST_MIN_STACK: 8388608
           RUSTC_WRAPPER: sccache
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/rgaa
@@ -336,7 +395,8 @@ jobs:
         run: |
           ( while true; do sleep 240; echo "::notice::still testing…"; done ) &
           heartbeat=$!
-          env -u MYIA_API_KEY cargo nextest run --workspace
+          mapfile -t args < <(jq -r '.[]' <<< "$PACKAGES")
+          env -u MYIA_API_KEY cargo nextest run "${args[@]}"
           kill "$heartbeat" 2>/dev/null || true
       - name: Run doc tests
         env:
@@ -353,6 +413,7 @@ jobs:
             -E 'test(org_isolation_stale_children_hash_and_cascade)'
       # F-VEI-3: the white-label PDF is tagged and keeps the logo's alternative.
       - name: PDF marque blanche (Chrome)
+        if: contains(fromJSON(needs.changes.outputs.packages), '--workspace') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-report')
         env:
           RUSTC_WRAPPER: sccache
         run: |
@@ -360,6 +421,7 @@ jobs:
             cargo nextest run -p rgaa-report --run-ignored ignored-only
 
   smoke:
+    if: github.event_name == 'push'
     name: Smoke Test
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: build-and-test

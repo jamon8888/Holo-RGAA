@@ -42,8 +42,9 @@ fn fixture_lourde_echoue_et_ne_revendiqe_pas_des_indicateurs_de_rendu() {
         )],
         cookies: None,
     };
-    let json = serde_json::to_string(&AuditeurPerformance::auditer(&capture)).unwrap();
-    assert!(json.contains("Fail"));
+    let rapport = AuditeurPerformance::auditer(&capture);
+    assert_eq!(rapport.statut, CriterionStatus::Fail);
+    let json = serde_json::to_string(&rapport).unwrap();
     for forbidden in ["Core Web Vitals", "LCP", "INP", "CLS"] {
         assert!(!json.contains(forbidden));
     }

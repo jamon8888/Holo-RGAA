@@ -1,0 +1,14 @@
+[package]
+name = "rgaa-audit-performance"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+license = "MIT"
+
+[dependencies]
+rgaa-core = { path = "../rgaa-core" }
+rgaa-obscura = { path = "../rgaa-obscura" }
+serde = { workspace = true }
+
+[dev-dependencies]
+toml = { workspace = true }

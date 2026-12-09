@@ -1,0 +1,9 @@
+schema_version = 1
+
+[[controles]]
+id = "perf.structure"
+source = "rgaa_obscura::NetworkCapture"
+automatisation = "automatique"
+capture = "rgaa_obscura::NetworkCapture"
+perimetre = "poids décompressé, requêtes, formats d'image et éco-conception structurelle (RGESN P2 hors périmètre)"
+fixtures = ["tests/audit.rs"]

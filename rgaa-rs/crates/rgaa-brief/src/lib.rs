@@ -1,6 +1,7 @@
 //! Assemblage déterministe d'un brief de compte à partir de passages et d'opportunités prouvées.
 
 use chrono::NaiveDate;
+use rgaa_core::AuditBundle;
 use rgaa_opportunites::Opportunite;
 
 /// Données minimales d'un compte nécessaires à l'assemblage du brief.
@@ -104,6 +105,26 @@ pub fn assemble(
             .collect(),
         questions,
     }
+}
+
+/// Assemble a brief from evidence persisted in the current and previous bundles.
+#[must_use]
+pub fn assemble_from_bundles(
+    compte: &Compte,
+    courant: &AuditBundle,
+    precedent: Option<&AuditBundle>,
+    opportunites: &[Opportunite],
+    now: NaiveDate,
+) -> Brief {
+    let passage_courant = passage_depuis_bundle(courant, now);
+    let passage_precedent = precedent.map(|bundle| passage_depuis_bundle(bundle, now));
+    assemble(
+        compte,
+        &passage_courant,
+        passage_precedent.as_ref(),
+        opportunites,
+        now,
+    )
 }
 
 impl Brief {
@@ -232,6 +253,33 @@ fn convertir_etat(constat: &Constat) -> Option<EtatProuve> {
         description: constat.description.clone(),
         empreinte_preuve: empreinte.to_owned(),
     })
+}
+
+fn passage_depuis_bundle(bundle: &AuditBundle, date: NaiveDate) -> Passage {
+    let constats = bundle
+        .findings
+        .iter()
+        .chain(bundle.pages.iter().flat_map(|page| page.findings.iter()))
+        .filter_map(|finding| {
+            let evidence = finding
+                .evidence
+                .iter()
+                .find(|evidence| empreinte_valide(&evidence.hash))?;
+            Some(Constat {
+                actif: finding.url.clone(),
+                sujet: finding
+                    .criterion_id
+                    .as_ref()
+                    .map_or_else(|| finding.rule.clone(), |id| id.id().to_owned()),
+                description: finding
+                    .description
+                    .clone()
+                    .unwrap_or_else(|| finding.rule.clone()),
+                empreinte_preuve: Some(evidence.hash.clone()),
+            })
+        })
+        .collect();
+    Passage { date, constats }
 }
 
 fn empreinte_valide(empreinte: &str) -> bool {
@@ -499,5 +547,47 @@ mod tests {
             markdown_text("assertion\n# titre <h1>"),
             "assertion \\# titre \\<h1\\>"
         );
+    }
+
+    #[test]
+    fn brief_depuis_bundles_utilise_les_preuves_et_compare_les_passages() {
+        let mut precedent = AuditBundle::new("avant", "site-fixture", Default::default());
+        let mut ancien = rgaa_core::Finding::new("ancien");
+        ancien.rule = "contraste".into();
+        ancien.url = "site-fixture".into();
+        ancien.description = Some("avant".into());
+        ancien.evidence = vec![rgaa_core::EvidenceRef::new("dom", "sha256:avant")];
+        precedent.findings.push(ancien);
+
+        let mut courant = AuditBundle::new("apres", "site-fixture", Default::default());
+        let mut nouveau = rgaa_core::Finding::new("nouveau");
+        nouveau.rule = "contraste".into();
+        nouveau.url = "site-fixture".into();
+        nouveau.description = Some("apres".into());
+        nouveau.evidence = vec![rgaa_core::EvidenceRef::new("dom", "sha256:apres")];
+        courant.findings.push(nouveau);
+
+        let brief = assemble_from_bundles(
+            &compte(false, true),
+            &courant,
+            Some(&precedent),
+            &[],
+            date(9),
+        );
+        assert_eq!(brief.etat_prouve.len(), 1);
+        assert!(matches!(brief.ecarts, Some(ref ecarts) if ecarts.len() == 1));
+        assert!(brief
+            .to_markdown()
+            .contains("Écarts depuis le passage précédent"));
+    }
+
+    #[test]
+    fn brief_depuis_bundle_ignore_les_constats_sans_preuve() {
+        let mut bundle = AuditBundle::new("audit", "site-fixture", Default::default());
+        let mut finding = rgaa_core::Finding::new("sans-preuve");
+        finding.url = "site-fixture".into();
+        bundle.findings.push(finding);
+        let brief = assemble_from_bundles(&compte(false, true), &bundle, None, &[], date(9));
+        assert!(brief.etat_prouve.is_empty());
     }
 }

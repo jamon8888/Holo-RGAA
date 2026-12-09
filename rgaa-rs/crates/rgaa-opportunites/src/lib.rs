@@ -13,6 +13,24 @@ use thiserror::Error;
 /// Taille maximale acceptée pour le fichier de règles.
 pub const MAX_OPPORTUNITES_BYTES: usize = 1024 * 1024;
 
+/// Règles déterministes versionnées livrées avec le moteur.
+pub const REGLES_TOML: &str = include_str!("../opportunites.toml");
+
+/// Charge les règles versionnées livrées dans le dépôt.
+pub fn regles_du_depot() -> Result<Regles, ErreurChargement> {
+    depuis_toml(REGLES_TOML)
+}
+
+const CONTROLES_METIER: &[&str] = &[
+    "deliv.spf.present",
+    "deliv.dmarc.present",
+    "deliv.mx.present",
+    "secu.hsts",
+    "secu.csp",
+    "traceurs.avant-consentement",
+    "depot.inventaire",
+];
+
 /// Ensemble versionné de règles d'opportunités.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,9 +87,10 @@ pub enum Violation {
     AucunDeclencheur(String),
     ControleInvalide { regle: String, controle: String },
     OffreInexistante { regle: String, offre: String },
+    ControleInexistant { regle: String, controle: String },
 }
 
-/// Vérifie les identifiants, déclencheurs, contrôles au format `N.M` et offres référencées.
+/// Vérifie les identifiants, déclencheurs, critères RGAA ou contrôles métier et offres référencées.
 #[must_use = "les violations doivent être corrigées avant publication"]
 pub fn validate(regles: &Regles, catalogue: &Catalogue) -> Result<(), Vec<Violation>> {
     let mut violations = Vec::new();
@@ -86,6 +105,11 @@ pub fn validate(regles: &Regles, catalogue: &Catalogue) -> Result<(), Vec<Violat
             violations.push(Violation::AucunDeclencheur(regle.id.clone()));
         }
         for controle in &regle.controles_rgaa {
+            if CONTROLES_METIER.contains(&controle.as_str())
+                || rgaa_core::RgaaCriteria::find(controle).is_some()
+            {
+                continue;
+            }
             let mut parties = controle.split('.');
             let valide = parties.next().is_some_and(|partie| {
                 !partie.is_empty() && partie.bytes().all(|b| b.is_ascii_digit())
@@ -94,6 +118,11 @@ pub fn validate(regles: &Regles, catalogue: &Catalogue) -> Result<(), Vec<Violat
             }) && parties.next().is_none();
             if !valide {
                 violations.push(Violation::ControleInvalide {
+                    regle: regle.id.clone(),
+                    controle: controle.clone(),
+                });
+            } else {
+                violations.push(Violation::ControleInexistant {
                     regle: regle.id.clone(),
                     controle: controle.clone(),
                 });
@@ -414,5 +443,13 @@ mod tests {
             depuis_toml(source),
             Err(ErreurChargement::Toml(_))
         ));
+    }
+
+    #[test]
+    fn regles_du_depot_citent_des_controles_et_offres_existants() {
+        let regles = regles_du_depot().expect("règles livrées valides");
+        let catalogue = rgaa_catalogue::gabarits().expect("gabarits livrés valides");
+        assert!(validate(&regles, &catalogue).is_ok());
+        assert!(!regles.regles.is_empty());
     }
 }

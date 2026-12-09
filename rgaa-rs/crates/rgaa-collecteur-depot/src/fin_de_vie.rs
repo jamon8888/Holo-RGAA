@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use chrono::{Months, NaiveDate};
 use serde::{Deserialize, Serialize};
 
@@ -55,7 +53,41 @@ fn bornes(fin: &str) -> Option<(NaiveDate, NaiveDate)> {
     Some((premier, dernier))
 }
 
+impl FinDeVie {
+    /// Situation à `date` d'une version couverte par cette ligne ; `ARevoir` si la date de
+    /// fin n'a pas de jour et que `date` tombe dans le mois.
+    #[must_use]
+    pub fn etat(&self, date: NaiveDate) -> EtatFin {
+        match bornes(&self.fin) {
+            Some((_, dernier)) if date > dernier => EtatFin::Depassee,
+            Some((premier, _)) if date < premier => EtatFin::Maintenue,
+            Some((premier, dernier)) if premier == dernier => EtatFin::Maintenue,
+            _ => EtatFin::ARevoir,
+        }
+    }
+}
+
 impl FinsDeVie {
+    /// Le produit figure-t-il dans la table, quelle que soit la version ?
+    #[must_use]
+    pub fn connait(&self, produit: &str) -> bool {
+        self.fins.iter().any(|f| f.produit == produit)
+    }
+
+    /// Ligne qui couvre `version` : la plus précise l'emporte, quel que soit l'ordre du fichier.
+    #[must_use]
+    pub fn ligne(&self, produit: &str, version: &str) -> Option<&FinDeVie> {
+        self.fins
+            .iter()
+            .filter(|f| {
+                f.produit == produit
+                    && version
+                        .strip_prefix(&f.version)
+                        .is_some_and(|r| r.is_empty() || r.starts_with('.'))
+            })
+            .max_by_key(|f| f.version.len())
+    }
+
     /// Charge une table et refuse toute ligne sans source ou sans date lisible.
     #[must_use = "la table chargée doit être traitée"]
     pub fn charger(source: &str) -> Result<Self, ErreurCollecte> {
@@ -87,33 +119,16 @@ impl FinsDeVie {
     /// Un constat par dépendance dont le produit figure dans la table.
     #[must_use]
     pub fn evaluer(&self, inventaire: &Inventaire, date: NaiveDate) -> Vec<ConstatFin> {
-        let produits: BTreeSet<&str> = self.fins.iter().map(|f| f.produit.as_str()).collect();
         inventaire
             .dependances
             .iter()
             .filter_map(|d| {
                 let produit = d.cle_produit();
-                if !produits.contains(produit.as_str()) {
+                if !self.connait(&produit) {
                     return None;
                 }
-                // Plusieurs lignes peuvent couvrir une version : la plus précise l'emporte,
-                // quel que soit l'ordre du fichier.
-                let ligne = d.version.as_deref().and_then(|v| {
-                    self.fins
-                        .iter()
-                        .filter(|f| {
-                            f.produit == produit
-                                && v.strip_prefix(&f.version)
-                                    .is_some_and(|r| r.is_empty() || r.starts_with('.'))
-                        })
-                        .max_by_key(|f| f.version.len())
-                });
-                let etat = match ligne.and_then(|l| bornes(&l.fin)) {
-                    Some((_, dernier)) if date > dernier => EtatFin::Depassee,
-                    Some((premier, _)) if date < premier => EtatFin::Maintenue,
-                    Some((premier, dernier)) if premier == dernier => EtatFin::Maintenue,
-                    _ => EtatFin::ARevoir,
-                };
+                let ligne = d.version.as_deref().and_then(|v| self.ligne(&produit, v));
+                let etat = ligne.map_or(EtatFin::ARevoir, |l| l.etat(date));
                 Some(ConstatFin {
                     produit,
                     version: d.version.clone(),

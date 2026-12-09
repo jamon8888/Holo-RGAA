@@ -140,10 +140,9 @@ fn compare_controls(
             {
                 diff.resolved_controls.push(control.clone())
             }
-            Some(previous)
-                if previous.status == CriterionStatus::Pass
-                    && control.status == CriterionStatus::Fail =>
-            {
+            // Any move to `Fail` from a non-failing status (equal statuses are
+            // handled above) is a regression, not only `Pass` -> `Fail`.
+            Some(_) if control.status == CriterionStatus::Fail => {
                 diff.control_regressions.push(control.clone())
             }
             Some(_) => diff.unchanged_controls.push(control.clone()),
@@ -441,6 +440,28 @@ mod tests {
         let diff = compare(&prev, &curr);
         assert_eq!(diff.expired_suppressions.len(), 1);
         assert!(diff.expired_suppressions[0].expires_at.is_some());
+    }
+
+    #[test]
+    fn control_turning_fail_from_needs_review_is_a_regression() {
+        let control = |status| rgaa_core::ControlResult {
+            id: "deliv.spf".into(),
+            status,
+            target: "example.test".into(),
+            details: None,
+        };
+        let mut previous =
+            rgaa_core::AuditBundle::new("p", "https://example.test", Default::default());
+        previous
+            .controls
+            .push(control(CriterionStatus::NeedsReview));
+        let mut current =
+            rgaa_core::AuditBundle::new("c", "https://example.test", Default::default());
+        current.controls.push(control(CriterionStatus::Fail));
+
+        let diff = compare(&previous, &current);
+        assert_eq!(diff.control_regressions.len(), 1);
+        assert!(diff.unchanged_controls.is_empty());
     }
 
     #[test]

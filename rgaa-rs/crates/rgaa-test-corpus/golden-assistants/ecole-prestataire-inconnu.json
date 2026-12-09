@@ -1,0 +1,6 @@
+{
+  "url": "https://ecole-inconnu.example/",
+  "html": "<!doctype html><html lang=\"fr\"><body><main><h1>École</h1></main><div class=\"chatbot-launcher\"></div><script src=\"https://chatbot.inconnu.test/loader.js\"></script></body></html>",
+  "requetes": ["https://chatbot.inconnu.test/loader.js"],
+  "attendu": { "assistant": true, "prestataire": null, "role": "indetermine", "mention": false, "iframe_sans_titre": false }
+}

@@ -1,0 +1,6 @@
+{
+  "url": "https://cabinet-chatbase.example/contact",
+  "html": "<!doctype html><html lang=\"fr\"><body><main><h1>Contact</h1><p>Posez vos questions à notre chatbot, un assistant IA.</p><iframe src=\"https://www.chatbase.co/chatbot-iframe/xyz\" width=\"400\" height=\"600\"></iframe></main></body></html>",
+  "requetes": ["https://www.chatbase.co/chatbot-iframe/xyz"],
+  "attendu": { "assistant": true, "prestataire": "chatbase", "role": "deployeur", "mention": true, "iframe_sans_titre": true }
+}

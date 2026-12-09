@@ -1,0 +1,15 @@
+[package]
+name = "rgaa-research"
+description = "Auto Research : plans, clustering co-rank et constats de recherche (F-AR)"
+license = "MIT"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+
+[dependencies]
+rgaa-opportunites = { path = "../rgaa-opportunites" }
+rgaa-brief = { path = "../rgaa-brief" }
+chrono = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }

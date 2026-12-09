@@ -1,0 +1,78 @@
+# Contrôles du domaine « Délivrabilité », déclarés en données (F-REF-1).
+# Chaque source cite sa RFC. Aucune valeur n'est écrite dans le code : une limite ou un statut
+# sans source n'a pas sa place ici, le contrôle conclut alors « à revoir ».
+# DMARC : la RFC 9989 (mai 2026) remplace la RFC 7489, qui est obsolète.
+
+[[controles]]
+id = "deliv.spf.present"
+source = "RFC 7208 §4.5 : sans enregistrement `v=spf1`, check_host() rend « none »"
+capture = "rgaa_collecteur_domaine::Preuve::spf"
+automatisation = "automatique"
+
+[[controles]]
+id = "deliv.spf.unique"
+source = "RFC 7208 §3.2 et §4.5 : plusieurs enregistrements `v=spf1` donnent « permerror »"
+capture = "rgaa_collecteur_domaine::Preuve::spf"
+automatisation = "automatique"
+
+[[controles]]
+id = "deliv.spf.syntaxe"
+source = "RFC 7208 §4.6, §7.2 et §12 (ABNF) : une erreur de syntaxe donne « permerror »"
+capture = "rgaa_collecteur_domaine::Preuve::spf"
+automatisation = "automatique"
+
+# Le statut dépend du qualificatif de `all`, lu dans la RFC : la RFC ne dit pas qu'un autre qualificatif
+# que `-all` est une faute, d'où « à revoir » partout où elle ne tranche pas.
+[[controles]]
+id = "deliv.spf.mecanisme-final"
+source = "RFC 7208 §2.1, §2.6, §4.7, §5.1, §6.1"
+capture = "rgaa_collecteur_domaine::Preuve::spf"
+automatisation = "automatique"
+[controles.statuts]
+"-" = { statut = "pass", source = "RFC 7208 §2.1 : seul `-all` (ou un redirect vers lui) permet une détermination définitive" }
+"~" = { statut = "needs_review", source = "RFC 7208 §2.6.5 : « softfail » est une déclaration faible ; la RFC n'en fait pas une faute" }
+"?" = { statut = "needs_review", source = "RFC 7208 §2.6.2 : « neutral » n'affirme rien ; la RFC n'en fait pas une faute" }
+"+" = { statut = "fail", source = "RFC 7208 §5.1 et annexe A.1 : `+all` fait passer toute adresse, le domaine n'exclut aucun émetteur" }
+redirect = { statut = "needs_review", source = "RFC 7208 §6.1 : le mécanisme final est dans l'enregistrement visé, que la collecte ne lit pas" }
+absent = { statut = "needs_review", source = "RFC 7208 §4.7 : sans `all` ni redirect, résultat « neutral » ; la RFC recommande un terme final mais n'en fait pas une obligation" }
+
+[[controles]]
+id = "deliv.spf.recherches-dns"
+source = "RFC 7208 §4.6.4 : include, a, mx, ptr, exists et redirect comptent ; au-delà de la limite, « permerror »"
+capture = "rgaa_collecteur_domaine::Preuve::spf"
+automatisation = "automatique"
+# Seul l'enregistrement du domaine est collecté : un `include` ou un `redirect` ajoute des recherches
+# non comptées ici, donc un total sous la limite n'est qu'un minimum (« à revoir »).
+seuils = [{ nom = "recherches_dns_max", valeur = 10, source = "RFC 7208 §4.6.4" }]
+
+[[controles]]
+id = "deliv.dmarc.present"
+source = "RFC 9989 §4.10 : un seul enregistrement `v=DMARC1` ; plusieurs sont tous écartés"
+capture = "rgaa_collecteur_domaine::Preuve::dmarc"
+automatisation = "automatique"
+
+# `p=none` : pas d'application de la politique (RFC 9989 §3.2.9 définit l'application comme « pas p=none »).
+[[controles]]
+id = "deliv.dmarc.politique"
+source = "RFC 9989 §3.2.9, §4.7, §4.10.1 ; RFC 6376 §3.2 (balise répétée : liste invalide)"
+capture = "rgaa_collecteur_domaine::Preuve::dmarc"
+automatisation = "automatique"
+[controles.statuts]
+reject = { statut = "pass", source = "RFC 9989 §4.7 : p=reject" }
+quarantine = { statut = "pass", source = "RFC 9989 §4.7 : p=quarantine" }
+none = { statut = "fail", source = "RFC 9989 §3.2.9 : l'application exclut p=none, le domaine reste en surveillance (§3.2.12)" }
+absent = { statut = "fail", source = "RFC 9989 §4.7 : sans `p`, l'enregistrement vaut p=none" }
+invalide = { statut = "fail", source = "RFC 9989 §4.10.1 : un `p` invalide n'est pas une politique (traité comme p=none avec rua, sinon ignoré)" }
+test = { statut = "needs_review", source = "RFC 9989 §4.7 : `t=y` abaisse d'un niveau la politique réellement appliquée" }
+
+[[controles]]
+id = "deliv.dmarc.rua"
+source = "RFC 9989 §4.7 : sans `rua`, aucun rapport agrégé n'est produit ; RFC 6376 §3.2 (balise répétée : liste invalide)"
+capture = "rgaa_collecteur_domaine::Preuve::dmarc"
+automatisation = "automatique"
+
+[[controles]]
+id = "deliv.mx.present"
+source = "RFC 7505 §3 : un MX nul déclare que le domaine ne reçoit aucun courrier ; RFC 5321 §5.1 pour le repli sans MX"
+capture = "rgaa_collecteur_domaine::Preuve::mx"
+automatisation = "automatique"

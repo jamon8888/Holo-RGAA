@@ -35,6 +35,10 @@ pub enum StorageError {
     Serialization(#[from] serde_json::Error),
     #[error("not found: {0}")]
     NotFound(String),
+    #[error("content_conflict: audit {0} is already stored with different content")]
+    Conflict(String),
+    #[error("audit_id is required")]
+    InvalidAuditId,
 }
 
 #[async_trait]
@@ -60,13 +64,15 @@ pub trait Storage: Send + Sync {
         audit_id: &str,
     ) -> Result<Option<AuditBundle>, StorageError>;
 
-    /// Saves the audit under `org_id`, refusing to overwrite another
-    /// organization's audit with the same id.
+    /// Saves the audit under `org_id` without ever overwriting an existing
+    /// row. Saving the same id with the same content again succeeds.
     ///
     /// # Errors
     ///
-    /// Returns [`StorageError::NotFound`] if that id belongs to another
-    /// organization, or a serialization/database error if the write fails.
+    /// Returns [`StorageError::InvalidAuditId`] if `audit.audit_id` is not a
+    /// UUID, [`StorageError::Conflict`] if `org_id` already holds different
+    /// content under that id, [`StorageError::NotFound`] if the id belongs to
+    /// another organization, or a serialization/database error.
     async fn save_audit_for_org(
         &self,
         org_id: Uuid,

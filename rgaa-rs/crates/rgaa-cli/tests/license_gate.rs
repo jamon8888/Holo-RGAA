@@ -109,6 +109,8 @@ fn report_is_gated_with_the_audit_not_with_remediation() {
             log_file: None,
         },
         input: "bundle.json".into(),
+        marque: None,
+        pdf: None,
     });
     assert_eq!(feature_for(&report), Feature::FullAudit);
 }

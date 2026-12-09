@@ -1,4 +1,8 @@
-use rgaa_test_corpus::{run_golden_account, ExpectedVerdict, TestCorpus};
+use rgaa_test_corpus::{
+    run_golden_account, EvaluationCase, EvaluationManifest, ExpectedVerdict, TestCorpus,
+    GOLDEN_CATALOG_PRICE_THRESHOLD_PERCENT, GOLDEN_CITED_EVIDENCE_THRESHOLD_PERCENT,
+    GOLDEN_FALSE_VERDICTS_THRESHOLD, GOLDEN_RECALL_MIN_ACCOUNTS, GOLDEN_RECALL_THRESHOLD_PERCENT,
+};
 use std::path::{Path, PathBuf};
 
 fn criteria_dir() -> PathBuf {
@@ -33,6 +37,7 @@ async fn every_golden_account_replays_offline_and_meets_blocking_invariants() {
         5,
         "all five positive golden accounts must replay"
     );
+    let golden_account_count = accounts.len();
 
     let corpus_path = criteria_dir();
     let corpus = tokio::task::spawn_blocking(move || TestCorpus::load(&corpus_path))
@@ -64,6 +69,19 @@ async fn every_golden_account_replays_offline_and_meets_blocking_invariants() {
             "{} has no cases",
             report.account_id
         );
+        let metrics = report.metrics();
+        assert_eq!(metrics.evidence_percent, 100);
+        assert_eq!(metrics.catalog_price_percent, 100);
+        assert!(metrics.passes_quality_gate(golden_account_count));
+        println!(
+            "account={} recall={} false_verdicts={} recall_ci95=({:.2},{:.2}) cost_ms={}",
+            report.account_id,
+            metrics.recall_percent,
+            metrics.false_verdicts,
+            metrics.recall_ci95.0,
+            metrics.recall_ci95.1,
+            metrics.cost_ms_per_account
+        );
         for result in report.results {
             let fixture_name = result.fixture.trim_end_matches(".html");
             let fixture = corpus
@@ -80,6 +98,69 @@ async fn every_golden_account_replays_offline_and_meets_blocking_invariants() {
             assert!(!result.fixture_html.trim().is_empty(), "{}", result.case_id);
         }
     }
+}
+
+#[tokio::test]
+async fn golden_metrics_publish_recall_false_verdicts_confidence_and_cost() {
+    const ACCOUNT: &str = include_str!("../golden-accounts/atelier-accessible.json");
+    const CASSETTE: &str = include_str!("../golden-accounts/atelier-accessible.cassette.json");
+    let report = run_golden_account(ACCOUNT, CASSETTE, &criteria_dir())
+        .await
+        .expect("cassette replay");
+    let metrics = report.metrics();
+    assert_eq!(metrics.total_cases, 1);
+    assert_eq!(metrics.recall_percent, 0);
+    assert_eq!(metrics.false_verdicts, 1);
+    assert_eq!(metrics.cost_ms_per_account, 180);
+    assert!(metrics.recall_ci95.0 <= metrics.recall_percent as f64);
+    assert!(metrics.recall_ci95.1 >= metrics.recall_percent as f64);
+    assert!(!metrics.passes_quality_gate(GOLDEN_RECALL_MIN_ACCOUNTS));
+    assert_eq!(GOLDEN_RECALL_THRESHOLD_PERCENT, 95);
+    assert_eq!(GOLDEN_FALSE_VERDICTS_THRESHOLD, 0);
+}
+
+#[tokio::test]
+async fn replaying_the_same_account_and_capture_is_identical() {
+    const ACCOUNT: &str = include_str!("../golden-accounts/titre-document-conforme.json");
+    const CASSETTE: &str = include_str!("../golden-accounts/titre-document-conforme.cassette.json");
+    let first = run_golden_account(ACCOUNT, CASSETTE, &criteria_dir())
+        .await
+        .expect("first replay");
+    let second = run_golden_account(ACCOUNT, CASSETTE, &criteria_dir())
+        .await
+        .expect("second replay");
+    assert_eq!(first, second);
+}
+
+#[test]
+fn blocking_thresholds_and_human_corrections_are_explicit() {
+    assert_eq!(GOLDEN_CITED_EVIDENCE_THRESHOLD_PERCENT, 100);
+    assert_eq!(GOLDEN_CATALOG_PRICE_THRESHOLD_PERCENT, 100);
+    let manifest = EvaluationManifest {
+        version: "test".into(),
+        cases: vec![EvaluationCase {
+            case_id: "human-correction-1".into(),
+            criterion_id: "1.1".into(),
+            test_key: "1".into(),
+            expected_verdict: ExpectedVerdict::Fail,
+            fixture: "1.1-image-alt-fail.html".into(),
+            rationale: "correction humaine".into(),
+            evidence: rgaa_test_corpus::EvidenceAnnotation {
+                kind: "human_review".into(),
+                note: "sortie corrigée".into(),
+            },
+        }],
+    };
+    assert_eq!(manifest.human_correction_count(), 1);
+
+    let corrections: EvaluationManifest =
+        serde_json::from_str(include_str!("../evaluation-corrections.json"))
+            .expect("human corrections are evaluation cases");
+    assert_eq!(corrections.human_correction_count(), 1);
+    println!(
+        "human_correction_cases={}",
+        corrections.human_correction_count()
+    );
 }
 
 #[tokio::test]

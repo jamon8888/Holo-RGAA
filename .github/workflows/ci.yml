@@ -191,6 +191,18 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all -- --check
 
+  golden-evaluation:
+    name: Golden accounts evaluation thresholds
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    defaults:
+      run:
+        working-directory: rgaa-rs
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: Replay golden accounts and enforce thresholds
+        run: cargo test -p rgaa-test-corpus --test golden_replay -- --nocapture
+
   windows-catalogue:
     name: Windows catalogue reparse guard
     runs-on: windows-latest

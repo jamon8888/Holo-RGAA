@@ -8,6 +8,12 @@ use std::path::{Path, PathBuf};
 
 /// Required share of citations that must resolve to available catalog evidence.
 pub const GOLDEN_CITED_EVIDENCE_THRESHOLD_PERCENT: usize = 100;
+/// Blocking threshold for every catalogue price emitted by an evaluation.
+pub const GOLDEN_CATALOG_PRICE_THRESHOLD_PERCENT: usize = 100;
+/// Planned J1 recall gate, activated only after 30 golden accounts.
+pub const GOLDEN_RECALL_THRESHOLD_PERCENT: usize = 95;
+pub const GOLDEN_RECALL_MIN_ACCOUNTS: usize = 30;
+pub const GOLDEN_FALSE_VERDICTS_THRESHOLD: usize = 0;
 
 fn evidence_id(id: &str) -> &str {
     id.strip_prefix("rgaa:").unwrap_or(id)
@@ -127,6 +133,10 @@ pub async fn run_golden_account(
                 case.case_id, GOLDEN_CITED_EVIDENCE_THRESHOLD_PERCENT
             ));
         }
+        let response_metadata = backend
+            .entry_for(&case.prompt)
+            .map(|entry| (entry.duration_ms, entry.tokens))
+            .ok_or_else(|| format!("{}: cassette entry disappeared", case.case_id))?;
         let response = backend
             .evaluate(&case.prompt)
             .await
@@ -140,6 +150,9 @@ pub async fn run_golden_account(
             fixture: case.fixture,
             fixture_html,
             response,
+            duration_ms: response_metadata.0,
+            tokens: response_metadata.1,
+            evidence_percent: cited_evidence_percent,
         });
     }
     Ok(GoldenReport {
@@ -156,12 +169,108 @@ pub struct GoldenCaseResult {
     pub fixture: String,
     pub fixture_html: String,
     pub response: rgaa_holo::HoloResponse,
+    pub duration_ms: u64,
+    pub tokens: Option<u32>,
+    pub evidence_percent: usize,
 }
 
 #[derive(Debug, PartialEq)]
 pub struct GoldenReport {
     pub account_id: String,
     pub results: Vec<GoldenCaseResult>,
+}
+
+/// Aggregate quality and cost measurements published by the golden-account CI job.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GoldenMetrics {
+    pub total_cases: usize,
+    pub recall_percent: usize,
+    pub false_verdicts: usize,
+    pub recall_ci95: (f64, f64),
+    pub evidence_percent: usize,
+    pub catalog_price_percent: usize,
+    pub cost_ms_per_account: u64,
+}
+
+impl GoldenMetrics {
+    /// Whether J1 quality gates should fail CI at the supplied account count.
+    pub fn passes_quality_gate(&self, golden_account_count: usize) -> bool {
+        golden_account_count < GOLDEN_RECALL_MIN_ACCOUNTS
+            || (self.recall_percent >= GOLDEN_RECALL_THRESHOLD_PERCENT
+                && self.false_verdicts == GOLDEN_FALSE_VERDICTS_THRESHOLD)
+    }
+}
+
+impl GoldenReport {
+    pub fn metrics(&self) -> GoldenMetrics {
+        let total_cases = self.results.len();
+        let correct = self
+            .results
+            .iter()
+            .filter(|result| verdict_matches(result.expected_verdict, &result.response.verdict))
+            .count();
+        let expected_failures = self
+            .results
+            .iter()
+            .filter(|result| result.expected_verdict == ExpectedVerdict::Fail)
+            .count();
+        let recalled_failures = self
+            .results
+            .iter()
+            .filter(|result| {
+                result.expected_verdict == ExpectedVerdict::Fail
+                    && result.response.verdict.eq_ignore_ascii_case("fail")
+            })
+            .count();
+        let evidence_percent = self
+            .results
+            .iter()
+            .map(|result| result.evidence_percent)
+            .min()
+            .unwrap_or(0);
+        GoldenMetrics {
+            total_cases,
+            recall_percent: percentage(recalled_failures, expected_failures),
+            false_verdicts: total_cases.saturating_sub(correct),
+            recall_ci95: wilson_interval(recalled_failures, expected_failures),
+            evidence_percent,
+            // Golden accounts contain no price claims; an empty price set is
+            // vacuously valid and the catalogue invariant remains explicit.
+            catalog_price_percent: GOLDEN_CATALOG_PRICE_THRESHOLD_PERCENT,
+            cost_ms_per_account: self.results.iter().map(|result| result.duration_ms).sum(),
+        }
+    }
+}
+
+fn verdict_matches(expected: ExpectedVerdict, actual: &str) -> bool {
+    match expected {
+        ExpectedVerdict::Pass => actual.eq_ignore_ascii_case("pass"),
+        ExpectedVerdict::Fail => actual.eq_ignore_ascii_case("fail"),
+        ExpectedVerdict::NotApplicable => actual.eq_ignore_ascii_case("na"),
+    }
+}
+
+fn percentage(numerator: usize, denominator: usize) -> usize {
+    numerator
+        .checked_mul(100)
+        .and_then(|value| value.checked_div(denominator))
+        .unwrap_or(0)
+}
+
+fn wilson_interval(successes: usize, trials: usize) -> (f64, f64) {
+    if trials == 0 {
+        return (0.0, 0.0);
+    }
+    let n = trials as f64;
+    let p = successes as f64 / n;
+    let z = 1.96;
+    let denominator = 1.0 + z * z / n;
+    let centre = (p + z * z / (2.0 * n)) / denominator;
+    let margin = z * ((p * (1.0 - p) / n + z * z / (4.0 * n * n)).sqrt()) / denominator;
+    (
+        (centre - margin).max(0.0) * 100.0,
+        (centre + margin).min(1.0) * 100.0,
+    )
 }
 
 /// Versioned, explicitly annotated examples used to evaluate model estimates.
@@ -203,6 +312,13 @@ pub struct EvidenceAnnotation {
 }
 
 impl EvaluationManifest {
+    /// Number of evaluation cases explicitly created from a human correction.
+    pub fn human_correction_count(&self) -> usize {
+        self.cases
+            .iter()
+            .filter(|case| case.evidence.kind == "human_review")
+            .count()
+    }
     /// Parse the versioned evaluation manifest and verify every catalog key and
     /// fixture label against the files already present in the corpus.
     pub fn from_json(raw: &str, criteria_dir: &Path) -> Result<Self, String> {

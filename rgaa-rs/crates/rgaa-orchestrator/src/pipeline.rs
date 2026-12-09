@@ -270,7 +270,14 @@ pub fn assemble_page_audit(
         if !audit_type.contains(criterion.id) {
             continue;
         }
-        let primary_engine = EnginePlan::primary(&criterion.id);
+        // Manual and partially-automatable criteria keep their NeedsReview row,
+        // built by the loop below; the plan must not shadow it with NotTested.
+        let partially_automatable = RgaaCatalog::by_id(criterion.id)
+            .is_some_and(|(_, cat)| cat.automatable == Automatable::PartiallyAutomatable);
+        if criterion.classification == Classification::Manuel || partially_automatable {
+            continue;
+        }
+        let primary_engine = EnginePlan::primary(criterion.id);
         // Criterion owned by axe-core: keep axe-core verdict, mark as routed
         if primary_engine == Some(PlanEngine::AxeCore) {
             all_results
@@ -311,7 +318,9 @@ pub fn assemble_page_audit(
                     violations: vec![],
                     confidence: None,
                     raw_confidence: None,
-                    justification: Some("Deterministic route — probe verdict to be supplied".into()),
+                    justification: Some(
+                        "Deterministic route — probe verdict to be supplied".into(),
+                    ),
                     source: "deterministic-plan".into(),
                     citations: vec![],
                     considered_sources: vec![],
@@ -2456,6 +2465,40 @@ mod routing_tests {
             }
         }
         results
+    }
+
+    /// The plan routing must not shadow the manual / partially-automatable
+    /// handling: a silent criterion stays `NeedsReview`, never `NotTested`.
+    #[test]
+    fn silent_manual_and_partially_automatable_criteria_need_review() {
+        let audit = assemble_page_audit(
+            "https://example.test".to_owned(),
+            None,
+            Vec::new(),
+            &HashMap::new(),
+            0,
+            AuditType::Complet,
+        );
+        let mut checked = 0;
+        for result in &audit.pages[0].criteria {
+            let manual = result.classification == Classification::Manuel;
+            let partial = RgaaCatalog::by_id(&result.criterion_id)
+                .is_some_and(|(_, cat)| cat.automatable == Automatable::PartiallyAutomatable);
+            if manual || partial {
+                checked += 1;
+                assert_eq!(
+                    result.status,
+                    CriterionStatus::NeedsReview,
+                    "{} ({})",
+                    result.criterion_id,
+                    result.source
+                );
+            }
+            if manual {
+                assert_eq!(result.classification, Classification::Manuel);
+            }
+        }
+        assert!(checked > 0);
     }
 
     /// #428: a partial audit must not evaluate, count or report criteria

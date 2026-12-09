@@ -1,0 +1,39 @@
+# Registre de veille réglementaire versionné (F-LEV-1).
+# Ces entrées sont informatives et ne constituent pas une qualification juridique.
+# Aucune date_revue_humaine n'est renseignée : R13 impose une revue avant usage.
+schema_version = 1
+
+[[leviers]]
+id = "eaa-2019-882"
+texte = "Directive (UE) 2019/882 relative aux exigences en matière d'accessibilité applicables aux produits et services (EAA)."
+etat = "directive européenne en vigueur ; application selon le périmètre et les transpositions applicables"
+date = "2019-04-17"
+source = "https://eur-lex.europa.eu/eli/dir/2019/882/oj"
+
+[[leviers]]
+id = "ai-act-art-50"
+texte = "Règlement (UE) 2024/1689, article 50, obligations de transparence pour certains systèmes d'IA."
+etat = "règlement européen en vigueur ; calendrier d'application à vérifier"
+date = "2024-06-13"
+source = "https://eur-lex.europa.eu/eli/reg/2024/1689/oj"
+
+[[leviers]]
+id = "cra-2024-2847"
+texte = "Règlement (UE) 2024/2847 relatif aux exigences de cybersécurité applicables aux produits comportant des éléments numériques (CRA)."
+etat = "règlement adopté ; obligations et calendrier à vérifier"
+date = "2024-10-23"
+source = "https://eur-lex.europa.eu/eli/reg/2024/2847/oj"
+
+[[leviers]]
+id = "expediteurs-email-2024"
+texte = "Règles publiques des fournisseurs de messagerie concernant l'authentification et les expéditeurs d'e-mail."
+etat = "règles de fournisseurs, susceptibles d'évoluer ; ne constitue pas une obligation légale"
+date = "2024-02-01"
+source = "https://support.google.com/a/answer/81126"
+
+[[leviers]]
+id = "nis2-2022-2555"
+texte = "Directive (UE) 2022/2555 (NIS2), présentée comme directive non promulguée en droit national dans ce registre."
+etat = "directive européenne ; transposition nationale à vérifier, ne pas présenter comme une loi nationale"
+date = "2022-12-14"
+source = "https://eur-lex.europa.eu/eli/dir/2022/2555/oj"

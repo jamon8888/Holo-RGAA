@@ -150,7 +150,16 @@ fn chaque_cas_de_blocage_interdit_la_sortie() {
         ),
         (
             "prix absent du catalogue",
-            |s, _, _, _| s.affirmations[0].offre.as_mut().unwrap().prix.as_mut().unwrap().minimum = 1,
+            |s, _, _, _| {
+                s.affirmations[0]
+                    .offre
+                    .as_mut()
+                    .unwrap()
+                    .prix
+                    .as_mut()
+                    .unwrap()
+                    .minimum = 1
+            },
             Blocage::PrixHorsCatalogue("offre-fixture".into()),
         ),
         (

@@ -80,7 +80,10 @@ fn redaction() -> Redaction {
     }
 }
 
-fn preparer(ops: &[Opportunite], redaction: &Redaction) -> Result<PropositionEtDevis, Vec<Blocage>> {
+fn preparer(
+    ops: &[Opportunite],
+    redaction: &Redaction,
+) -> Result<PropositionEtDevis, Vec<Blocage>> {
     let offre_validation = Validation {
         relecteur: "relectrice-fixture".into(),
         date: DateTime::<Utc>::from_timestamp(0, 0).expect("date fixture"),

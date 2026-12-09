@@ -117,12 +117,7 @@ impl PropositionEtDevis {
 
 fn prix(prix: &Option<FourchettePrix>) -> String {
     match prix {
-        Some(prix) => format!(
-            "{}–{} {}",
-            prix.minimum,
-            prix.maximum,
-            md(&prix.devise)
-        ),
+        Some(prix) => format!("{}–{} {}", prix.minimum, prix.maximum, md(&prix.devise)),
         None => "prix non validé : à revoir".to_owned(),
     }
 }

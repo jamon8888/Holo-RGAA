@@ -7,9 +7,7 @@
 use std::collections::HashSet;
 
 use rgaa_catalogue::Catalogue;
-use rgaa_commercial::controle::{
-    Affirmation, ControleurSortie, OffreCitee, Sortie,
-};
+use rgaa_commercial::controle::{Affirmation, ControleurSortie, OffreCitee, Sortie};
 use rgaa_leviers::Registre;
 
 use crate::{rendu::titre, Mention, Plan};

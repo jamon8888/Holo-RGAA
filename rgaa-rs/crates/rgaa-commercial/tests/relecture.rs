@@ -12,7 +12,8 @@ use rgaa_commercial::{
 };
 use rgaa_leviers::{Levier, Registre};
 
-const AGENT: &str = include_str!("../../../plugins/rgaa-consultant/agents/verification-reviewer.md");
+const AGENT: &str =
+    include_str!("../../../plugins/rgaa-consultant/agents/verification-reviewer.md");
 
 fn validation() -> Validation {
     Validation {
@@ -97,7 +98,10 @@ fn les_remarques_sont_jointes_a_la_demande_de_validation() {
     assert!(rendu.contains("Promesse de conformité"), "{rendu}");
     assert!(rendu.contains("Jargon"), "{rendu}");
     assert!(rendu.contains("sha256:preuve"), "{rendu}");
-    assert!(rendu.contains("Présenter le constat sans dramatiser."), "{rendu}");
+    assert!(
+        rendu.contains("Présenter le constat sans dramatiser."),
+        "{rendu}"
+    );
 }
 
 #[test]
@@ -118,11 +122,17 @@ fn la_relecture_ne_produit_ni_decision_ni_prix() {
 fn l_agent_verification_reviewer_relit_les_formulations() {
     assert!(AGENT.contains("F-CTL-2"), "agent non étendu");
     assert!(AGENT.contains("alarmisme"), "catégorie absente");
-    assert!(AGENT.contains("promesse de conformité"), "catégorie absente");
+    assert!(
+        AGENT.contains("promesse de conformité"),
+        "catégorie absente"
+    );
     assert!(AGENT.contains("jargon"), "catégorie absente");
     assert!(
         AGENT.contains("DemandeValidation"),
         "remarques non jointes à la demande de validation"
     );
-    assert!(AGENT.contains("ne décide ni n'approuve"), "garde-fou absent");
+    assert!(
+        AGENT.contains("ne décide ni n'approuve"),
+        "garde-fou absent"
+    );
 }

@@ -100,7 +100,10 @@ impl SortieControlee {
                 ));
             }
             if let Some(offre) = &affirmation.offre {
-                out.push_str(&format!("  - Offre : {}\n", rgaa_brief::markdown_text(&offre.id)));
+                out.push_str(&format!(
+                    "  - Offre : {}\n",
+                    rgaa_brief::markdown_text(&offre.id)
+                ));
                 if let Some(prix) = &offre.prix {
                     out.push_str(&format!(
                         "  - Prix catalogue : {}–{} {}\n",

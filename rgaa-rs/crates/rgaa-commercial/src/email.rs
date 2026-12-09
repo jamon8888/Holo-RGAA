@@ -70,8 +70,7 @@ pub enum ErreurApprobation {
 /// les modifier ni les remplacer par une empreinte fournie par l'appelant.
 pub trait PorteApprobation {
     /// Vérifie que l'approbation couvre exactement ces octets pour ce livrable.
-    fn ensure_approved(&self, livrable_id: &str, octets: &[u8])
-        -> Result<(), ErreurApprobation>;
+    fn ensure_approved(&self, livrable_id: &str, octets: &[u8]) -> Result<(), ErreurApprobation>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]

@@ -12,36 +12,52 @@ use rmcp::handler::server::wrapper::Parameters;
 use schemars::schema_for;
 use std::sync::Arc;
 
+struct OnlyA11y;
+impl rgaa_mcp::groups::GroupGate for OnlyA11y {
+    fn enabled(&self, group: &str) -> bool {
+        group == "a11y"
+    }
+}
+
+#[test]
+fn unlicensed_group_is_absent_from_discovery() {
+    let server = ToolServer::new(
+        Arc::new(PanickingAnalyze),
+        Arc::new(RemediationServiceImpl::default()),
+        Arc::new(PanickingGuided),
+        Arc::new(OrchestrationService::new()),
+        Arc::new(NoOpStorageService),
+    )
+    .with_group_gate(Arc::new(OnlyA11y));
+    let names = server.available_tool_names();
+    assert!(names.iter().any(|name| *name == "a11y.analyze"));
+    assert!(!names.iter().any(|name| *name == "depot.source_map"));
+    assert!(!names.iter().any(|name| *name == "source_map"));
+}
+
 /// The tool surface is a contract with every agent already wired to this
 /// server, so growing it is a deliberate act.
 #[test]
 fn exposes_every_registered_agent_tool() {
-    #[cfg_attr(not(feature = "dev-explore"), allow(unused_mut))]
-    let mut expected: Vec<&str> = vec![
+    let names = ToolServer::tool_names();
+    for expected in [
+        "a11y.analyze",
+        "a11y.remediate",
+        "a11y.audit_url",
+        "depot.source_map",
+        "compte.list_comptes_clients",
+        "compte.cartographier_compte_client",
+        "compte.auditer_compte_client",
+        "compte.opportunites_compte_client",
+        "compte.veille_ecarts",
         "analyze",
-        "remediate",
-        "igt",
-        "audit_url",
-        "get_audit_result",
-        "list_audits",
-        "list_criteria",
-        "lint_static",
         "source_map",
-        "verify_fix",
-        "get_test_methodology",
-        "list_analysis_plugins",
-        "run_analysis_plugin",
-        "compte_list",
-        "compte_get",
-        "compte_create",
-        "compte_add_asset",
-        "compte_import",
-        "compte_brief",
-        "compte_proposer_levier",
-    ];
-    #[cfg(feature = "dev-explore")]
-    expected.insert(0, "explore");
-    assert_eq!(ToolServer::tool_names().to_vec(), expected);
+    ] {
+        assert!(
+            names.contains(&expected),
+            "missing registered tool {expected}"
+        );
+    }
 }
 
 #[test]

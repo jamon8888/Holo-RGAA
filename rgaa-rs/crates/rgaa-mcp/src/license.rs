@@ -49,19 +49,31 @@ pub fn tool_license(tool: &str) -> Option<ToolLicense> {
         // or evidence and is compiled out of the default build.
         #[cfg(feature = "dev-explore")]
         "explore" => Exempt,
-        "lint_static" => Metered(Feature::StaticLint, 1),
-        "analyze" | "audit_url" => Metered(Feature::FullAudit, 1),
-        "igt" => Metered(Feature::Igt, 1),
-        "remediate" | "source_map" | "verify_fix" => Metered(Feature::Remediation, 1),
-        "get_audit_result" | "list_audits" => Access(Feature::FullAudit),
+        "a11y.lint_static" | "lint_static" => Metered(Feature::StaticLint, 1),
+        "a11y.analyze" | "a11y.audit_url" | "analyze" | "audit_url" => Metered(Feature::FullAudit, 1),
+        "a11y.igt" | "igt" => Metered(Feature::Igt, 1),
+        "a11y.remediate" | "a11y.verify_fix" | "remediate" | "verify_fix" => Metered(Feature::Remediation, 1),
+        "depot.source_map" | "source_map" => Metered(Feature::Remediation, 1),
+        "a11y.get_audit_result" | "a11y.list_audits" | "get_audit_result" | "list_audits" => Access(Feature::FullAudit),
         // MCP protocol discovery is always available. These names are not
         // ToolServer methods, but keeping them classified documents the
         // transport policy and prevents future dispatch code from metering
         // the handshake or tool catalogue.
-        "list_criteria"
+        "a11y.list_criteria"
+        | "a11y.get_test_methodology"
+        | "a11y.list_analysis_plugins"
+        | "a11y.run_analysis_plugin"
+        | "list_criteria"
         | "get_test_methodology"
         | "list_analysis_plugins"
         // shortcut: Compte has no licence Feature yet; add it when F-DIST-4 lands.
+        | "compte.list_comptes_clients"
+        | "compte.get_compte_client"
+        | "compte.creer_compte_client"
+        | "compte.ajouter_actif"
+        | "compte.importer_comptes_clients"
+        | "compte.brief_de_compte"
+        | "compte.proposer_levier"
         | "compte_list"
         | "compte_get"
         | "compte_create"
@@ -69,6 +81,10 @@ pub fn tool_license(tool: &str) -> Option<ToolLicense> {
         | "compte_import"
         | "compte_brief"
         | "compte_proposer_levier"
+        | "compte.cartographier_compte_client"
+        | "compte.auditer_compte_client"
+        | "compte.opportunites_compte_client"
+        | "compte.veille_ecarts"
         | "initialize"
         | "tools/list" => Exempt,
         // shortcut: unmetered today (its handler never calls `admit`); decide whether it

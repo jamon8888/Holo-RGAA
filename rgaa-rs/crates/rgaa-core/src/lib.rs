@@ -38,8 +38,8 @@ pub use methodologies::{
     Methodology, RgaaMethodologies, METHODOLOGIES_COMMIT, METHODOLOGIES_SHA256,
 };
 pub use non_conformity::{
-    compare_non_conformities, impact_rank, propose_impact_for_criterion, sort_non_conformities,
-    ImpactReview, NonConformity, UserImpact,
+    compare_non_conformities, impact_rank, propose_impact_for_criterion, propose_impact_for_kind,
+    sort_non_conformities, ImpactReview, NonConformity, ProposedImpactKind, UserImpact,
 };
 pub use provider::{
     endpoint_host, is_agent_publisher_endpoint, provider, LlmCoverage, LlmMode, LlmSettings,

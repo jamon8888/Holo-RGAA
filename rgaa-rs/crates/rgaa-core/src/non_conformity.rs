@@ -25,6 +25,34 @@ pub enum UserImpact {
     Bloquant,
 }
 
+/// Type d'écart auquel une criticité machine peut être proposée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProposedImpactKind {
+    /// Le dépôt n'a pas pu être entièrement inventorié.
+    InventaireIncomplet,
+    /// Une dépendance a dépassé sa date de fin de vie publiée.
+    FinDeVie,
+    /// Une vulnérabilité connue concerne une dépendance inventoriée.
+    Vulnerabilite,
+    /// La source nécessaire au contrôle n'est pas disponible.
+    DonneeIndisponible,
+}
+
+/// Criticité proposée par la table déterministe F-AUD-13.
+///
+/// Cette fonction ne produit qu'une proposition d'impact. L'impact opposable
+/// reste celui enregistré par une revue humaine dans [`NonConformity`].
+#[must_use]
+pub const fn propose_impact_for_kind(kind: ProposedImpactKind) -> UserImpact {
+    match kind {
+        ProposedImpactKind::InventaireIncomplet | ProposedImpactKind::FinDeVie => {
+            UserImpact::Majeur
+        }
+        ProposedImpactKind::Vulnerabilite => UserImpact::Bloquant,
+        ProposedImpactKind::DonneeIndisponible => UserImpact::Majeur,
+    }
+}
+
 impl UserImpact {
     /// French label used in reports and in the glossary.
     #[must_use]
@@ -215,6 +243,26 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&UserImpact::Bloquant).expect("serialize"),
             "\"bloquant\""
+        );
+    }
+
+    #[test]
+    fn proposed_impact_table_covers_each_depot_discrepancy_kind() {
+        assert_eq!(
+            propose_impact_for_kind(ProposedImpactKind::InventaireIncomplet),
+            UserImpact::Majeur
+        );
+        assert_eq!(
+            propose_impact_for_kind(ProposedImpactKind::FinDeVie),
+            UserImpact::Majeur
+        );
+        assert_eq!(
+            propose_impact_for_kind(ProposedImpactKind::Vulnerabilite),
+            UserImpact::Bloquant
+        );
+        assert_eq!(
+            propose_impact_for_kind(ProposedImpactKind::DonneeIndisponible),
+            UserImpact::Majeur
         );
     }
 

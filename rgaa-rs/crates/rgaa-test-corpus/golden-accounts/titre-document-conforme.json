@@ -15,5 +15,9 @@
         "rgaa:8.5.1"
       ]
     }
+  ],
+  "domain": "traceurs",
+  "expected_opportunities": [
+    "traceurs.consentement"
   ]
 }

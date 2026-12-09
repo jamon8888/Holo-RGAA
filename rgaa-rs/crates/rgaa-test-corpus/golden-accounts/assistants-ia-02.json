@@ -1,0 +1,23 @@
+{
+  "account_id": "assistants-ia-02",
+  "site": "https://assistants-ia-02.example",
+  "domain": "ia-assistants",
+  "expected_opportunities": [
+    "ia.assistant"
+  ],
+  "cases": [
+    {
+      "case_id": "1.1-case",
+      "criterion_id": "1.1",
+      "prompt": "golden:assistants-ia-02:1.1",
+      "expected_verdict": "fail",
+      "fixture": "1.1-image-alt-fail.html",
+      "available_evidence": [
+        "rgaa:1.1.1"
+      ],
+      "cited_evidence": [
+        "rgaa:1.1.1"
+      ]
+    }
+  ]
+}

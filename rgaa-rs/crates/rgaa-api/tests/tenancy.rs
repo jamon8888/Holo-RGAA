@@ -336,6 +336,46 @@ async fn foreign_account_is_hidden_as_not_found() {
 
 #[tokio::test]
 #[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
+async fn active_account_routes_refuse_a_prospect_without_mandate() {
+    let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");
+    let storage: Arc<dyn Storage> = Arc::new(
+        rgaa_storage::PostgresStorage::new(&url)
+            .await
+            .expect("connect and migrate disposable database"),
+    );
+    sqlx::query("INSERT INTO organizations (id, name, plan) VALUES ($1, 'tenant-a-actions', 'free') ON CONFLICT (id) DO NOTHING")
+        .bind(ORG_A)
+        .execute(storage.pool())
+        .await
+        .expect("test organization");
+    let row = sqlx::query("INSERT INTO comptes_clients (org_id, nom, statut) VALUES ($1, 'prospect actions', 'prospect') RETURNING id")
+        .bind(ORG_A)
+        .fetch_one(storage.pool())
+        .await
+        .expect("test prospect");
+    let id: Uuid = sqlx::Row::try_get(&row, "id").expect("prospect id");
+    let app = app_with_storage(storage);
+    for action in [
+        "send-form",
+        "login",
+        "connector",
+        "open-pull-request",
+        "read-private-repository",
+    ] {
+        let response = send(
+            &app,
+            Method::POST,
+            &format!("/v1/comptes/{id}/actions/{action}"),
+            Some("key-a-compte"),
+            None,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{action}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
 async fn ending_client_follow_up_enables_dc12_purge() {
     let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");
     let storage: Arc<dyn Storage> = Arc::new(

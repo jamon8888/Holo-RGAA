@@ -1,0 +1,59 @@
+# Contrôles du domaine « Assistants IA » (F-AUD-5), déclarés en données (F-REF-1).
+# Niveau Assisté : chaque contrôle rend « à revoir » avec ses preuves, jamais pass ni fail (R1, R7).
+# Base juridique : règlement (UE) 2024/1689 art. 50 § 1 (mention, obligation du FOURNISSEUR),
+# § 5 (information accessible) ; le site qui intègre le widget d'un prestataire est DÉPLOYEUR
+# (recherche hc-04, sous réserve du juriste). Le rôle se qualifie compte par compte.
+schema_version = 1
+
+# Marqueurs d'un widget de conversation hors prestataire connu, cherchés (minuscules) dans les
+# attributs `id`, `class`, `src` et `data-*` des éléments. Heuristique : le résultat reste « à revoir ».
+marqueurs_widget = ["chatbot", "chat-widget", "assistant-virtuel", "assistant-ia"]
+
+# Prestataires : `hotes` sont les hôtes dont le widget est chargé, tels que le prestataire les
+# documente à l'adresse `source`. Un prestataire absent d'ici n'est jamais déduit : « indéterminé ».
+[[prestataires]]
+nom = "intercom"
+hotes = ["widget.intercom.io"]
+source = "https://developers.intercom.com/installing-intercom/web/installation"
+
+[[prestataires]]
+nom = "crisp"
+hotes = ["client.crisp.chat"]
+source = "https://docs.crisp.chat/guides/chatbox-sdks/web-sdk/"
+
+[[prestataires]]
+nom = "chatbase"
+hotes = ["www.chatbase.co"]
+source = "https://docs.chatbase.co/user-guides/chatbot/embed-on-website"
+
+[[controles]]
+id = "ia.prestataire"
+regle = "prestataire"
+source = "Règlement (UE) 2024/1689 art. 3 (fournisseur, déployeur) ; docs/wayfinder/research/hc-04-eaa-aiact-cra.md §2"
+automatisation = "assiste"
+
+[[controles]]
+id = "ia.mention"
+regle = "mention"
+source = "Règlement (UE) 2024/1689 art. 50 § 1 et § 5 (https://eur-lex.europa.eu/eli/reg/2024/1689/oj)"
+automatisation = "assiste"
+# Formulations cherchées (minuscules) dans le texte visible du HTML reçu ; un widget injecté à
+# l'exécution n'y figure pas : l'absence ne prouve rien.
+phrases = [
+    "vous parlez à une ia",
+    "vous parlez à une intelligence artificielle",
+    "vous échangez avec une ia",
+    "vous discutez avec une ia",
+    "assistant virtuel",
+    "assistant ia",
+    "assistant conversationnel",
+    "chatbot",
+    "you are chatting with an ai",
+    "ai assistant",
+]
+
+[[controles]]
+id = "ia.accessibilite-widget"
+regle = "accessibilite-widget"
+source = "RGAA 4.1.2 critère 2.1 (titre de cadre) ; règlement (UE) 2024/1689 art. 50 § 5"
+automatisation = "assiste"

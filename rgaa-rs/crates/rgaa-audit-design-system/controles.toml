@@ -1,0 +1,9 @@
+schema_version = 1
+
+[[controles]]
+id = "design-system.inventaire"
+source = "rgaa_analysis::DomSnapshot"
+automatisation = "automatique"
+capture = "rgaa_analysis::DomSnapshot"
+perimetre = "couleurs, polices et composants réellement utilisés"
+fixtures = ["tests/audit.rs"]

@@ -41,9 +41,11 @@ members = [
     "crates/rgaa-brief",
     "crates/rgaa-audit-securite",
     "crates/rgaa-collecteur-domaine",
+    "crates/rgaa-audit-traceurs",
     "crates/rgaa-plan-compte",
     "crates/rgaa-collecteur-depot",
     "crates/rgaa-audit-lisibilite-ia",
+    "crates/rgaa-audit-contenu",
     "crates/rgaa-connecteurs",
 ]
 

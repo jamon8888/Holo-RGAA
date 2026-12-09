@@ -8410,6 +8410,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rgaa-audit-contenu"
+version = "0.1.0"
+dependencies = [
+ "rgaa-analysis-text",
+ "rgaa-core",
+ "serde",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
 name = "rgaa-audit-delivrabilite"
 version = "0.1.0"
 dependencies = [
@@ -8447,6 +8459,19 @@ dependencies = [
  "rgaa-core",
  "serde",
  "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
+name = "rgaa-audit-traceurs"
+version = "0.1.0"
+dependencies = [
+ "reqwest 0.12.28",
+ "rgaa-core",
+ "rgaa-obscura",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "toml",
 ]
 
@@ -8547,6 +8572,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "hickory-resolver",
+ "lol_html",
  "psl",
  "reqwest 0.13.5",
  "rgaa-spider",
@@ -8895,6 +8921,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "toml",
  "tracing",
 ]
 

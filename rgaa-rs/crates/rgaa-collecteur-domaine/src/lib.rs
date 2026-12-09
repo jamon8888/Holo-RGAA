@@ -5,6 +5,8 @@
 //! Observation passive au sens de R12 : lectures DNS publiques et visite `GET` anonyme.
 //! Ce crate **ne rend aucun verdict**.
 //!
+//! La détection de stack (F-CAR-3, [`DetecteurStack`]) lit une page déjà observée, sans réseau.
+//!
 //! ```no_run
 //! # async fn exemple() -> Result<(), rgaa_collecteur_domaine::CollecteError> {
 //! use rgaa_collecteur_domaine::{CollecteurDomaine, Lecture, ResolveurPublic};
@@ -25,6 +27,7 @@
 mod dns;
 mod http;
 mod robots;
+mod stack;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -34,6 +37,7 @@ use url::{Host, Url};
 pub use dns::{Mx, ResolveurDns, ResolveurPublic};
 pub use http::{Certificat, ReponseHttp};
 pub use robots::{CollecteRobots, FichierRobots, PreuveRobots, ReponseRobots};
+pub use stack::{Composant, DetecteurStack, Observation, SourceStack};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CollecteError {

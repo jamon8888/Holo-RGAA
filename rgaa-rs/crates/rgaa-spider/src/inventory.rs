@@ -1,0 +1,209 @@
+//! Inventaire passif des actifs visibles dans les pages déjà collectées.
+
+use crate::{public_http_url, PageSummary};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use url::Url;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Ord, PartialOrd)]
+pub struct Asset {
+    pub url: String,
+    pub kind: AssetKind,
+    /// Version seulement si elle est explicitement exposée par le document.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Ord, PartialOrd)]
+#[serde(rename_all = "snake_case")]
+pub enum AssetKind {
+    Site,
+    Subdomain,
+    Document,
+    Video,
+    AiAssistant,
+    Tool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AssetInventory {
+    pub assets: Vec<Asset>,
+}
+
+/// Builds an inventory from pages returned by the passive crawler.
+///
+/// Private, malformed, and non-HTTP URLs are ignored; the crawler remains the
+/// component responsible for fetching pages and enforcing robots.txt.
+pub fn inventory(pages: &[PageSummary]) -> AssetInventory {
+    let mut assets = BTreeSet::new();
+    for page in pages {
+        if !public_http_url(&page.url) {
+            continue;
+        }
+        let Ok(page_url) = Url::parse(&page.url) else {
+            continue;
+        };
+        let Some(host) = page_url.host_str() else {
+            continue;
+        };
+        let root = registrable_host(host);
+        assets.insert(Asset {
+            url: page_url.origin().ascii_serialization(),
+            kind: AssetKind::Site,
+            version: None,
+        });
+        assets.insert(Asset {
+            url: host.to_owned(),
+            kind: AssetKind::Subdomain,
+            version: None,
+        });
+
+        for link in page.links.iter().chain(extract_urls(&page.html).iter()) {
+            let Some(url) = absolute_url(&page_url, link) else {
+                continue;
+            };
+            if !public_http_url(url.as_str()) {
+                continue;
+            }
+            if let Some(link_host) = url.host_str() {
+                if registrable_host(link_host) == root {
+                    assets.insert(Asset {
+                        url: link_host.to_owned(),
+                        kind: AssetKind::Subdomain,
+                        version: None,
+                    });
+                }
+            }
+            let lower = url.path().to_ascii_lowercase();
+            if document_extension(&lower) {
+                assets.insert(Asset {
+                    url: url.to_string(),
+                    kind: AssetKind::Document,
+                    version: None,
+                });
+            } else if video_extension(&lower) {
+                assets.insert(Asset {
+                    url: url.to_string(),
+                    kind: AssetKind::Video,
+                    version: None,
+                });
+            }
+        }
+        let lower_html = page.html.to_ascii_lowercase();
+        for marker in [
+            "chatbot",
+            "assistant",
+            "intercom",
+            "dialogflow",
+            "botpress",
+            "crisp",
+            "tawk.to",
+            "chatwoot",
+        ] {
+            if lower_html.contains(marker) {
+                assets.insert(Asset {
+                    url: page.url.clone(),
+                    kind: AssetKind::AiAssistant,
+                    version: None,
+                });
+                break;
+            }
+        }
+        for tool in [
+            "wordpress",
+            "drupal",
+            "joomla",
+            "jquery",
+            "react",
+            "vue",
+            "angular",
+        ] {
+            if lower_html.contains(tool) {
+                assets.insert(Asset {
+                    url: page.url.clone(),
+                    kind: AssetKind::Tool,
+                    version: None,
+                });
+            }
+        }
+    }
+    AssetInventory {
+        assets: assets.into_iter().collect(),
+    }
+}
+
+fn absolute_url(base: &Url, raw: &str) -> Option<Url> {
+    base.join(raw)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+}
+
+fn extract_urls(html: &str) -> Vec<String> {
+    html.split(['"', '\''])
+        .filter(|part| {
+            part.starts_with("http://")
+                || part.starts_with("https://")
+                || part.starts_with('/')
+                || part.starts_with("//")
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+fn registrable_host(host: &str) -> String {
+    let mut labels = host.rsplit('.');
+    match (labels.next(), labels.next()) {
+        (Some(tld), Some(name)) => format!("{name}.{tld}"),
+        _ => host.to_owned(),
+    }
+}
+
+fn document_extension(path: &str) -> bool {
+    [
+        ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt",
+    ]
+    .iter()
+    .any(|ext| path.ends_with(ext))
+}
+
+fn video_extension(path: &str) -> bool {
+    [".mp4", ".webm", ".mov", ".m4v", ".ogv"]
+        .iter()
+        .any(|ext| path.ends_with(ext))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inventory_is_passive_and_does_not_invent_versions() {
+        let pages = vec![PageSummary {
+            url: "https://www.example.test/".into(),
+            html: r#"<script src="/app.js"></script><div id="chatbot"></div><a href="/guide.pdf">guide</a><video src="/intro.mp4"></video>"#.into(),
+            links: vec!["https://blog.example.test/post".into()],
+            status_code: 200,
+            truncated: false,
+        }];
+        let result = inventory(&pages);
+        assert!(result.assets.iter().any(|a| a.kind == AssetKind::Document));
+        assert!(result.assets.iter().any(|a| a.kind == AssetKind::Video));
+        assert!(result
+            .assets
+            .iter()
+            .any(|a| a.kind == AssetKind::AiAssistant));
+        assert!(result.assets.iter().all(|a| a.version.is_none()));
+    }
+
+    #[test]
+    fn private_pages_are_rejected_by_the_existing_egress_guard() {
+        let page = PageSummary {
+            url: "http://127.0.0.1/".into(),
+            html: "<a href='/x.pdf'>x</a>".into(),
+            links: vec![],
+            status_code: 200,
+            truncated: false,
+        };
+        assert!(inventory(&[page]).assets.is_empty());
+    }
+}

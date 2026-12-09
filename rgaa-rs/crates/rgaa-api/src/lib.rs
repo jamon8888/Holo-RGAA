@@ -1,6 +1,7 @@
 pub mod alertes;
 pub mod batch;
 pub mod compte;
+pub mod montees;
 pub mod opportunite;
 pub mod routes;
 pub mod webhook;

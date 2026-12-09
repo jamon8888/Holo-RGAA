@@ -35,10 +35,33 @@ pub struct AnalysisPageCapture {
     pub screenshot: rgaa_analysis::RgbaImage,
     pub dpr: f32,
     pub lang_declared: Option<String>,
+    pub network: NetworkCapture,
+}
+
+fn public_capture_host(host: &str) -> bool {
+    if std::env::var("OBSCURA_ALLOW_PRIVATE_NETWORK")
+        .ok()
+        .as_deref()
+        == Some("1")
+    {
+        return true;
+    }
+    if host.eq_ignore_ascii_case("localhost") || host.ends_with(".localhost") {
+        return false;
+    }
+    host.parse::<std::net::IpAddr>()
+        .map_or(true, |ip| match ip {
+            std::net::IpAddr::V4(ip) => {
+                !ip.is_private() && !ip.is_loopback() && !ip.is_link_local() && !ip.is_unspecified()
+            }
+            std::net::IpAddr::V6(ip) => {
+                !ip.is_loopback() && !ip.is_unspecified() && !ip.is_unique_local()
+            }
+        })
 }
 
 /// One request observed through CDP Network events.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct NetworkRequest {
     /// CDP `requestId`; an unfinished document may use the `Page.navigate` command ID if Obscura
     /// has not emitted its network event by the capture deadline.
@@ -60,7 +83,7 @@ pub struct NetworkRequest {
 }
 
 /// One cookie present after a page load. Values are deliberately never read.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CapturedCookie {
     pub name: String,
     pub domain: String,
@@ -72,7 +95,7 @@ pub struct CapturedCookie {
 }
 
 /// Requests and cookies of one page loaded in a fresh browser context.
-#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct NetworkCapture {
     pub requests: Vec<NetworkRequest>,
     /// `None` when the browser did not return its cookie jar.
@@ -467,7 +490,7 @@ impl ObscuraBridge {
     pub async fn capture_network(
         &self,
         url: &str,
-        host_is_public: Option<&dyn Fn(&str) -> bool>,
+        host_is_public: Option<&(dyn Fn(&str) -> bool + Sync)>,
     ) -> Result<Vec<NetworkRequest>, String> {
         Ok(self
             .capture_network_with_cookies(url, host_is_public)
@@ -480,7 +503,7 @@ impl ObscuraBridge {
     pub async fn capture_network_with_cookies(
         &self,
         url: &str,
-        host_is_public: Option<&dyn Fn(&str) -> bool>,
+        host_is_public: Option<&(dyn Fn(&str) -> bool + Sync)>,
     ) -> Result<NetworkCapture, String> {
         Ok(self.capture_page(url, host_is_public, None).await?.avant)
     }
@@ -1224,6 +1247,19 @@ impl ObscuraBridge {
                 ))
             }
         };
+        let network = match self
+            .capture_network_with_cookies(&final_url, Some(&public_capture_host))
+            .await
+        {
+            Ok(capture) => Some(capture),
+            Err(error) => {
+                return Ok(AnalyzePageResult::failed(
+                    &request.url,
+                    ObscuraError::Evidence(format!("network capture failed: {error}")),
+                    started.elapsed().as_millis() as u64,
+                ))
+            }
+        };
 
         if request.config.needs_review_policy == NeedsReviewPolicy::Fail
             && findings
@@ -1250,6 +1286,7 @@ impl ObscuraBridge {
             duration_ms: started.elapsed().as_millis() as u64,
             igt,
             obscura_version: None,
+            network,
         })
     }
 
@@ -3038,6 +3075,10 @@ impl ObscuraBridge {
                 .and_then(serde_json::Value::as_f64)
                 .filter(|value| *value > 0.0)
                 .unwrap_or(1.0) as f32;
+            let network = self
+                .capture_network_with_cookies(url, Some(&public_capture_host))
+                .await
+                .map_err(ObscuraError::Evidence)?;
 
             Ok(AnalysisPageCapture {
                 dom_snapshot: rgaa_analysis::DomSnapshot::new(snapshot.to_string()),
@@ -3053,6 +3094,7 @@ impl ObscuraBridge {
                     .and_then(serde_json::Value::as_str)
                     .filter(|lang| !lang.is_empty())
                     .map(str::to_owned),
+                network,
             })
         }
         .await;

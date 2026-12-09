@@ -91,7 +91,7 @@ pub fn write_html_non_conformities(html: &mut String, bundle: &AuditBundle) {
     let _ = writeln!(html, "        <h2>Non-conformités</h2>");
     let _ = writeln!(
         html,
-        "        <table><thead><tr><th>Identifiant</th><th>Critère</th><th>Page</th><th>Description</th><th>Impact</th><th>Quick win</th></tr></thead><tbody>"
+        "        <table><thead><tr><th scope=\"col\">Identifiant</th><th scope=\"col\">Critère</th><th scope=\"col\">Page</th><th scope=\"col\">Description</th><th scope=\"col\">Impact</th><th scope=\"col\">Quick win</th></tr></thead><tbody>"
     );
     for item in items {
         let _ = writeln!(

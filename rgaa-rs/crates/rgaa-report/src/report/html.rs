@@ -35,7 +35,8 @@ pub fn generate_html_report_with_brand(
     write_html_findings(&mut html, bundle);
     crate::non_conformity::write_html_non_conformities(&mut html, bundle);
     write_html_all_criteria(&mut html, bundle);
-    write_html_footer(&mut html);
+    // White label: the vendor name only signs unbranded reports.
+    write_html_footer(&mut html, brand.map_or(" par Holo-RGAA", |_| ""));
     html
 }
 
@@ -57,19 +58,20 @@ fn write_html_header(
     <title>RGAA Audit Report - {}</title>
     <style>
         * {{ margin: 0; padding: 0; box-sizing: border-box; }}
+        * {{ -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
         body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; line-height: 1.6; color: #333; background: #f5f5f5; }}
         .container {{ max-width: 1200px; margin: 0 auto; padding: 2rem; }}
-        header {{ background: linear-gradient(135deg, #1a5276, #2980b9); color: white; padding: 2rem; border-radius: 8px; margin-bottom: 2rem; }}
+        header {{ background: linear-gradient(135deg, #1a5276, #21618c); color: white; padding: 2rem; border-radius: 8px; margin-bottom: 2rem; }}
         h1 {{ font-size: 1.8rem; margin-bottom: 0.5rem; }}
-        .meta {{ opacity: 0.9; font-size: 0.95rem; }}
+        .meta {{ font-size: 0.95rem; }}
         .summary {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 2rem; }}
         .card {{ background: white; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }}
-        .card h3 {{ font-size: 0.85rem; text-transform: uppercase; color: #666; margin-bottom: 0.5rem; }}
+        .card h2 {{ font-size: 0.85rem; text-transform: uppercase; color: #666; margin-bottom: 0.5rem; }}
         .card .value {{ font-size: 2rem; font-weight: bold; }}
-        .card .value.pass {{ color: #27ae60; }}
-        .card .value.fail {{ color: #e74c3c; }}
-        .card .value.review {{ color: #f39c12; }}
-        .card .value.neutral {{ color: #3498db; }}
+        .card .value.pass {{ color: #1e7e34; }}
+        .card .value.fail {{ color: #b02a1f; }}
+        .card .value.review {{ color: #8a5a00; }}
+        .card .value.neutral {{ color: #1f5f8b; }}
         .status-badge {{ display: inline-block; padding: 0.25rem 0.75rem; border-radius: 20px; font-size: 0.85rem; font-weight: 500; }}
         .status-badge.pass {{ background: #d4edda; color: #155724; }}
         .status-badge.fail {{ background: #f8d7da; color: #721c24; }}
@@ -83,11 +85,11 @@ fn write_html_header(
         tr:hover {{ background: #f8f9fa; }}
         .finding-id {{ font-family: monospace; background: #ecf0f1; padding: 0.2rem 0.5rem; border-radius: 4px; font-size: 0.9rem; }}
         .severity {{ padding: 0.2rem 0.5rem; border-radius: 4px; font-size: 0.8rem; text-transform: uppercase; }}
-        .severity.critical {{ background: #e74c3c; color: white; }}
-        .severity.serious {{ background: #f39c12; color: white; }}
-        .severity.moderate {{ background: #3498db; color: white; }}
-        .severity.minor {{ background: #95a5a6; color: white; }}
-        .no-findings {{ text-align: center; padding: 3rem; color: #27ae60; font-size: 1.2rem; }}
+        .severity.critical {{ background: #b02a1f; color: white; }}
+        .severity.serious {{ background: #8a5a00; color: white; }}
+        .severity.moderate {{ background: #1f5f8b; color: white; }}
+        .severity.minor {{ background: #5f6b6d; color: white; }}
+        .no-findings {{ text-align: center; padding: 3rem; color: #1e7e34; font-size: 1.2rem; }}
         .no-findings::before {{ content: "✓ "; font-size: 1.5rem; }}
         footer {{ text-align: center; color: #666; font-size: 0.85rem; margin-top: 2rem; padding-top: 1rem; border-top: 1px solid #ddd; }}
     </style>{}
@@ -99,12 +101,17 @@ fn write_html_header(
             <p class="meta">ID: {} | URL: {}</p>
             <p class="meta">Type d'audit : {} ({} critères){}</p>
             <p class="meta">Navigateur : {}</p>
-        </header>"#,
-        audit_id,
-        brand.map(|b| format!("\n<style>header {{ background: linear-gradient(135deg, {}, {}); }} header .meta {{ opacity: 1; }} .brand-logo {{ max-height: 3rem; max-width: 12rem; }} </style>", b.primary_color, b.secondary_color)).unwrap_or_default(),
-        brand.map(|b| format!("\n{}{}", b.logo_data_uri.as_ref().map(|uri| format!("<img class=\"brand-logo\" alt=\"\" src=\"{uri}\"> ")).unwrap_or_default(), escape_html(&b.name))).unwrap_or_default(),
-        audit_id,
-        url,
+        </header>
+        <main>"#,
+        escape_html(audit_id),
+        brand
+            .map(|b| format!("\n{}", b.style_html()))
+            .unwrap_or_default(),
+        brand
+            .map(|b| format!("\n<p>{}</p>", b.identity_html()))
+            .unwrap_or_default(),
+        escape_html(audit_id),
+        escape_html(url),
         audit_type.label(),
         audit_type.count(),
         audit_type
@@ -155,27 +162,27 @@ fn write_html_summary(html: &mut String, bundle: &AuditBundle) {
         html,
         r#"        <div class="summary">
             <div class="card">
-                <h3>Conformité vérifiée</h3>
+                <h2>Conformité vérifiée</h2>
                 <div class="value {}">{:.1}%</div>
             </div>
             <div class="card">
-                <h3>État de Conformité</h3>
+                <h2>État de Conformité</h2>
                 <div class="value"><span class="status-badge {}">{}</span></div>
             </div>
             <div class="card">
-                <h3>Couverture des verdicts automatiques</h3>
+                <h2>Couverture des verdicts automatiques</h2>
                 <div class="value neutral">{:.1}%</div>
             </div>
             <div class="card">
-                <h3>Couverture des tests avec preuve</h3>
+                <h2>Couverture des tests avec preuve</h2>
                 <div class="value neutral">{:.1}%</div>
             </div>
             <div class="card">
-                <h3>Pages Auditées</h3>
+                <h2>Pages Auditées</h2>
                 <div class="value neutral">{}/{}</div>
             </div>
             <div class="card">
-                <h3>État de l’audit automatique</h3>
+                <h2>État de l’audit automatique</h2>
                 <div class="value"><span class="status-badge {}">{}</span></div>
             </div>
         </div>"#,
@@ -198,8 +205,8 @@ fn write_html_stats(html: &mut String, summary: &AuditSummary) {
         r#"        <table>
             <thead>
                 <tr>
-                    <th>Statut brut</th>
-                    <th>Nombre</th>
+                    <th scope="col">Statut brut</th>
+                    <th scope="col">Nombre</th>
                 </tr>
             </thead>
             <tbody>
@@ -246,11 +253,11 @@ fn write_html_findings(html: &mut String, bundle: &AuditBundle) {
         <table>
             <thead>
                 <tr>
-                    <th>Critère</th>
-                    <th>Règle</th>
-                    <th>Cible</th>
-                    <th>Sévérité</th>
-                    <th>Description</th>
+                    <th scope="col">Critère</th>
+                    <th scope="col">Règle</th>
+                    <th scope="col">Cible</th>
+                    <th scope="col">Sévérité</th>
+                    <th scope="col">Description</th>
                 </tr>
             </thead>
             <tbody>"#,
@@ -320,7 +327,7 @@ fn write_html_site_criteria(html: &mut String, bundle: &AuditBundle) {
         r#"        <h2 style="margin: 2rem 0 1rem; color: #2c3e50;">Critères de niveau site</h2>
         <table>
             <thead>
-                <tr><th>Critère</th><th>Titre</th><th>Statut brut</th><th>Verdict automatique</th><th>Statut vérifié</th><th>Détail</th><th>Évaluation et preuves</th></tr>
+                <tr><th scope="col">Critère</th><th scope="col">Titre</th><th scope="col">Statut brut</th><th scope="col">Verdict automatique</th><th scope="col">Statut vérifié</th><th scope="col">Détail</th><th scope="col">Évaluation et preuves</th></tr>
             </thead>
             <tbody>"#
     );
@@ -362,15 +369,15 @@ fn write_html_all_criteria(html: &mut String, bundle: &AuditBundle) {
         <table>
             <thead>
                 <tr>
-                    <th>Critère</th>
-                    <th>Titre</th>
-                    <th>Classification</th>
-                    <th>Statut brut</th>
-                    <th>Verdict automatique</th>
-                    <th>Statut vérifié</th>
-                    <th>Détail</th>
-                    <th>Évaluation et preuves</th>
-                    <th>Éléments transverses</th>
+                    <th scope="col">Critère</th>
+                    <th scope="col">Titre</th>
+                    <th scope="col">Classification</th>
+                    <th scope="col">Statut brut</th>
+                    <th scope="col">Verdict automatique</th>
+                    <th scope="col">Statut vérifié</th>
+                    <th scope="col">Détail</th>
+                    <th scope="col">Évaluation et preuves</th>
+                    <th scope="col">Éléments transverses</th>
                 </tr>
             </thead>
             <tbody>"#,
@@ -667,11 +674,12 @@ fn criterion_detail(criterion: &CriterionResult) -> String {
     "—".to_string()
 }
 
-fn write_html_footer(html: &mut String) {
+fn write_html_footer(html: &mut String, par: &str) {
     let _ = writeln!(
         html,
-        r#"        <footer>
-            <p>Généré par Holo-RGAA le {}</p>
+        r#"        </main>
+        <footer>
+            <p>Généré{par} le {}</p>
         </footer>
     </div>
 </body>
@@ -976,7 +984,7 @@ mod tests {
         ] {
             assert!(html.contains(label), "missing {label}");
         }
-        assert!(!html.contains("<h3>Couverture</h3>"));
+        assert!(!html.contains("<h2>Couverture</h2>"));
     }
 
     #[test]

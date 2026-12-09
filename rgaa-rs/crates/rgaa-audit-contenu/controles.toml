@@ -1,0 +1,47 @@
+# Contrôles du domaine « Contenu » (F-AUD-11), déclarés en données (F-REF-1).
+# Niveau Assisté (GLOSSARY.md) : chaque constat est une proposition rendue en `review`, avec sa
+# preuve (page, extrait, mesure). Aucun contrôle ne conclut `pass` ni `fail`.
+# `famille` est la famille de preuve à laquelle le constat sera calibré ; la calibration
+# elle-même reste humaine (comptes dorés).
+
+[[controles]]
+id = "contenu.obsolescence.annees"
+famille = "contenu-obsolescence"
+source = "Heuristique : une page dont l'année la plus récente citée (copyright compris) est ancienne est peut-être périmée"
+automatisation = "assiste"
+seuils = [
+  { nom = "anciennete_annees", valeur = 2.0, source = "Choix de départ, à calibrer : au moins 2 ans avant l'année de référence" },
+]
+
+[[controles]]
+id = "contenu.obsolescence.mentions"
+famille = "contenu-obsolescence"
+source = "Mentions de produits ou services arrêtés, chacune datée et sourcée ci-dessous"
+automatisation = "assiste"
+mentions = [
+  { terme = "flash player", fin = 2020, source = "Adobe : fin du support de Flash Player le 31 décembre 2020" },
+  { terme = "internet explorer", fin = 2022, source = "Microsoft : fin du support d'Internet Explorer 11 le 15 juin 2022" },
+  { terme = "google+", fin = 2019, source = "Google : fermeture de Google+ grand public le 2 avril 2019" },
+  { terme = "windows xp", fin = 2014, source = "Microsoft : fin du support de Windows XP le 8 avril 2014" },
+  { terme = "windows 7", fin = 2020, source = "Microsoft : fin du support de Windows 7 le 14 janvier 2020" },
+]
+
+[[controles]]
+id = "contenu.doublons"
+famille = "contenu-doublons"
+source = "Ressemblance de Jaccard sur les 3-grammes de mots (Broder, 1997, « On the resemblance and containment of documents »)"
+automatisation = "assiste"
+seuils = [
+  { nom = "ressemblance_min", valeur = 0.8, source = "Choix de départ, à calibrer : pages quasi identiques" },
+  { nom = "mots_min", valeur = 20.0, source = "En deçà, une page trop courte ne permet pas de comparer" },
+]
+
+[[controles]]
+id = "contenu.lisibilite"
+famille = "contenu-lisibilite"
+source = "Indice de Kandel et Moles (1958), adaptation au français de l'indice de Flesch : 207 - 1,015 × mots/phrase - 73,6 × syllabes/mot"
+automatisation = "assiste"
+seuils = [
+  { nom = "indice_max_difficile", valeur = 50.0, source = "Échelle de Flesch (1948) : en dessous de 50, texte « assez difficile » à « très difficile »" },
+  { nom = "mots_min", valeur = 100.0, source = "En deçà, l'indice d'une page est trop instable pour être proposé" },
+]

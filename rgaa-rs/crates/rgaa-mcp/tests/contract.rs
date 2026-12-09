@@ -390,6 +390,7 @@ async fn analyze_handler_discards_results_from_a_private_final_url() {
                     duration_ms: 1,
                     igt: None,
                     obscura_version: None,
+                    network: None,
                 })
             })
         }
@@ -643,6 +644,7 @@ mod substrate_version {
                 },
             }),
             obscura_version: version.map(ToOwned::to_owned),
+            network: None,
         }
     }
 

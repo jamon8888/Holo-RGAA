@@ -2,6 +2,7 @@ pub mod alertes;
 pub mod batch;
 pub mod compte;
 pub mod opportunite;
+pub mod review;
 pub mod routes;
 pub mod webhook;
 
@@ -265,6 +266,7 @@ pub fn build_app_with_api_keys(
     // the wrong reason, since every id returned 404. Do not "modernise" these
     // back to braces without bumping axum first.
     let protected_routes = Router::new()
+        .route("/review", get(review::page))
         .route(
             "/v1/audits",
             get(routes::list_audit_results).post(routes::create_audit_result),

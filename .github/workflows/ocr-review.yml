@@ -33,9 +33,8 @@ jobs:
           llm_model: ${{ secrets.OCR_LLM_MODEL }}
           llm_use_anthropic: ${{ secrets.OCR_LLM_USE_ANTHROPIC }}
           llm_protocol: openai
-          # Trois requêtes à la fois par revue : un compromis entre la durée de la revue
-          # et la limite de débit de la clé NVIDIA (HTTP 429 -> revue « partial »).
-          review_concurrency: '3'
+          # Une requête à la fois : à 3, plusieurs PR relues en parallèle saturaient la clé NVIDIA (HTTP 429).
+          review_concurrency: '1'
           pr_number: ${{ inputs.pr_number }}
           base_ref: ${{ inputs.base_ref }}
           head_sha: ${{ inputs.head_sha }}

@@ -8,11 +8,9 @@ use chrono::{DateTime, NaiveDate, Utc};
 use rgaa_catalogue::{Catalogue, FourchettePrix, Offre, Validation};
 use rgaa_commercial::{
     controle::{Affirmation, ControleurSortie, OffreCitee, Sortie},
-    email::{
-        envoyer_si_approuve, BrouillonEmail, ErreurApprobation, ErreurEnvoi, PorteApprobation,
-        RedactionEmail,
-    },
+    email::{envoyer_si_approuve, BrouillonEmail, ErreurEnvoi, RedactionEmail},
 };
+use rgaa_core::{CriterionStatus, ReviewDecision, ReviewEvent, ReviewSigningKey, ReviewTarget};
 use rgaa_leviers::{Levier, Registre};
 use rgaa_remediation::deliverable_hash;
 
@@ -89,35 +87,36 @@ fn brouillon() -> BrouillonEmail {
     )
 }
 
-struct PorteFixture {
-    empreinte_attendue: String,
-}
-
-impl PorteApprobation for PorteFixture {
-    fn ensure_approved(&self, livrable_id: &str, octets: &[u8]) -> Result<(), ErreurApprobation> {
-        if livrable_id != "brief-fixture" {
-            return Err(ErreurApprobation::NonApprouve);
-        }
-        if deliverable_hash(octets) != self.empreinte_attendue {
-            return Err(ErreurApprobation::NonApprouve);
-        }
-        Ok(())
+fn decision(brouillon: &BrouillonEmail, key: &ReviewSigningKey) -> ReviewDecision {
+    ReviewDecision {
+        target: ReviewTarget::Deliverable {
+            deliverable_id: brouillon.piece_jointe_id.clone(),
+        },
+        account: Some("relectrice-fixture".into()),
+        evidence_digest: Some(deliverable_hash(&brouillon.octets())),
+        control_version: Some("commercial-v1".into()),
+        signature: None,
+        business_impact: None,
+        carried_from: None,
+        event: ReviewEvent {
+            status: CriterionStatus::Pass,
+            author: "relectrice-fixture".into(),
+            reviewed_at: "2026-12-09T00:00:00Z".into(),
+            reason: "livrable relu".into(),
+            evidence: Vec::new(),
+        },
     }
-}
-
-struct PorteRefusante;
-
-impl PorteApprobation for PorteRefusante {
-    fn ensure_approved(&self, _: &str, _: &[u8]) -> Result<(), ErreurApprobation> {
-        Err(ErreurApprobation::NonApprouve)
-    }
+    .sign(key)
 }
 
 #[test]
 fn aucun_envoi_sans_approbation_des_octets_du_brouillon() {
     let brouillon = brouillon();
+    let key = ReviewSigningKey::new(b"reviewer-secret".to_vec());
+    let mut decision = decision(&brouillon, &key);
+    decision.signature = None;
     assert_eq!(
-        envoyer_si_approuve(&brouillon, &PorteRefusante).expect_err("sans approbation"),
+        envoyer_si_approuve(&brouillon, &decision, &key).expect_err("sans approbation"),
         ErreurEnvoi::NonApprouve
     );
     assert!(!brouillon.octets().is_empty());
@@ -126,9 +125,9 @@ fn aucun_envoi_sans_approbation_des_octets_du_brouillon() {
 #[test]
 fn approbation_sur_les_octets_exacts_donne_une_demande_denvoi_sans_reseau() {
     let brouillon = brouillon();
-    let empreinte_attendue = deliverable_hash(&brouillon.octets());
+    let key = ReviewSigningKey::new(b"reviewer-secret".to_vec());
     let demande =
-        envoyer_si_approuve(&brouillon, &PorteFixture { empreinte_attendue }).expect("approuvé");
+        envoyer_si_approuve(&brouillon, &decision(&brouillon, &key), &key).expect("approuvé");
     assert_eq!(demande.destinataire, "client@example.test");
     assert_eq!(demande.objet, "Votre brief de compte");
     assert_eq!(demande.piece_jointe_id, "brief-fixture");
@@ -138,12 +137,12 @@ fn approbation_sur_les_octets_exacts_donne_une_demande_denvoi_sans_reseau() {
 #[test]
 fn un_octet_modifié_du_brouillon_invalide_la_demande() {
     let brouillon = brouillon();
-    let empreinte_attendue = deliverable_hash(&brouillon.octets());
-    let gate = PorteFixture { empreinte_attendue };
+    let key = ReviewSigningKey::new(b"reviewer-secret".to_vec());
+    let decision = decision(&brouillon, &key);
     let mut modifie = brouillon.clone();
     modifie.corps.push('!');
     assert_eq!(
-        envoyer_si_approuve(&modifie, &gate).expect_err("empreinte modifiée"),
+        envoyer_si_approuve(&modifie, &decision, &key).expect_err("empreinte modifiée"),
         ErreurEnvoi::NonApprouve
     );
 }

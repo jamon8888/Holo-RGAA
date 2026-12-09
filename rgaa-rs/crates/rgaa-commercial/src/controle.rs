@@ -7,7 +7,9 @@ use std::collections::HashSet;
 
 use chrono::NaiveDate;
 use rgaa_catalogue::{citable_offers, Catalogue, FourchettePrix};
+use rgaa_core::{ReviewDecision, ReviewSigningKey, ReviewTarget};
 use rgaa_leviers::{usable_levers, Registre};
+use rgaa_remediation::deliverable_hash;
 use thiserror::Error;
 
 /// Raison de blocage d'une sortie ; aucune n'est corrigeable par le modèle.
@@ -27,6 +29,8 @@ pub enum Blocage {
     OffreNonCitable(String),
     #[error("prix absent du catalogue : {0}")]
     PrixHorsCatalogue(String),
+    #[error("livrable sans approbation signée valide")]
+    ApprobationInvalide,
 }
 
 /// Offre citée par une affirmation, avec la copie exacte de sa fourchette validée.
@@ -187,6 +191,30 @@ impl ControleurSortie {
         } else {
             Err(blocages)
         }
+    }
+
+    /// Contrôle une sortie puis vérifie la décision signée qui couvre son rendu exact.
+    pub fn controler_approuvee(
+        sortie: Sortie,
+        preuves: &HashSet<String>,
+        leviers: &Registre,
+        catalogue: &Catalogue,
+        decision: &ReviewDecision,
+        key: &ReviewSigningKey,
+    ) -> Result<SortieControlee, Vec<Blocage>> {
+        let controlee = Self::controler(sortie, preuves, leviers, catalogue)?;
+        let digest = deliverable_hash(controlee.to_markdown().as_bytes());
+        let cible = matches!(
+            &decision.target,
+            ReviewTarget::Deliverable { deliverable_id } if deliverable_id == &controlee.sortie.id
+        );
+        if !cible
+            || decision.evidence_digest.as_deref() != Some(digest.as_str())
+            || !decision.verify_signature(key)
+        {
+            return Err(vec![Blocage::ApprobationInvalide]);
+        }
+        Ok(controlee)
     }
 }
 

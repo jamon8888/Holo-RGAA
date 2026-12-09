@@ -184,7 +184,9 @@ impl UsageCounter {
     }
 }
 
-fn lock_usage_file(path: &Path) -> Result<File, Box<dyn std::error::Error + Send + Sync>> {
+pub(crate) fn lock_usage_file(
+    path: &Path,
+) -> Result<File, Box<dyn std::error::Error + Send + Sync>> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

@@ -1,0 +1,13 @@
+[Unit]
+Description=Relance mensuelle de veille Holo Compte
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/holo/instances/AGENCY_ID.env
+ExecStart=/usr/local/libexec/holo/veille-agence.sh
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes

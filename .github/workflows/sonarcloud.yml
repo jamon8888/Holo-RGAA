@@ -3,11 +3,6 @@
 # separate terms of service, privacy policy, and support
 # documentation.
 
-# Remplace les analyses obsolètes d'une PR, tout en gardant les runs de branche.
-concurrency:
-  group: sonarcloud-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 # This workflow helps you trigger a SonarCloud analysis of your code and populates
 # GitHub Code Scanning alerts with the vulnerabilities found.
 # Free for open source project.
@@ -35,8 +30,6 @@ name: SonarCloud analysis
 
 on:
   push:
-    branches: [ "master" ]
-  pull_request:
     branches: [ "master" ]
   workflow_dispatch:
 

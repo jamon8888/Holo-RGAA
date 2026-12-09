@@ -710,15 +710,10 @@ async fn plafond_google_atteint_marque_l_export_tronque() {
     let banc = banc().await;
     let compte = Uuid::new_v4();
     autoriser(&banc, compte, "search-console").await;
-<<<<<<< HEAD
     // Simuler un Google "infini" : 1M lignes bien au-delà du plafond 50 000.
     // Le client doit s'arrêter au plafond, pas le mock.
     banc.faux.lock().unwrap().pagination = Some(Pagination {
         pages: 500_000,
-=======
-    banc.faux.lock().unwrap().pagination = Some(Pagination {
-        pages: 30_000,
->>>>>>> a44ab7c5 (fix(auto-research): borne max_lignes exacte, export tronqué signalé, gap de cluster)
         par_page: 2,
     });
 

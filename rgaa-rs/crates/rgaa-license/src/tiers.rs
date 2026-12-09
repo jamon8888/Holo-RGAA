@@ -43,6 +43,9 @@ pub enum Feature {
     Depot,
     /// The Compte plugin (portfolio, client accounts): not part of the Free tier (O-6).
     Compte,
+    /// Auto Research (D16) : activation du domaine `seo`, jamais vendue au
+    /// palier gratuit (D12).
+    Research,
 }
 
 impl Feature {
@@ -65,6 +68,7 @@ impl Feature {
         Feature::Video,
         Feature::Depot,
         Feature::Compte,
+        Feature::Research,
     ];
 
     /// The Feature gating an MCP tool group, by group name. `None` for a group
@@ -107,6 +111,7 @@ impl Feature {
             Feature::Video => "video",
             Feature::Depot => "depot",
             Feature::Compte => "compte",
+            Feature::Research => "research",
         }
     }
 
@@ -202,6 +207,7 @@ mod tests {
             (Free, Video, true),
             (Free, Depot, true),
             (Free, Compte, false),
+            (Free, Research, false),
             (Professional, StaticLint, true),
             (Professional, FullAudit, true),
             (Professional, Remediation, true),
@@ -220,6 +226,7 @@ mod tests {
             (Professional, Video, true),
             (Professional, Depot, true),
             (Professional, Compte, true),
+            (Professional, Research, true),
             (Team, StaticLint, true),
             (Team, FullAudit, true),
             (Team, Remediation, true),
@@ -238,6 +245,7 @@ mod tests {
             (Team, Video, true),
             (Team, Depot, true),
             (Team, Compte, true),
+            (Team, Research, true),
         ];
         assert_eq!(expected.len(), Tier::ALL.len() * Feature::ALL.len());
         for &(tier, feature, allowed) in expected {

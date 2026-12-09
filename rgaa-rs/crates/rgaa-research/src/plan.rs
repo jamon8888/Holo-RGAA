@@ -1,21 +1,12 @@
 //! Plan de recherche, états et estimation (F-AR-1, décisions D7/D11).
 
-<<<<<<< HEAD
-use schemars::JsonSchema;
-=======
->>>>>>> 34599868 (feat(research): noyau Auto Research — plan, co-rank et constats (F-AR))
-use serde::{Deserialize, Serialize};
+use schemars::JsonSchema;use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// États d'un plan de recherche. L'approbation n'est **pas** une transition
 /// accessible au moteur : elle est posée par un relecteur hors du client agent
 /// (R10, F-CTL-3/#573).
-<<<<<<< HEAD
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-=======
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
->>>>>>> 34599868 (feat(research): noyau Auto Research — plan, co-rank et constats (F-AR))
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]#[serde(rename_all = "snake_case")]
 pub enum EtatPlan {
     Draft,
     Estimated,
@@ -61,12 +52,7 @@ impl EtatPlan {
 }
 
 /// plan de recherche proposé à partir d'un compte client.
-<<<<<<< HEAD
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-=======
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
->>>>>>> 34599868 (feat(research): noyau Auto Research — plan, co-rank et constats (F-AR))
-pub struct PlanRecherche {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]pub struct PlanRecherche {
     pub id: String,
     pub compte: String,
     pub description: String,
@@ -81,12 +67,7 @@ pub struct PlanRecherche {
 
 /// Estimation affichée avant l'engagement. Le prix par page vient de la
 /// configuration de l'instance : le moteur n'invente aucun montant (R9).
-<<<<<<< HEAD
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
-=======
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
->>>>>>> 34599868 (feat(research): noyau Auto Research — plan, co-rank et constats (F-AR))
-pub struct Estimation {
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]pub struct Estimation {
     pub pages: u32,
     pub requetes: u32,
     pub appels_gsc: u32,

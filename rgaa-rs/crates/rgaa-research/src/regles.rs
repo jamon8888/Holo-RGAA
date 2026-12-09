@@ -116,7 +116,6 @@ pub fn regles_par_defaut(
     cannibalisation: (&str, &str),
     gap: (&str, &str),
 ) -> String {
-<<<<<<< HEAD
     // Minor 4: escape catalogue identifiers for TOML (backslash, quote, newline)
     fn esc(s: &str) -> String {
         s.replace('\\', "\\\\")
@@ -131,8 +130,6 @@ pub fn regles_par_defaut(
     let levier_c = esc(cannibalisation.1);
     let offre_g = esc(gap.0);
     let levier_g = esc(gap.1);
-=======
->>>>>>> 34599868 (feat(research): noyau Auto Research — plan, co-rank et constats (F-AR))
     format!(
         "schema_version = 1\n\
          \n[[regles]]\n\
@@ -159,15 +156,6 @@ pub fn regles_par_defaut(
          levier_id = \"{levier_g}\"\n\
          origine = \"verdict_automatique\"\n\
          pourquoi_maintenant = \"Impressions prouvees sans page correspondante\"\n",
-<<<<<<< HEAD
-=======
-        offre_s = striking.0,
-        levier_s = striking.1,
-        offre_c = cannibalisation.0,
-        levier_c = cannibalisation.1,
-        offre_g = gap.0,
-        levier_g = gap.1,
->>>>>>> 34599868 (feat(research): noyau Auto Research — plan, co-rank et constats (F-AR))
     )
 }
 
@@ -231,7 +219,6 @@ mod tests {
             .all(|r| r.controles_rgaa.is_empty() && !r.mecanismes.is_empty()));
         assert!(!toml.contains("prix"));
     }
-<<<<<<< HEAD
 
     #[test]
     fn regles_par_defaut_echappent_les_identifiants_du_catalogue() {
@@ -245,6 +232,4 @@ mod tests {
         assert_eq!(regles.regles[0].offre_id, "offre\"x\"\\y");
         assert_eq!(regles.regles[0].levier_id, "levier\nz");
     }
-=======
->>>>>>> 34599868 (feat(research): noyau Auto Research — plan, co-rank et constats (F-AR))
 }

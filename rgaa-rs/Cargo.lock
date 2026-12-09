@@ -9011,9 +9011,13 @@ dependencies = [
  "rgaa-brief",
  "rgaa-opportunites",
 <<<<<<< HEAD
+<<<<<<< HEAD
  "schemars 1.2.3",
 =======
 >>>>>>> 34599868 (feat(research): noyau Auto Research — plan, co-rank et constats (F-AR))
+=======
+ "schemars 1.2.3",
+>>>>>>> c2036220 (feat(mcp): Feature::Research et compte_proposer_recherche (F-AR-1, D7/D8/D16))
  "serde",
  "serde_json",
  "thiserror 2.0.21",

@@ -1,0 +1,6 @@
+{
+  "url": "https://agence-intercom.example/",
+  "html": "<!doctype html><html lang=\"fr\"><body><main><h1>Agence</h1></main><p>Vous échangez avec notre assistant virtuel : c'est une intelligence artificielle.</p><script src=\"https://widget.intercom.io/widget/abc123\" async></script></body></html>",
+  "requetes": ["https://agence-intercom.example/app.js", "https://widget.intercom.io/widget/abc123"],
+  "attendu": { "assistant": true, "prestataire": "intercom", "role": "deployeur", "mention": true, "iframe_sans_titre": false }
+}

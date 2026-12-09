@@ -15,9 +15,9 @@ use axum::Router;
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use rgaa_license::middleware::{enforce, Classification, LicenseLayerState};
 use rgaa_license::{
-    Clock, Feature, GateConfig, LicenseClaims, LicenseError, LicenseFile, LicenseGate,
-    LicenseIssuer, LicenseStatus, ManualClock, ReporterConfig, Tier, UsageCounter, UsageEvent,
-    UsageReporter, UsageSink,
+    Clock, Feature, FollowedAccounts, FollowedOutcome, GateConfig, LicenseClaims, LicenseError,
+    LicenseFile, LicenseGate, LicenseIssuer, LicenseStatus, ManualClock, ReporterConfig, Tier,
+    UsageCounter, UsageEvent, UsageReporter, UsageSink,
 };
 use tower::ServiceExt;
 
@@ -529,4 +529,152 @@ async fn failed_batches_are_kept_and_retried() {
 
     drop(reporter);
     task.await.unwrap();
+}
+
+// ---- tool groups (F-DIST-4, S-5) ----------------------------------------
+
+#[test]
+fn group_without_a_feature_is_refused_even_by_the_unrestricted_gate() {
+    let f = fixture(GateConfig::default());
+    f.install(&claims(Tier::Team), t0());
+    assert!(!f.gate.is_group_enabled("groupe_sans_feature"));
+    assert!(!LicenseGate::unrestricted().is_group_enabled("groupe_sans_feature"));
+    assert!(!f.gate.is_group_enabled(""));
+}
+
+#[test]
+fn free_tier_runs_domain_groups_but_not_compte() {
+    let f = fixture(GateConfig::default());
+    for group in [
+        "a11y",
+        "deliv",
+        "secu",
+        "obso",
+        "ia",
+        "moteurs_ia",
+        "traceurs",
+        "perf",
+        "design",
+        "video",
+        "depot",
+    ] {
+        assert!(f.gate.is_group_enabled(group), "{group}");
+    }
+    assert!(!f.gate.is_group_enabled("compte"));
+    let denied = f.gate.check(Feature::Compte, 0).unwrap_err();
+    assert_eq!(denied.error.code(), "feature_not_in_tier");
+}
+
+#[test]
+fn paid_tiers_enable_compte() {
+    let f = fixture(GateConfig::default());
+    f.install(&claims(Tier::Professional), t0());
+    assert!(f.gate.is_group_enabled("compte"));
+    assert!(f.gate.is_group_enabled("deliv"));
+}
+
+#[test]
+fn invalid_licence_enables_no_group() {
+    let f = fixture(GateConfig::default());
+    f.gate.install(Some(&LicenseFile {
+        token: "v4.public.not-really".into(),
+        last_validated: t0(),
+    }));
+    assert!(!f.gate.is_group_enabled("deliv"));
+}
+
+#[test]
+fn licence_claims_issued_before_the_new_features_still_parse() {
+    // Shape of a token payload issued before the per-plugin Features existed.
+    let old = r#"{"sub":"org-1","tier":"professional","iat":"2026-11-18T12:00:00Z","exp":"2027-11-19T12:00:00Z"}"#;
+    let parsed: LicenseClaims = serde_json::from_str(old).unwrap();
+    assert_eq!(parsed.tier, Tier::Professional);
+    assert!(parsed.tier.allows(Feature::Compte));
+    assert!(parsed.tier.allows(Feature::Deliv));
+}
+
+// ---- monthly followed-account cap (O-7) ---------------------------------
+
+fn capped(cap: u32) -> Fixture {
+    fixture(GateConfig {
+        followed_accounts_cap: cap,
+        ..GateConfig::default()
+    })
+}
+
+#[test]
+fn the_account_past_the_cap_is_resold_not_blocked() {
+    let f = capped(3);
+    for id in ["a", "b", "c"] {
+        let seen = f.gate.track_followed_account(id).unwrap();
+        assert_eq!(seen.outcome, FollowedOutcome::Included, "{id}");
+    }
+    let fourth = f.gate.track_followed_account("d").unwrap();
+    assert_eq!(fourth.outcome, FollowedOutcome::Resold);
+    assert_eq!((fourth.followed, fourth.resold, fourth.cap), (4, 1, 3));
+    // A resold account is still served: nothing here errors, and the
+    // account's own checks are unaffected.
+    assert!(f.gate.check(Feature::StaticLint, 1).is_ok());
+}
+
+#[test]
+fn an_account_is_counted_once_per_month() {
+    let f = capped(2);
+    f.gate.track_followed_account("a").unwrap();
+    f.gate.track_followed_account("b").unwrap();
+    let third = f.gate.track_followed_account("c").unwrap();
+    assert_eq!(third.outcome, FollowedOutcome::Resold);
+    let again = f.gate.track_followed_account("c").unwrap();
+    assert_eq!(
+        (again.outcome, again.followed, again.resold),
+        (FollowedOutcome::Resold, 3, 1)
+    );
+    let first = f.gate.track_followed_account("a").unwrap();
+    assert_eq!(
+        (first.outcome, first.followed),
+        (FollowedOutcome::Included, 3)
+    );
+}
+
+#[test]
+fn the_count_restarts_with_the_calendar_month() {
+    let f = capped(1);
+    f.gate.track_followed_account("a").unwrap();
+    assert_eq!(
+        f.gate.track_followed_account("b").unwrap().outcome,
+        FollowedOutcome::Resold
+    );
+    f.clock
+        .set(Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap());
+    let seen = f.gate.track_followed_account("b").unwrap();
+    assert_eq!(
+        (seen.outcome, seen.followed, seen.resold),
+        (FollowedOutcome::Included, 1, 0)
+    );
+}
+
+#[test]
+fn the_default_cap_is_thirty() {
+    let f = fixture(GateConfig::default());
+    for i in 0..30 {
+        let seen = f.gate.track_followed_account(&format!("c{i}")).unwrap();
+        assert_eq!(seen.outcome, FollowedOutcome::Included);
+    }
+    let over = f.gate.track_followed_account("c30").unwrap();
+    assert_eq!((over.outcome, over.resold), (FollowedOutcome::Resold, 1));
+}
+
+#[test]
+fn followed_accounts_survive_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("followed.toml");
+    let now = t0();
+    let first = FollowedAccounts::persistent(path.clone());
+    first.track("a", 1, now).unwrap();
+    let second = FollowedAccounts::persistent(path);
+    let seen = second.track("b", 1, now).unwrap();
+    assert_eq!(
+        (seen.outcome, seen.followed, seen.resold),
+        (FollowedOutcome::Resold, 2, 1)
+    );
 }

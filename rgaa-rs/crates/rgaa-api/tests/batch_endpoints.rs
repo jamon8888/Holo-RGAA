@@ -60,6 +60,7 @@ impl BatchRunner for ScriptedRunner {
     async fn run(
         &self,
         _org_id: uuid::Uuid,
+        _compte_id: Option<uuid::Uuid>,
         urls: Vec<String>,
         _config: CrawlConfig,
         on_url: rgaa_orchestrator::BatchObserver,
@@ -221,6 +222,7 @@ impl BatchRunner for GatedRunner {
     async fn run(
         &self,
         _org_id: uuid::Uuid,
+        _compte_id: Option<uuid::Uuid>,
         _urls: Vec<String>,
         _config: CrawlConfig,
         _on_url: rgaa_orchestrator::BatchObserver,

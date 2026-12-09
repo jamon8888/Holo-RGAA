@@ -105,6 +105,8 @@ pub struct BatchRecord {
     /// authenticated caller's organization.
     #[serde(default = "rgaa_storage::legacy_org_id")]
     pub org_id: uuid::Uuid,
+    #[serde(default)]
+    pub compte_id: Option<uuid::Uuid>,
     pub state: BatchState,
     pub created_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
@@ -134,6 +136,7 @@ impl BatchRecord {
         Self {
             batch_id,
             org_id: rgaa_storage::legacy_org_id(),
+            compte_id: None,
             state: BatchState::Running,
             created_at: now,
             expires_at: now + ChronoDuration::hours(BATCH_TTL_HOURS),
@@ -444,6 +447,7 @@ pub trait BatchRunner: Send + Sync {
     async fn run(
         &self,
         org_id: Uuid,
+        compte_id: Option<Uuid>,
         urls: Vec<String>,
         config: CrawlConfig,
         on_url: rgaa_orchestrator::BatchObserver,
@@ -468,12 +472,13 @@ impl BatchRunner for OrchestratorRunner {
     async fn run(
         &self,
         org_id: Uuid,
+        compte_id: Option<Uuid>,
         urls: Vec<String>,
         config: CrawlConfig,
         on_url: rgaa_orchestrator::BatchObserver,
     ) -> Result<(), String> {
         self.orchestrator
-            .run_batch_observed_for_org(org_id, &urls, &config, on_url)
+            .run_batch_observed_for_org_and_compte(org_id, compte_id, &urls, &config, on_url)
             .await
             .map(|_| ())
     }
@@ -624,6 +629,8 @@ impl BatchService {
 #[derive(Deserialize)]
 pub struct CreateBatchRequest {
     pub urls: Vec<String>,
+    #[serde(default)]
+    pub compte_id: Option<Uuid>,
     /// Scope for every URL in the batch; overrides `config.audit_type`.
     #[serde(default)]
     pub audit_type: Option<AuditType>,
@@ -837,6 +844,7 @@ pub async fn create_batch(
         now,
     );
     record.org_id = batch_org(&auth);
+    record.compte_id = payload.compte_id;
     record.runner_lease_until = Some(now + BATCH_RUNNER_LEASE);
 
     // Units admitted above stay consumed if the insert fails (documented in
@@ -887,6 +895,7 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
         .collect();
     let batch_id = record.batch_id.clone();
     let org_id = record.org_id;
+    let compte_id = record.compte_id;
     let config = record.config.clone();
     let run_slots = Arc::clone(&service.run_slots);
     let lease_store = Arc::clone(&service.store);
@@ -1002,7 +1011,10 @@ fn spawn_batch(service: BatchService, record: BatchRecord) {
                 }
             });
 
-        let run = service.runner.run(org_id, urls, config, observer).await;
+        let run = service
+            .runner
+            .run(org_id, compte_id, urls, config, observer)
+            .await;
 
         drop(tx);
         if let Err(e) = writer.await {

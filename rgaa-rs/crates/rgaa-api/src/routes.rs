@@ -76,6 +76,8 @@ pub fn admin_auth(validator: Arc<dyn ApiKeyValidator>) -> AuthState {
 #[derive(Deserialize)]
 pub struct AuditRequest {
     pub url: String,
+    #[serde(default)]
+    pub compte_id: Option<Uuid>,
     /// Scope of the audit; absent means the full 106-criterion audit.
     #[serde(default)]
     pub audit_type: AuditType,
@@ -154,7 +156,7 @@ pub async fn run_audit(
     // organization so no intermediate page result enters the legacy tenant.
     state
         .storage
-        .save_audit_for_org(auth.org_id, &result)
+        .save_audit_for_org_and_compte(auth.org_id, payload.compte_id, &result)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
@@ -298,6 +300,8 @@ mod tests {
 #[derive(Deserialize)]
 pub struct CreateBundleRequest {
     pub bundle: AuditBundle,
+    #[serde(default)]
+    pub compte_id: Option<Uuid>,
 }
 
 #[derive(Serialize)]
@@ -597,7 +601,7 @@ pub async fn create_audit_bundle(
     validate_bundle(&payload.bundle)?;
     state
         .storage
-        .put_bundle_for_org(auth.org_id, &payload.bundle)
+        .put_bundle_for_org_and_compte(auth.org_id, payload.compte_id, &payload.bundle)
         .await
         .map_err(map_storage_error)?;
 

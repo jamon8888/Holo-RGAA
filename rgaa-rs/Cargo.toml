@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/rgaa-core",
+    "crates/rgaa-audit-delivrabilite",
     "crates/rgaa-analysis",
     "crates/rgaa-sidecar-screenreader",
     "crates/rgaa-analysis-colorvision",

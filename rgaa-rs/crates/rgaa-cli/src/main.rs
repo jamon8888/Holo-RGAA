@@ -175,6 +175,11 @@ async fn run(delivery_key_file: Option<PathBuf>) {
             exit_with(rgaa_cli::commands::leviers::run(args, delivery_key_file));
         }
         TopCommand::Deliver(args) => {
+            // No audit log here, but key-loading warnings must still be seen.
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::WARN)
+                .with_writer(std::io::stderr)
+                .init();
             let gate = rgaa_cli::license::gate_from_env();
             let result = rgaa_cli::license::admit(
                 &gate,

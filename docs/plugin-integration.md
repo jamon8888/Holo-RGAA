@@ -203,7 +203,7 @@ do not control.
 
 ## 3. MCP tools
 
-Nineteen tools are registered. These names are what the server answers to —
+Twenty tools are registered. These names are what the server answers to —
 verify against `#[tool(name = ...)]` in
 `rgaa-rs/crates/rgaa-mcp/src/server.rs`, or just call `tools/list`.
 
@@ -212,6 +212,7 @@ verify against `#[tool(name = ...)]` in
 | `analyze` | `AnalyzeRequest` | Per-criterion findings for one page: `criterion_id`, `status`, `source`, evidence, justification |
 | `audit_url` | `AuditUrlInput` | **Summary only**: `taux_global`, `etat_conformite`, `sampled_page_urls` |
 | `get_audit_result` | `GetAuditInput` | A previously run audit, by `audit_id` |
+| `list_audits` | `ListAuditsInput` (`limit`, `offset`) | Paginated audit summaries, newest first; `limit` defaults to 50 and is clamped to 1–200 |
 | `get_test_methodology` | `GetTestMethodologyInput` | Official numbered method for one RGAA test key, or `null` outside RGAA 4.1.2 |
 | `lint_static` | `LintStaticRequest` | Static lint of HTML/JSX/TSX/Vue **source**: `rule`, `severity`, line/column, fix hint. No browser, no build — a first pass over source, not a conformance verdict |
 | `list_analysis_plugins` | *(none)* | Compiled analysis plugins, their RGAA tests, required models and sidecar commands |

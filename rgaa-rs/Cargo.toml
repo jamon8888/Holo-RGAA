@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/rgaa-core",
+    "crates/rgaa-audit-delivrabilite",
     "crates/rgaa-analysis",
     "crates/rgaa-sidecar-screenreader",
     "crates/rgaa-analysis-colorvision",
@@ -40,6 +41,7 @@ members = [
     "crates/rgaa-brief",
     "crates/rgaa-audit-securite",
     "crates/rgaa-collecteur-domaine",
+    "crates/rgaa-plan-compte",
     "crates/rgaa-collecteur-depot",
     "crates/rgaa-audit-lisibilite-ia",
     "crates/rgaa-connecteurs",

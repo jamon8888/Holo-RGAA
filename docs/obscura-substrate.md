@@ -85,8 +85,8 @@ cargo run -p rgaa-cli --features dev-explore -- \
   explore https://example.com --executable-path ./obscura --json --keep-open
 ```
 
-`rgaa-mcp --features dev-explore` adds the `explore` MCP tool (13 tools instead
-of the usual 12). Either way the output is `kind: "exploration_hints"` with
+`rgaa-mcp --features dev-explore` adds the `explore` MCP tool (21 tools instead
+of the usual 20). Either way the output is `kind: "exploration_hints"` with
 `evidence: false`, `not_audit_evidence: true` and `audit_verdict: null`; there
 is no `status`, `verdict` or `finding` field. Every candidate carries
 `review_required: true` and must be reproduced through `ObscuraBridge` before

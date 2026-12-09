@@ -120,7 +120,7 @@ pub async fn history(limit: usize) -> anyhow::Result<()> {
         .await
         .map_err(|e| anyhow::anyhow!("failed to open database: {e}"))?;
     let audits = storage
-        .list_audits(limit)
+        .list_audits(limit, 0)
         .map_err(|e| anyhow::anyhow!("failed to list audits: {e}"))?;
 
     if audits.is_empty() {

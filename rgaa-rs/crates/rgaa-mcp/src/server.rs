@@ -531,6 +531,18 @@ pub trait AuditStorageService: Send + Sync {
                 + '_,
         >,
     >;
+
+    fn list_audits(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Vec<rgaa_local_store::AuditSummary>, String>>
+                + Send
+                + '_,
+        >,
+    >;
 }
 
 /// Analysis plugins are exposed through this narrow seam so the tool schema
@@ -974,6 +986,20 @@ impl AuditStorageService for NoOpStorageService {
     > {
         Box::pin(async move { Ok(None) })
     }
+
+    fn list_audits(
+        &self,
+        _limit: usize,
+        _offset: usize,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Vec<rgaa_local_store::AuditSummary>, String>>
+                + Send
+                + '_,
+        >,
+    > {
+        Box::pin(async { Err("no audit storage is configured for this server".to_owned()) })
+    }
 }
 
 /// Mode Local (ADR 0009): the SQLite database the TUI and `rgaa history`
@@ -1044,6 +1070,257 @@ impl AuditStorageService for LocalAuditStorage {
                 .await
         })
     }
+
+    fn list_audits(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Vec<rgaa_local_store::AuditSummary>, String>>
+                + Send
+                + '_,
+        >,
+    > {
+        Box::pin(async move {
+            self.with_store(move |store| store.list_audits(limit, offset))
+                .await
+        })
+    }
+}
+
+/// Mode Instance backed by the authenticated `/v1/audits` API.
+pub struct InstanceAuditStorage {
+    client: reqwest::Client,
+    base_url: reqwest::Url,
+    api_key: String,
+}
+
+const INSTANCE_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+impl InstanceAuditStorage {
+    pub fn new(base_url: &str, api_key: String) -> Result<Self, String> {
+        let mut base_url =
+            reqwest::Url::parse(base_url).map_err(|_| "invalid RGAA_INSTANCE_URL".to_owned())?;
+        if !matches!(base_url.scheme(), "http" | "https")
+            || base_url.host_str().is_none()
+            || !base_url.username().is_empty()
+            || base_url.password().is_some()
+            || api_key.trim().is_empty()
+        {
+            return Err("invalid Instance storage configuration".to_owned());
+        }
+        if !base_url.path().ends_with('/') {
+            let path = format!("{}/", base_url.path());
+            base_url.set_path(&path);
+        }
+        let client = reqwest::Client::builder()
+            .timeout(INSTANCE_REQUEST_TIMEOUT)
+            .build()
+            .map_err(|_| "instance_http_client_initialization_failed".to_owned())?;
+        Ok(Self {
+            client,
+            base_url,
+            api_key,
+        })
+    }
+
+    pub fn from_env() -> Result<Self, String> {
+        let base_url = std::env::var("RGAA_INSTANCE_URL")
+            .map_err(|_| "instance_storage_not_configured".to_owned())?;
+        let api_key = std::env::var("RGAA_INSTANCE_API_KEY")
+            .ok()
+            .filter(|key| !key.trim().is_empty())
+            .or_else(|| {
+                keyring::Entry::new("rgaa", "instance_api_key")
+                    .ok()?
+                    .get_password()
+                    .ok()
+            })
+            .ok_or_else(|| "instance_storage_credentials_missing".to_owned())?;
+        Self::new(&base_url, api_key)
+    }
+
+    fn endpoint(&self, parts: &[&str]) -> Result<reqwest::Url, String> {
+        let mut url = self.base_url.clone();
+        {
+            let mut segments = url
+                .path_segments_mut()
+                .map_err(|_| "invalid Instance API base URL".to_owned())?;
+            segments.pop_if_empty();
+            segments.extend(["v1", "audits"]);
+            segments.extend(parts.iter().copied());
+        }
+        Ok(url)
+    }
+
+    async fn fetch_audit(&self, audit_id: &str) -> Result<Option<rgaa_core::AuditResult>, String> {
+        let url = self.endpoint(&[audit_id])?;
+        let response = self
+            .client
+            .get(url)
+            .bearer_auth(&self.api_key)
+            .send()
+            .await
+            .map_err(|_| "instance_backend_unavailable".to_owned())?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !response.status().is_success() {
+            return Err(instance_http_error(response.status()));
+        }
+        response
+            .json()
+            .await
+            .map(Some)
+            .map_err(|_| "instance_invalid_response".to_owned())
+    }
+
+    async fn write_audit(&self, audit: &rgaa_core::AuditResult) -> Result<(), String> {
+        let url = self.endpoint(&[])?;
+        let response = self
+            .client
+            .post(url)
+            .bearer_auth(&self.api_key)
+            .json(audit)
+            .send()
+            .await;
+        match response {
+            Ok(response) if response.status().is_success() => Ok(()),
+            Ok(response) if response.status() == reqwest::StatusCode::CONFLICT => {
+                Err("content_conflict".to_owned())
+            }
+            Ok(response) if response.status().is_client_error() => {
+                Err(instance_http_error(response.status()))
+            }
+            Ok(_) | Err(_) => match self.fetch_audit(&audit.audit_id).await {
+                Ok(Some(stored)) if matches!((serde_json::to_value(&stored), serde_json::to_value(audit)), (Ok(stored), Ok(expected)) if stored == expected) => {
+                    Ok(())
+                }
+                Ok(Some(_)) => Err("content_conflict".to_owned()),
+                Ok(None) => Err("instance_backend_unavailable".to_owned()),
+                Err(_) => Err("outcome_unknown".to_owned()),
+            },
+        }
+    }
+}
+
+struct UnavailableAuditStorage(String);
+
+impl AuditStorageService for UnavailableAuditStorage {
+    fn save_audit<'a>(
+        &'a self,
+        _audit: &'a rgaa_core::AuditResult,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+        let error = self.0.clone();
+        Box::pin(async move { Err(error.to_owned()) })
+    }
+
+    fn get_audit(
+        &self,
+        _audit_id: &str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Option<rgaa_core::AuditResult>, String>>
+                + Send
+                + '_,
+        >,
+    > {
+        let error = self.0.clone();
+        Box::pin(async move { Err(error.to_owned()) })
+    }
+
+    fn list_audits(
+        &self,
+        _limit: usize,
+        _offset: usize,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Vec<rgaa_local_store::AuditSummary>, String>>
+                + Send
+                + '_,
+        >,
+    > {
+        let error = self.0.clone();
+        Box::pin(async move { Err(error.to_owned()) })
+    }
+}
+
+/// Selects one backend at process startup. Instance misconfiguration never falls back to Local.
+pub fn configured_audit_storage() -> Arc<dyn AuditStorageService> {
+    if std::env::var("RGAA_STORAGE_MODE").is_ok_and(|mode| mode.eq_ignore_ascii_case("instance")) {
+        return match InstanceAuditStorage::from_env() {
+            Ok(storage) => Arc::new(storage),
+            Err(error) => Arc::new(UnavailableAuditStorage(error)),
+        };
+    }
+    Arc::new(LocalAuditStorage::from_home())
+}
+
+fn instance_http_error(status: reqwest::StatusCode) -> String {
+    match status {
+        reqwest::StatusCode::UNAUTHORIZED => "authentication_or_license_refused".to_owned(),
+        reqwest::StatusCode::FORBIDDEN => "scope_refused".to_owned(),
+        reqwest::StatusCode::PAYMENT_REQUIRED => "license_refused".to_owned(),
+        reqwest::StatusCode::TOO_MANY_REQUESTS => "quota_exhausted".to_owned(),
+        _ => format!("instance_http_{}", status.as_u16()),
+    }
+}
+
+impl AuditStorageService for InstanceAuditStorage {
+    fn save_audit<'a>(
+        &'a self,
+        audit: &'a rgaa_core::AuditResult,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+        Box::pin(async move { self.write_audit(audit).await })
+    }
+
+    fn get_audit(
+        &self,
+        audit_id: &str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Option<rgaa_core::AuditResult>, String>>
+                + Send
+                + '_,
+        >,
+    > {
+        let audit_id = audit_id.to_owned();
+        Box::pin(async move { self.fetch_audit(&audit_id).await })
+    }
+
+    fn list_audits(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Vec<rgaa_local_store::AuditSummary>, String>>
+                + Send
+                + '_,
+        >,
+    > {
+        Box::pin(async move {
+            let mut url = self.endpoint(&[])?;
+            url.query_pairs_mut()
+                .append_pair("limit", &limit.clamp(1, 200).to_string())
+                .append_pair("offset", &offset.to_string());
+            let response = self
+                .client
+                .get(url)
+                .bearer_auth(&self.api_key)
+                .send()
+                .await
+                .map_err(|_| "instance_backend_unavailable".to_owned())?;
+            if !response.status().is_success() {
+                return Err(instance_http_error(response.status()));
+            }
+            response
+                .json()
+                .await
+                .map_err(|_| "instance_invalid_response".to_owned())
+        })
+    }
 }
 
 fn outcome_issue_id(outcome: &rgaa_remediation::RemediationOutcome) -> &str {
@@ -1084,13 +1361,14 @@ pub struct ToolServer {
 
 impl ToolServer {
     #[cfg(not(feature = "dev-explore"))]
-    pub const fn tool_names() -> [&'static str; 19] {
+    pub const fn tool_names() -> [&'static str; 20] {
         [
             "analyze",
             "remediate",
             "igt",
             "audit_url",
             "get_audit_result",
+            "list_audits",
             "list_criteria",
             "lint_static",
             "source_map",
@@ -1109,7 +1387,7 @@ impl ToolServer {
     }
 
     #[cfg(feature = "dev-explore")]
-    pub const fn tool_names() -> [&'static str; 20] {
+    pub const fn tool_names() -> [&'static str; 21] {
         [
             "explore",
             "analyze",
@@ -1117,6 +1395,7 @@ impl ToolServer {
             "igt",
             "audit_url",
             "get_audit_result",
+            "list_audits",
             "list_criteria",
             "lint_static",
             "source_map",
@@ -1423,6 +1702,8 @@ macro_rules! tool_router_impl {
                     let input = request.0;
                     let timeout_ms = resolve_audit_url_timeout(input.timeout_ms)
                         .map_err(McpFailure::into_error_data)?;
+                    let deadline = tokio::time::Instant::now()
+                        + std::time::Duration::from_millis(timeout_ms);
                     let config = input.config.unwrap_or_default().into();
                     let result = run_audit_with_timeout(
                         timeout_ms,
@@ -1433,7 +1714,15 @@ macro_rules! tool_router_impl {
                         .map_err(|e| McpFailure::execution(e).into_error_data())?;
                     // A failed save keeps the result in this response and says why
                     // the id is not relisible (ADR 0009, NF-U3).
-                    let storage_error = self.storage_service.save_audit(&result).await.err();
+                    let storage_error = match tokio::time::timeout_at(
+                        deadline,
+                        self.storage_service.save_audit(&result),
+                    )
+                    .await
+                    {
+                        Ok(result) => result.err(),
+                        Err(_) => Some("storage_timeout".to_owned()),
+                    };
                     if let Some(error) = &storage_error {
                         tracing::warn!(audit_id = %result.audit_id, error = %error, "audit not stored");
                     }
@@ -1459,6 +1748,25 @@ macro_rules! tool_router_impl {
                         .map_err(|e| McpFailure::execution(e).into_error_data())?;
                     Ok(rmcp::handler::server::wrapper::Json(
                         result.map(AuditResultDto::from),
+                    ))
+                }
+
+                #[tool(
+                    name = "list_audits",
+                    description = "List audit summaries newest first. limit is clamped to 1..=200 and offset to a non-negative value."
+                )]
+                pub async fn list_audits(
+                    &self,
+                    request: rmcp::handler::server::wrapper::Parameters<ListAuditsInput>,
+                ) -> Result<rmcp::handler::server::wrapper::Json<Vec<AuditSummaryDto>>, ErrorData> {
+                    self.admit("list_audits")?;
+                    let input = request.0;
+                    let results = self.storage_service
+                        .list_audits(input.limit.clamp(1, 200), input.offset)
+                        .await
+                        .map_err(|e| McpFailure::execution(e).into_error_data())?;
+                    Ok(rmcp::handler::server::wrapper::Json(
+                        results.into_iter().map(AuditSummaryDto::from).collect(),
                     ))
                 }
 

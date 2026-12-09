@@ -4,8 +4,10 @@
 //! bundles and audit rows are created). Run with
 //! `DATABASE_URL=... cargo nextest run -p rgaa-storage --test tenancy --run-ignored ignored-only`.
 
-use rgaa_core::{AuditBundle, AuditConfig, CheckpointResult, CriterionStatus, Finding};
-use rgaa_storage::{compute_bundle_hash, PostgresStorage, Repository, Storage};
+use rgaa_core::{
+    AuditBundle, AuditConfig, AuditResult, CheckpointResult, CriterionStatus, Finding,
+};
+use rgaa_storage::{compute_bundle_hash, PostgresStorage, Repository, Storage, StorageError};
 
 fn bundle(id: &str) -> AuditBundle {
     let mut bundle = AuditBundle::new(id, "https://example.test", AuditConfig::default());
@@ -39,6 +41,85 @@ fn bundle(id: &str) -> AuditBundle {
         },
     ];
     bundle
+}
+
+fn audit(id: &str) -> AuditResult {
+    AuditResult {
+        audit_id: id.to_owned(),
+        url: "https://example.test".to_owned(),
+        navigateur_audit: None,
+        pages: Vec::new(),
+        site_criteria: Vec::new(),
+        total_criteria: 0,
+        passed: 0,
+        failed: 0,
+        na: 0,
+        overall_compliance: 0.0,
+        taux_global: 0.0,
+        coverage_percent: 0.0,
+        automatic_verdict_coverage_percent: 0.0,
+        test_evidence_coverage_percent: 0.0,
+        verified_compliance_percent: 0.0,
+        etat_conformite: "inconnu".to_owned(),
+        duration_ms: 0,
+        audit_complete: false,
+        audit_type: rgaa_core::AuditType::Complet,
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL pointing at a disposable PostgreSQL database"]
+async fn audit_save_is_idempotent_conflict_safe_and_tenant_scoped() {
+    let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");
+    let storage = PostgresStorage::new(&url)
+        .await
+        .expect("connect and provision schema");
+    let repo = Repository::new(storage.pool());
+    let suffix = uuid::Uuid::new_v4();
+    let org_a = repo
+        .create_organization(&format!("audit-contract-a-{suffix}"), "free")
+        .await
+        .expect("org A");
+    let org_b = repo
+        .create_organization(&format!("audit-contract-b-{suffix}"), "free")
+        .await
+        .expect("org B");
+    let id = uuid::Uuid::new_v4().to_string();
+    let original = audit(&id);
+
+    assert_eq!(
+        storage
+            .save_audit_for_org(org_a.id, &original)
+            .await
+            .unwrap(),
+        id
+    );
+    assert_eq!(
+        storage
+            .save_audit_for_org(org_a.id, &original)
+            .await
+            .unwrap(),
+        id
+    );
+    let mut changed = original.clone();
+    changed.taux_global = 100.0;
+    assert!(matches!(
+        storage.save_audit_for_org(org_a.id, &changed).await,
+        Err(StorageError::Conflict(_))
+    ));
+    assert!(storage
+        .get_audit_for_org(org_b.id, &id)
+        .await
+        .expect("foreign read")
+        .is_none());
+    assert!(matches!(
+        storage.save_audit_for_org(org_b.id, &original).await,
+        Err(StorageError::NotFound(_))
+    ));
+    storage
+        .delete_audit_for_org(org_a.id, &id)
+        .await
+        .expect("cleanup audit");
 }
 
 #[tokio::test]

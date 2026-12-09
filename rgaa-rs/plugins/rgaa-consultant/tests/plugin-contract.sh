@@ -225,7 +225,7 @@ bullet_tools() {
 # forms is a checker that passes the drifted half.
 count_words() {
   sed -E 's/[*_]//g' |
-    grep -oiE '\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[0-9]+) tools?\b' |
+    grep -oiE '\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|[0-9]+) tools?\b' |
     awk '{print tolower($1)}' | sort -u
 }
 
@@ -238,6 +238,9 @@ word_to_num() {
     one) echo 1 ;; two) echo 2 ;; three) echo 3 ;; four) echo 4 ;;
     five) echo 5 ;; six) echo 6 ;; seven) echo 7 ;; eight) echo 8 ;;
     nine) echo 9 ;; ten) echo 10 ;; eleven) echo 11 ;; twelve) echo 12 ;;
+    thirteen) echo 13 ;; fourteen) echo 14 ;; fifteen) echo 15 ;;
+    sixteen) echo 16 ;; seventeen) echo 17 ;; eighteen) echo 18 ;;
+    nineteen) echo 19 ;; twenty) echo 20 ;;
     *) echo "$1" ;;
   esac
 }

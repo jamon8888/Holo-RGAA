@@ -5,7 +5,7 @@
 mod jetons;
 pub use jetons::{ErreurJeton, JetonAcces, MagasinJetons};
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -30,6 +30,8 @@ pub enum StorageError {
     NotFound(String),
     #[error("content_conflict: audit {0} is already stored with different content")]
     Conflict(String),
+    #[error("audit_id is required")]
+    InvalidAuditId,
     #[error("cannot locate a home directory to store audits in; set HOME")]
     NoHomeDirectory,
 }
@@ -69,35 +71,18 @@ impl Storage {
     }
 
     /// Stores `audit` under its own `audit_id` and returns that id (ADR 0009:
-    /// one canonical id, no second row id). A blank `audit_id` gets a fresh
-    /// UUID. Saving the same id with the same content again is a no-op;
+    /// one canonical id, no second row id). Saving the same id with the same content again is a no-op;
     /// the same id with different content is a [`StorageError::Conflict`],
     /// never a silent replacement.
     pub fn save_audit(&self, audit: &rgaa_core::AuditResult) -> Result<String, StorageError> {
-        let id = if audit.audit_id.trim().is_empty() {
-            uuid::Uuid::new_v4().to_string()
-        } else {
-            audit.audit_id.clone()
-        };
-        let data = serde_json::to_string(audit)?;
-        let existing: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT data FROM audits WHERE id = ?1",
-                params![id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if let Some(existing) = existing {
-            return if existing == data {
-                Ok(id)
-            } else {
-                Err(StorageError::Conflict(id))
-            };
+        if audit.audit_id.trim().is_empty() {
+            return Err(StorageError::InvalidAuditId);
         }
+        let id = audit.audit_id.clone();
+        let data = serde_json::to_string(audit)?;
         let created_at = chrono::Utc::now().to_rfc3339();
-        self.conn.execute(
-            "INSERT INTO audits (id, url, data, taux_global, etat_conformite, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        let inserted = self.conn.execute(
+            "INSERT INTO audits (id, url, data, taux_global, etat_conformite, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(id) DO NOTHING",
             params![
                 id,
                 &audit.url,
@@ -107,6 +92,18 @@ impl Storage {
                 created_at
             ],
         )?;
+        if inserted == 0 {
+            let existing: String = self.conn.query_row(
+                "SELECT data FROM audits WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )?;
+            return if existing == data {
+                Ok(id)
+            } else {
+                Err(StorageError::Conflict(id))
+            };
+        }
         Ok(id)
     }
 
@@ -122,23 +119,39 @@ impl Storage {
         }
     }
 
-    pub fn list_audits(&self, limit: usize) -> Result<Vec<AuditSummary>, StorageError> {
+    pub fn list_audits(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<AuditSummary>, StorageError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, url, taux_global, etat_conformite, created_at FROM audits ORDER BY created_at DESC LIMIT ?1",
+            "SELECT id, url, taux_global, etat_conformite, created_at FROM audits ORDER BY created_at DESC, id DESC LIMIT ?1 OFFSET ?2",
         )?;
-        let rows = stmt.query_map(params![limit as i64], |row| {
-            let created_str: String = row.get(4)?;
-            let created_at = chrono::DateTime::parse_from_rfc3339(&created_str)
-                .map(|dt| dt.with_timezone(&chrono::Utc))
-                .unwrap_or_else(|_| chrono::Utc::now());
-            Ok(AuditSummary {
-                id: row.get(0)?,
-                url: row.get(1)?,
-                taux_global: row.get(2)?,
-                etat_conformite: row.get(3)?,
-                created_at,
-            })
-        })?;
+        let rows = stmt.query_map(
+            params![
+                limit.clamp(1, 200) as i64,
+                offset.min(i64::MAX as usize) as i64
+            ],
+            |row| {
+                let created_str: String = row.get(4)?;
+                let created_at = chrono::DateTime::parse_from_rfc3339(&created_str)
+                    .map(|dt| dt.with_timezone(&chrono::Utc))
+                    .map_err(|error| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            4,
+                            rusqlite::types::Type::Text,
+                            Box::new(error),
+                        )
+                    })?;
+                Ok(AuditSummary {
+                    id: row.get(0)?,
+                    url: row.get(1)?,
+                    taux_global: row.get(2)?,
+                    etat_conformite: row.get(3)?,
+                    created_at,
+                })
+            },
+        )?;
         let mut results = Vec::new();
         for row in rows {
             results.push(row?);
@@ -298,7 +311,7 @@ mod tests {
             .expect("save second");
         assert_ne!(first, second, "each audit gets its own id");
 
-        let listed = storage.list_audits(10).expect("list audits");
+        let listed = storage.list_audits(10, 0).expect("list audits");
         assert_eq!(listed.len(), 2);
         let urls: Vec<&str> = listed.iter().map(|a| a.url.as_str()).collect();
         assert!(urls.contains(&"https://example.com/one"));
@@ -324,13 +337,53 @@ mod tests {
                 .expect("save");
         }
 
-        assert_eq!(storage.list_audits(2).expect("list").len(), 2);
+        assert_eq!(storage.list_audits(2, 0).expect("list").len(), 2);
         assert!(matches!(
             storage.delete_audit("no-such-id"),
             Err(StorageError::NotFound(_))
         ));
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn list_paginates_and_clamps_its_page_size() {
+        let (_directory, path) = temp_db();
+        let storage = Storage::new(&path).expect("open database");
+        for i in 0..3 {
+            storage
+                .save_audit(&audit(&format!("https://example.com/{i}"), i as f64))
+                .expect("save");
+        }
+        storage
+            .conn
+            .execute(
+                "UPDATE audits SET created_at = '2026-01-01T00:00:00+00:00'",
+                [],
+            )
+            .expect("tie timestamps");
+        let first = storage.list_audits(0, 0).expect("zero limit clamps to one");
+        let second = storage.list_audits(1, 1).expect("second page");
+        assert_eq!(first.len(), 1);
+        assert_eq!(second.len(), 1);
+        assert_ne!(first[0].id, second[0].id);
+        let mut ids = [first[0].id.as_str(), second[0].id.as_str()];
+        ids.sort_unstable_by(|a, b| b.cmp(a));
+        assert_eq!(
+            first[0].id, ids[0],
+            "equal timestamps sort by descending id"
+        );
+        assert_eq!(
+            storage
+                .list_audits(usize::MAX, 0)
+                .expect("large limit clamps")
+                .len(),
+            3
+        );
+        assert!(storage
+            .list_audits(1, usize::MAX)
+            .expect("large offset clamps")
+            .is_empty());
     }
 
     /// ADR 0009: the id the pipeline gave the audit is the id it is stored
@@ -347,7 +400,7 @@ mod tests {
             storage.save_audit(&original).expect("same content again"),
             id
         );
-        assert_eq!(storage.list_audits(10).expect("list").len(), 1);
+        assert_eq!(storage.list_audits(10, 0).expect("list").len(), 1);
         assert_eq!(
             storage.get_audit(&id).expect("get").map(|a| a.audit_id),
             Some(id.clone())
@@ -366,14 +419,15 @@ mod tests {
     }
 
     #[test]
-    fn an_audit_without_an_id_gets_a_fresh_one() {
+    fn an_audit_without_an_id_is_rejected() {
         let (_directory, path) = temp_db();
         let storage = Storage::new(&path).expect("open database");
         let mut anonymous = audit("https://example.com/", 50.0);
         anonymous.audit_id = String::new();
 
-        let id = storage.save_audit(&anonymous).expect("save");
-        assert!(!id.is_empty());
-        assert!(storage.get_audit(&id).expect("get").is_some());
+        assert!(matches!(
+            storage.save_audit(&anonymous),
+            Err(StorageError::InvalidAuditId)
+        ));
     }
 }

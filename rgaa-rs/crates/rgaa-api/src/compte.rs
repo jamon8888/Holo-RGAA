@@ -68,6 +68,62 @@ pub fn ensure_mandate(compte: &CompteMandate<'_>, action: ActiveAction) -> Resul
         .ok_or(StatusCode::FORBIDDEN)
 }
 
+fn parse_active_action(value: &str) -> Option<ActiveAction> {
+    Some(match value {
+        "send-form" => ActiveAction::SendForm,
+        "login" => ActiveAction::Login,
+        "connector" => ActiveAction::Connector,
+        "open-pull-request" => ActiveAction::OpenPullRequest,
+        "read-private-repository" => ActiveAction::ReadPrivateRepository,
+        _ => return None,
+    })
+}
+
+/// Gate every active action on the account's current, complete mandate.
+pub async fn active_action(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Path((id, action)): Path<(Uuid, String)>,
+) -> Result<StatusCode, StatusCode> {
+    let action = parse_active_action(&action).ok_or(StatusCode::NOT_FOUND)?;
+    let row = sqlx::query(
+        "SELECT statut, mandat_portees, mandat_date, mandat_signataire, mandat_document FROM comptes_clients WHERE org_id = $1 AND id = $2",
+    )
+    .bind(auth.org_id)
+    .bind(id)
+    .fetch_optional(state.storage.pool())
+    .await
+    .map_err(|error| internal_error("load account mandate", error))?
+    .ok_or(StatusCode::NOT_FOUND)?;
+    let statut: String = row
+        .try_get("statut")
+        .map_err(|error| internal_error("decode account status", error))?;
+    let scopes: Vec<String> = row
+        .try_get("mandat_portees")
+        .map_err(|error| internal_error("decode mandate scopes", error))?;
+    let signatory: Option<String> = row
+        .try_get("mandat_signataire")
+        .map_err(|error| internal_error("decode mandate signatory", error))?;
+    let document: Option<String> = row
+        .try_get("mandat_document")
+        .map_err(|error| internal_error("decode mandate document", error))?;
+    let mandate_date: Option<NaiveDate> = row
+        .try_get("mandat_date")
+        .map_err(|error| internal_error("decode mandate date", error))?;
+    let mandate = mandate_date.map(|signed_date| Mandate {
+        scopes: &scopes,
+        signed_date: Some(signed_date),
+        signatory: signatory.as_deref(),
+        document_reference: document.as_deref(),
+    });
+    let compte = CompteMandate {
+        statut: &statut,
+        mandat: mandate.as_ref(),
+    };
+    ensure_mandate(&compte, action)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 fn mandate_is_complete(mandat: &Mandate<'_>) -> bool {
     !mandat.scopes.is_empty()
         && mandat

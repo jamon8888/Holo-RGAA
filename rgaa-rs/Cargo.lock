@@ -8410,6 +8410,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rgaa-audit-assistants-ia"
+version = "0.1.0"
+dependencies = [
+ "lol_html",
+ "rgaa-core",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "toml",
+ "url",
+]
+
+[[package]]
 name = "rgaa-audit-contenu"
 version = "0.1.0"
 dependencies = [
@@ -8433,6 +8447,43 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "url",
+]
+
+[[package]]
+name = "rgaa-audit-design-system"
+version = "0.1.0"
+dependencies = [
+ "rgaa-analysis",
+ "rgaa-core",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
+name = "rgaa-audit-obsolescence"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rgaa-collecteur-depot",
+ "rgaa-collecteur-domaine",
+ "rgaa-core",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
+name = "rgaa-audit-performance"
+version = "0.1.0"
+dependencies = [
+ "rgaa-core",
+ "rgaa-obscura",
+ "serde",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]
@@ -8808,6 +8859,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "rgaa-catalogue",
+ "rgaa-core",
  "rgaa-leviers",
  "serde",
  "serde_json",

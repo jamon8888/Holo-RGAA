@@ -287,6 +287,12 @@ async fn automatic_estimator_returns_unresolved_ids_on_provider_or_shape_failure
         assert_eq!(results["4.2"].automated_verdict, None);
         assert_eq!(results["4.2"].verified_status, None);
         assert!(results["4.2"].review_required);
+        if status == 500 {
+            assert_eq!(
+                results["4.2"].review_reason.as_deref(),
+                Some("llm_unavailable")
+            );
+        }
         request.recv().unwrap();
         server.join().unwrap();
     }

@@ -3,6 +3,7 @@ pub mod batch;
 pub mod compte;
 pub mod opportunite;
 pub mod routes;
+pub mod usage;
 pub mod webhook;
 
 use axum::{

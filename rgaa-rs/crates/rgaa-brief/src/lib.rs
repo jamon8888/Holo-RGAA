@@ -115,6 +115,9 @@ impl Brief {
             markdown_text(&self.compte),
             self.date
         );
+        out.push_str(
+            "\n> Brouillon rédigé avec un modèle ; l'agence reste éditrice avant envoi.\n",
+        );
         if self.etat_prouve.is_empty() {
             out.push_str("\nAucun constat avec empreinte de preuve.\n");
         }
@@ -491,6 +494,9 @@ mod tests {
             .to_markdown()
             .contains("Prérequis avant toute action active"));
         assert!(brief.to_markdown().contains("Aucun constat avec empreinte"));
+        assert!(brief
+            .to_markdown()
+            .contains("Brouillon rédigé avec un modèle"));
     }
 
     #[test]

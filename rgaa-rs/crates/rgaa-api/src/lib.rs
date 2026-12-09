@@ -310,6 +310,10 @@ pub fn build_app_with_api_keys(
             post(compte::add_asset).get(compte::list_assets),
         )
         .route("/v1/comptes/:id/mandat", post(compte::record_mandate))
+        .route(
+            "/v1/comptes/:id/actions/:action",
+            post(compte::active_action),
+        )
         .route("/v1/comptes/:id/fin-suivi", post(compte::end_follow_up))
         .route_layer(middleware::from_fn_with_state(
             license_layer.clone(),

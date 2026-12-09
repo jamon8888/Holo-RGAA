@@ -1,7 +1,10 @@
 //! OAuth 2.0 (code d'autorisation + PKCE S256) et appel des API, un
 //! consentement par compte client et par connecteur.
 
-use crate::{Catalogue, Connecteur, Erreur, JetonAcces, MagasinJetons};
+use crate::{
+    Catalogue, Connecteur, DemandeRecherche, Erreur, JetonAcces, MagasinJetons, RapportRecherche,
+    RapportRechercheComplet, SearchConsole, LIGNES_PAR_JOUR_MAX,
+};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chrono::NaiveDate;
 use rgaa_local_store::ErreurJeton;
@@ -208,19 +211,103 @@ impl Connecteurs {
         let (url, corps) = C::appel(api, demande)?;
         // shortcut: un jeton d'accès par requête, sans cache ; à garder en
         // mémoire si la veille en enchaîne beaucoup.
-        let acces = self
+        let acces = self.jeton_acces(&accord.rafraichissement).await?;
+        tracing::info!(%compte, connecteur = C::ID, "lecture sous mandat");
+        let valeur = self.lire_json(url, &corps, &acces).await?;
+        serde_json::from_value(valeur).map_err(|_| Erreur::Reponse)
+    }
+
+    /// Lit un rapport Search Console **complet**, page par page, et joint la
+    /// preuve de ce que l'API a renvoyé (F-AR-2, décisions D14/D15/D18).
+    ///
+    /// La pagination s'arrête sur une page partielle, une page vide, la borne
+    /// `max_lignes` ou le plafond API de 50 000 lignes/jour/type. Le même jeton
+    /// sert à toutes les pages d'un export.
+    ///
+    /// # Errors
+    /// Sans accord rangé pour ce compte, demande invalide, ou échec du
+    /// fournisseur sur l'une des pages.
+    pub async fn interroger_recherche(
+        &self,
+        compte: Uuid,
+        demande: &DemandeRecherche,
+    ) -> Result<RapportRechercheComplet, Erreur> {
+        let definition = self.catalogue.actif(SearchConsole::ID)?;
+        let api = definition.api.as_ref().ok_or(Erreur::Desactive)?;
+        let accord = self.accord(compte, SearchConsole::ID)?;
+        // Valider avant tout appel réseau : une demande invalide ne consomme
+        // ni jeton ni quota.
+        SearchConsole::appel(api, demande)?;
+        let acces = self.jeton_acces(&accord.rafraichissement).await?;
+        tracing::info!(%compte, connecteur = SearchConsole::ID, "lecture sous mandat");
+
+        let mut lignes = Vec::new();
+        let mut brutes = Vec::new();
+        let mut debut = demande.start_row as usize;
+        let mut appels = 0usize;
+        let mut tronque = false;
+
+        loop {
+            let (url, corps) = SearchConsole::appel(api, &demande.page(debut as u32))?;
+            let valeur = self.lire_json(url, &corps, &acces).await?;
+            appels += 1;
+            let page: RapportRecherche =
+                serde_json::from_value(valeur.clone()).map_err(|_| Erreur::Reponse)?;
+            let lignes_brutes = valeur
+                .get("rows")
+                .and_then(serde_json::Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let recues = page.lignes.len();
+            brutes.extend(lignes_brutes);
+            lignes.extend(page.lignes);
+
+            if recues == 0 || recues < demande.row_limit as usize {
+                break; // dernière page : none partielle ou vide
+            }
+            if lignes.len() >= demande.max_lignes as usize {
+                tronque = true;
+                break;
+            }
+            debut += demande.row_limit as usize;
+            if debut >= LIGNES_PAR_JOUR_MAX as usize {
+                tronque = true;
+                break;
+            }
+        }
+
+        let contenu = serde_json::to_string(&brutes).map_err(|_| Erreur::Reponse)?;
+        let nombre_lignes = lignes.len();
+        Ok(RapportRechercheComplet {
+            lignes,
+            preuve_sha256: format!("{:x}", Sha256::digest(contenu.as_bytes())),
+            nombre_lignes,
+            nombre_appels: appels,
+            tronque,
+        })
+    }
+
+    async fn jeton_acces(&self, rafraichissement: &str) -> Result<String, Erreur> {
+        Ok(self
             .jeton(&[
                 ("grant_type", "refresh_token"),
-                ("refresh_token", &accord.rafraichissement),
+                ("refresh_token", rafraichissement),
             ])
             .await?
-            .access_token;
-        tracing::info!(%compte, connecteur = C::ID, "lecture sous mandat");
+            .access_token)
+    }
+
+    async fn lire_json(
+        &self,
+        url: Url,
+        corps: &serde_json::Value,
+        acces: &str,
+    ) -> Result<serde_json::Value, Erreur> {
         let reponse = self
             .http
             .post(url)
             .bearer_auth(acces)
-            .json(&corps)
+            .json(corps)
             .send()
             .await
             .map_err(|_| Erreur::Reseau)?;

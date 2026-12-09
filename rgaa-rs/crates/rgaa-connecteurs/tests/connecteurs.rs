@@ -21,6 +21,12 @@ const ACCES: &str = "ya29.acces-tres-secret";
 const CODE: &str = "4/code-tres-secret";
 const SECRET_APPLI: &str = "secret-d-application";
 
+#[derive(Clone, Copy)]
+struct Pagination {
+    pages: usize,
+    par_page: usize,
+}
+
 #[derive(Default)]
 struct Faux {
     /// (chemin, en-tête Authorization, corps)
@@ -29,6 +35,7 @@ struct Faux {
     refus_jeton: bool,
     panne_revocation: bool,
     sans_donnee: bool,
+    pagination: Option<Pagination>,
 }
 
 type Partage = Arc<Mutex<Faux>>;
@@ -79,8 +86,31 @@ async fn revocation(State(faux): State<Partage>, requete: Request) -> StatusCode
 }
 
 async fn recherche(State(faux): State<Partage>, requete: Request) -> Json<Value> {
-    noter(&faux, requete).await;
-    if faux.lock().unwrap().sans_donnee {
+    let corps = noter(&faux, requete).await;
+    let faux = faux.lock().unwrap();
+    if let Some(pagination) = faux.pagination {
+        // Serveur déterministe : les lignes portent leur rang absolu, ce qui
+        // permet de vérifier le décalage `startRow` page après page.
+        let demande: Value = serde_json::from_str(&corps).unwrap();
+        let debut = demande["startRow"].as_u64().unwrap_or(0) as usize;
+        let limite = demande["rowLimit"].as_u64().unwrap_or(1_000) as usize;
+        let total = pagination.pages * pagination.par_page;
+        let nombre = total.saturating_sub(debut).min(limite);
+        let lignes = (0..nombre)
+            .map(|i| {
+                let rang = debut + i;
+                json!({
+                    "keys": [format!("requete-{rang}")],
+                    "clicks": 1.0,
+                    "impressions": 100.0 + rang as f64,
+                    "ctr": 0.01,
+                    "position": 5.0,
+                })
+            })
+            .collect::<Vec<_>>();
+        return Json(json!({"rows": lignes}));
+    }
+    if faux.sans_donnee {
         return Json(json!({"responseAggregationType": "auto"}));
     }
     Json(json!({"rows": [
@@ -201,11 +231,7 @@ fn periode() -> Periode {
 }
 
 fn demande_recherche() -> DemandeRecherche {
-    DemandeRecherche {
-        propriete: "https://www.example.com/".into(),
-        periode: periode(),
-        dimensions: vec!["query".into()],
-    }
+    DemandeRecherche::new("https://www.example.com/", periode(), vec!["query".into()])
 }
 
 #[derive(Clone, Default)]
@@ -539,4 +565,122 @@ fn rapports_relus_a_l_identique() {
         "rows": [{"dimensionValues": [{"value": "FR"}], "metricValues": [{"value": "15"}]}],
         "rowCount": 1
     }));
+    aller_retour::<RapportRechercheComplet>(json!({
+        "rows": [{"keys": ["a"], "clicks": 1.0, "impressions": 2.0, "ctr": 0.5, "position": 1.0}],
+        "preuve_sha256": "abc",
+        "nombre_lignes": 1,
+        "nombre_appels": 1,
+        "tronque": false,
+    }));
+}
+
+#[tokio::test]
+async fn pagination_search_console_jusqu_a_la_page_vide_et_preuve_deterministe() {
+    let banc = banc().await;
+    let compte = Uuid::new_v4();
+    autoriser(&banc, compte, "search-console").await;
+    banc.faux.lock().unwrap().pagination = Some(Pagination {
+        pages: 3,
+        par_page: 2,
+    });
+
+    let demande = DemandeRecherche {
+        row_limit: 2,
+        ..demande_recherche()
+    };
+    let rapport = banc
+        .connecteurs
+        .interroger_recherche(compte, &demande)
+        .await
+        .unwrap();
+
+    assert_eq!(rapport.nombre_lignes, 6);
+    assert_eq!(rapport.lignes.len(), 6);
+    assert_eq!(rapport.nombre_appels, 4); // trois pages + une page vide
+    assert!(!rapport.tronque);
+    assert_eq!(rapport.lignes[0].cles, ["requete-0"]);
+    assert_eq!(rapport.lignes[5].cles, ["requete-5"]);
+    assert_eq!(rapport.preuve_sha256.len(), 64);
+
+    let decalages: Vec<u64> = banc
+        .faux
+        .lock()
+        .unwrap()
+        .recus
+        .iter()
+        .filter_map(|(_, _, corps)| serde_json::from_str::<Value>(corps).ok())
+        .filter_map(|corps| corps.get("startRow").and_then(Value::as_u64))
+        .collect();
+    assert_eq!(decalages, [0, 2, 4, 6]);
+
+    let second = banc
+        .connecteurs
+        .interroger_recherche(compte, &demande)
+        .await
+        .unwrap();
+    assert_eq!(second.preuve_sha256, rapport.preuve_sha256);
+}
+
+#[tokio::test]
+async fn borne_de_securite_marque_l_export_tronque() {
+    let banc = banc().await;
+    let compte = Uuid::new_v4();
+    autoriser(&banc, compte, "search-console").await;
+    // Serveur inépuisable : la borne locale doit arrêter la boucle.
+    banc.faux.lock().unwrap().pagination = Some(Pagination {
+        pages: 100,
+        par_page: 2,
+    });
+
+    let demande = DemandeRecherche {
+        row_limit: 2,
+        max_lignes: 4,
+        ..demande_recherche()
+    };
+    let rapport = banc
+        .connecteurs
+        .interroger_recherche(compte, &demande)
+        .await
+        .unwrap();
+    assert_eq!(rapport.nombre_lignes, 4);
+    assert_eq!(rapport.nombre_appels, 2);
+    assert!(rapport.tronque);
+}
+
+#[test]
+fn periodes_finalisees_a_j_moins_trois() {
+    let aujourd_hui = NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
+    let courante = Periode::courante(aujourd_hui);
+    assert_eq!(courante.fin, NaiveDate::from_ymd_opt(2026, 12, 6).unwrap());
+    assert_eq!(
+        (courante.fin - courante.debut).num_days() + 1,
+        JOURS_COURANT
+    );
+    let baseline = Periode::baseline(aujourd_hui);
+    assert_eq!(baseline.fin, courante.fin);
+    assert_eq!(
+        (baseline.fin - baseline.debut).num_days() + 1,
+        JOURS_BASELINE
+    );
+    assert_eq!(DECALAGE_FRAICHEUR_JOURS, 3);
+    assert_eq!(LIGNES_PAR_PAGE_MAX, 25_000);
+    assert_eq!(LIGNES_PAR_JOUR_MAX, 50_000);
+}
+
+#[test]
+fn pagination_invalide_refusee_avant_tout_appel() {
+    let api = url::Url::parse("https://api.example/v1/").unwrap();
+    let mut demande = demande_recherche();
+    demande.row_limit = 0;
+    assert!(matches!(
+        SearchConsole::appel(&api, &demande),
+        Err(Erreur::Demande(_))
+    ));
+    demande.row_limit = LIGNES_PAR_PAGE_MAX + 1;
+    assert!(SearchConsole::appel(&api, &demande).is_err());
+    demande.row_limit = 2;
+    demande.max_lignes = LIGNES_PAR_JOUR_MAX + 1;
+    assert!(SearchConsole::appel(&api, &demande).is_err());
+    demande.max_lignes = 4;
+    assert!(SearchConsole::appel(&api, &demande).is_ok());
 }

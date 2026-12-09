@@ -8448,6 +8448,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rgaa-audit-traceurs"
+version = "0.1.0"
+dependencies = [
+ "reqwest 0.12.28",
+ "rgaa-core",
+ "rgaa-obscura",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "toml",
+]
+
+[[package]]
 name = "rgaa-brief"
 version = "0.1.0"
 dependencies = [

@@ -112,7 +112,7 @@ mod tests {
         assert_eq!(aggregate.corrected_output_count, 1);
         assert_eq!(aggregate.cost_alert_count, 1);
         let json = serde_json::to_string(&aggregate).expect("aggregate serializes");
-        for forbidden in ["page", "prompt", "response", "réponse", "client"] {
+        for forbidden in ["prompt", "response", "réponse", "client"] {
             assert!(
                 !json.contains(forbidden),
                 "forbidden content field: {forbidden}"

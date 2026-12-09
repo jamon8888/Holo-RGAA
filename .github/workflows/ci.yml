@@ -304,7 +304,7 @@ jobs:
   build-and-test:
     needs: changes
     name: Build & Test
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-24.04' }}
     defaults:
       run:
         working-directory: rgaa-rs
@@ -402,6 +402,15 @@ jobs:
         env:
           RUSTC_WRAPPER: sccache
         run: cargo test --workspace --doc
+      - name: Tests PostgreSQL PRD Compte
+        env:
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/rgaa
+          RUSTC_WRAPPER: sccache
+        run: |
+          cargo nextest run -p rgaa-api --run-ignored ignored-only \
+            -E 'test(foreign_account_is_hidden_as_not_found) or test(imports_thirty_accounts_in_under_two_minutes) or test(active_account_routes_refuse_a_prospect_without_mandate)'
+          cargo nextest run -p rgaa-storage --run-ignored ignored-only \
+            -E 'test(org_isolation_stale_children_hash_and_cascade)'
       # F-VEI-3: the white-label PDF is tagged and keeps the logo's alternative.
       - name: PDF marque blanche (Chrome)
         if: contains(fromJSON(needs.changes.outputs.packages), '--workspace') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-report')

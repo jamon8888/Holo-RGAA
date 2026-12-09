@@ -213,6 +213,16 @@ async fn corpus_network_capture_is_deduplicated_and_filters_denied_hosts() {
         .await
         .expect("capture sans garde")
         .is_empty());
+    let analysis = bridge
+        .capture_analysis_page(&url)
+        .await
+        .expect("capture d'analyse");
+    assert_eq!(analysis.network.requests.len(), 5);
+    assert!(analysis
+        .network
+        .requests
+        .iter()
+        .all(|request| request.transferred_bytes.is_none() && request.decoded_bytes.is_some()));
 }
 
 #[tokio::test]

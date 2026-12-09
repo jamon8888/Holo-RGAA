@@ -30,9 +30,9 @@ fn unlicensed_group_is_absent_from_discovery() {
     )
     .with_group_gate(Arc::new(OnlyA11y));
     let names = server.available_tool_names();
-    assert!(names.iter().any(|name| *name == "a11y.analyze"));
-    assert!(!names.iter().any(|name| *name == "depot.source_map"));
-    assert!(!names.iter().any(|name| *name == "source_map"));
+    assert!(names.contains(&"a11y.analyze"));
+    assert!(!names.contains(&"depot.source_map"));
+    assert!(!names.contains(&"source_map"));
 }
 
 /// The tool surface is a contract with every agent already wired to this

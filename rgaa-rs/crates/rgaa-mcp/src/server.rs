@@ -1531,7 +1531,9 @@ impl ToolServer {
             .filter_map(|tool| {
                 let name = tool.name.as_ref();
                 group_of_tool(name).filter(|group| self.group_gate.enabled(group))?;
-                Some(name)
+                Self::tool_names()
+                    .into_iter()
+                    .find(|candidate| *candidate == name)
             })
             .collect()
     }
@@ -2086,7 +2088,7 @@ macro_rules! tool_router_impl {
                 #[tool(name = "get_audit_result", description = "[DEPRECATED] Use a11y.get_audit_result.")]
                 pub async fn alias_get_audit_result(&self, request: rmcp::handler::server::wrapper::Parameters<GetAuditInput>) -> Result<rmcp::handler::server::wrapper::Json<Option<AuditResultDto>>, ErrorData> { self.get_audit_result(request).await }
                 #[tool(name = "list_audits", description = "[DEPRECATED] Use a11y.list_audits.")]
-                pub async fn alias_list_audits(&self, request: rmcp::handler::server::wrapper::Parameters<ListAuditsInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> { self.list_audits(request).await }
+                pub async fn alias_list_audits(&self, request: rmcp::handler::server::wrapper::Parameters<ListAuditsInput>) -> Result<rmcp::handler::server::wrapper::Json<Vec<AuditSummaryDto>>, ErrorData> { self.list_audits(request).await }
                 #[tool(name = "source_map", description = "[DEPRECATED] Use depot.source_map.")]
                 pub async fn alias_source_map(&self, request: rmcp::handler::server::wrapper::Parameters<SourceMapRequest>) -> Result<rmcp::handler::server::wrapper::Json<SourceMapResponse>, ErrorData> { self.source_map(request).await }
                 #[tool(name = "verify_fix", description = "[DEPRECATED] Use a11y.verify_fix.")]

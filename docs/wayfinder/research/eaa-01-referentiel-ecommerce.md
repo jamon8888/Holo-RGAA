@@ -30,7 +30,7 @@ La base obligatoire est l’annexe I, sections I et III, notamment le point spé
 
 ## Normes harmonisées : statut juridique vérifié
 
-L’article 15 de la directive et l’article D. 412-59 du code français donnent une **présomption de conformité seulement pour les normes harmonisées (ou parties) dont la référence a été publiée au JOUE**, et seulement dans la mesure de leur couverture. Le recours aux normes/specifications reste un moyen volontaire de démonstration; il ne remplace pas l’obligation de satisfaire aux exigences applicables.
+L’article 15 de la directive distingue deux voies : normes harmonisées dont les références sont publiées au JOUE (paragraphe 1) et spécifications techniques adoptées par la Commission au titre du paragraphe 3 (présomption au paragraphe 4). Le texte français D. 412-59 reprend expressément la condition JOUE pour les normes harmonisées, mais son alinéa distinct sur les spécifications techniques ne formule pas cette condition ni ne cite explicitement les actes d’exécution; sa portée est donc traitée séparément ci-dessous.
 
 Au 10 décembre 2026, les sources officielles consultées ne montrent **aucune référence de norme harmonisée publiée au JOUE au titre de la directive 2019/882**. La décision d’exécution (UE) 2021/1339 cite EN 301 549 V3.2.1:2021 pour la directive (UE) 2016/2102 (sites et applications du secteur public), pas pour l’EAA. Cette citation ne suffit donc pas, à elle seule, à établir la présomption de l’article 15 de l’EAA.
 
@@ -38,7 +38,7 @@ Une nouvelle édition **EN 301 549 V4.1.1 (2026-09)** a été publiée par ETSI;
 
 ### Réserve importante : spécifications techniques et D. 412-59
 
-Le texte français en vigueur de **D. 412-59** comporte deux alinéas distincts. Le premier prévoit la présomption pour les normes harmonisées, expressément sous condition de publication de leurs références au JOUE. Le second dit : « Les produits et services conformes aux spécifications techniques ou à des parties de spécifications techniques sont présumés conformes […] dans la mesure où ces spécifications techniques ou parties […] couvrent ces exigences. » Cet alinéa ne répète pas de condition de publication au JOUE. [Légifrance — D. 412-59, version en vigueur](https://www.legifrance.gouv.fr/codes/id/LEGIARTI000048180393/2024-10-22).
+Le texte français en vigueur de **D. 412-59** comporte deux alinéas distincts. Le premier prévoit la présomption pour les normes harmonisées, expressément sous condition de publication de leurs références au JOUE. Le second dit : « Les produits et services conformes aux spécifications techniques ou à des parties de spécifications techniques sont présumés conformes […] dans la mesure où ces spécifications techniques ou parties […] couvrent ces exigences. » Cet alinéa ne répète pas de condition de publication au JOUE. [Légifrance — D. 412-59 dans la section en vigueur au 25 septembre 2026](https://www.legifrance.gouv.fr/codes/section_lc/LEGITEXT000006069565/LEGISCTA000048180103/2026-09-25).
 
 Le même décret définit cependant « spécification technique » à **D. 412-49, 10°**, par renvoi à l’article 2, point 4, du règlement (UE) 1025/2012: un document prescrivant des exigences techniques pour un produit, procédé, service ou système, avec les catégories précisées dans ce point. [Légifrance — section D. 412-49 à D. 412-62](https://www.legifrance.gouv.fr/codes/section_lc/LEGITEXT000006069565/LEGISCTA000048180103/2026-09-25) · [EUR-Lex — règlement 1025/2012, art. 2(4)](https://eur-lex.europa.eu/eli/reg/2012/1025/2024-12-13/eng).
 

@@ -170,3 +170,14 @@ fn rendu_deterministe_et_sans_prix_absent_du_catalogue() {
     assert!(!a.devis_markdown().contains("300"));
     assert!(a.devis_markdown().contains("sha256:preuve"));
 }
+
+#[test]
+fn une_proposition_sans_opportunité_ne_laisse_pas_passer_un_prix_du_modèle() {
+    let mut avec_prix = redaction();
+    avec_prix.introduction = "Notre tarif est de 999 EUR.".into();
+    assert_eq!(
+        preparer(&[], &avec_prix).expect_err("rédaction chiffrée bloquée"),
+        [Blocage::PrixHorsCatalogue("rédaction".into())]
+    );
+    assert!(preparer(&[], &redaction()).is_ok());
+}

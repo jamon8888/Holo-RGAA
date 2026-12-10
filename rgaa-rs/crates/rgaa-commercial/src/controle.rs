@@ -226,6 +226,7 @@ pub fn empreinte_valide(empreinte: &str) -> bool {
         .is_some_and(|reste| !reste.is_empty())
 }
 
-fn contient_prix(texte: &str) -> bool {
+#[must_use]
+pub fn contient_prix(texte: &str) -> bool {
     texte.contains('€') || texte.contains("EUR")
 }

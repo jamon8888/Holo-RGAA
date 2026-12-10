@@ -156,18 +156,29 @@ pub(crate) async fn compte_demander_validation(
                 "no validation request spool configured; set RGAA_COMPTE_VALIDATIONS",
             )
         })?;
+    ecrire_demande(Path::new(&path), input).await
+}
+
+/// L'identifiant couvre la cible et l'empreinte : deux cibles qui partagent une
+/// même empreinte de preuve ne doivent pas s'écraser dans le dépôt.
+async fn ecrire_demande(
+    dossier: &Path,
+    input: CompteDemanderValidationInput,
+) -> Result<CompteDemanderValidationResponse, McpFailure> {
     let id = format!(
         "{}-{}",
         input.compte_id,
-        rgaa_remediation::deliverable_hash(input.empreinte.as_bytes())
-            .trim_start_matches("rgaa-deliverable-v1-")
+        rgaa_remediation::deliverable_hash(
+            format!("{}\0{}", input.cible, input.empreinte).as_bytes()
+        )
+        .trim_start_matches("rgaa-deliverable-v1-")
     );
     let request = serde_json::json!({"demande_id": id, "compte_id": input.compte_id, "cible": input.cible, "empreinte": input.empreinte, "motif": input.motif, "statut": "en_attente"});
-    tokio::fs::create_dir_all(&path)
+    tokio::fs::create_dir_all(dossier)
         .await
         .map_err(|_| McpFailure::execution("cannot create validation request spool"))?;
     tokio::fs::write(
-        Path::new(&path).join(format!("{id}.json")),
+        dossier.join(format!("{id}.json")),
         serde_json::to_vec(&request)
             .map_err(|_| McpFailure::execution("cannot encode validation request"))?,
     )
@@ -780,6 +791,25 @@ mod tests {
             "consulte_le": "2026-01-02"
         }))
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn two_targets_with_the_same_evidence_keep_separate_validation_requests() {
+        let dossier = tempfile::tempdir().unwrap();
+        let demande = |cible: &str| CompteDemanderValidationInput {
+            compte_id: "00000000-0000-0000-0000-000000000001".into(),
+            cible: cible.into(),
+            empreinte: "sha256:aa".into(),
+            motif: "relecture".into(),
+        };
+        let a = ecrire_demande(dossier.path(), demande("controle-a"))
+            .await
+            .unwrap();
+        let b = ecrire_demande(dossier.path(), demande("controle-b"))
+            .await
+            .unwrap();
+        assert_ne!(a.demande_id, b.demande_id);
+        assert_eq!(std::fs::read_dir(dossier.path()).unwrap().count(), 2);
     }
 
     #[tokio::test]

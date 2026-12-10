@@ -9,6 +9,10 @@ Ce n'est pas du code de production : rien ici n'est appelé par un audit. C'est 
 qui permet d'affirmer, chiffres en main, qu'un test est *Assisté calibré* plutôt que
 *non calibré*.
 
+Le résumé opérationnel réutilisable est dans
+[`docs/eval/calibration-protocole.md`](../../docs/eval/calibration-protocole.md) ; ce
+protocole détaillé en reste la référence pour les contrôles et l'état des lots.
+
 ## Dépendances
 
 Les générateurs de lots dessinent leurs contextes, donc ils ont besoin de `Pillow`, et
@@ -28,6 +32,9 @@ pip install -r requirements.txt
 python3 lots/description_detaillee.py lot_dd        # famille « description détaillée » (1.7.x)
 python3 lots/resume_libelle.py lot_rl               # famille « résumé et libellé » (5.2.1 exclu, ADR 0002)
 python3 lots/resume_tableau.py lot_t                # famille « résumé de tableau » (5.2.1)
+
+# 0 bis. contrôle de composition avant d'étiqueter : taille/IC95, équilibre, ancres
+python3 validate_lot.py --key lot_dd/key.json
 
 # 1. feuille d'étiquetage, à remplir par DEUX personnes en aveugle l'une de l'autre
 python3 sheet.py lot_dd/items.json --out lot_dd/serve/etiquetage.html \
@@ -66,6 +73,12 @@ le résultat tombe sous le minimum de 12 cartes du protocole. Une carte demandé
 jamais étiquetée est refusée plutôt qu'écartée en silence. Les tests : `python3 -m unittest test_recheck`.
 
 ## Ce que chaque script garantit
+
+**`validate_lot.py`** vérifie la composition avant étiquetage (taille, équilibre, ancres
+dont une factuellement fausse), puis la couverture et la justification de chaque carte
+après étiquetage. Il affiche l'IC95 de Wilson et le kappa de Cohen, avec le repère trivial,
+sans juger l'accord humain / règle : un écart est une information sur la règle. Code non
+nul si un contrôle bloquant échoue. Tests : `python3 -m unittest test_validate_lot -v`.
 
 **`sheet.py`** applique la contrainte du §2 du protocole : **justification obligatoire sur
 chaque carte, verdict favorable compris**, export bloqué tant qu'il en manque une. Il refuse

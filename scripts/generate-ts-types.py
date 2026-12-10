@@ -52,7 +52,12 @@ HEADER = """// GENERATED FILE — DO NOT EDIT.
 
 
 def pascal(name: str) -> str:
-    return "".join(part.capitalize() for part in re.split(r"[_\-\s]+", name) if part)
+    # Keep group boundaries distinct: compte.proposer_levier has a legacy
+    # alias named compte_proposer_levier.
+    return "_".join(
+        "".join(part.capitalize() for part in re.split(r"[_\-\s]+", group) if part)
+        for group in name.split(".")
+    )
 
 
 class Emitter:
@@ -196,6 +201,7 @@ def main() -> int:
     names: list[str] = []
     bodies: list[str] = []
 
+    emitted_definitions: set[str] = set()
     for tool in tools:
         name = tool["name"]
         names.append(name)
@@ -208,7 +214,8 @@ def main() -> int:
 
         block = ""
         for named in emitter.emitted.values():
-            if named:
+            if named and named not in emitted_definitions:
+                emitted_definitions.add(named)
                 block += named + "\n"
         if doc:
             block += "/**\n"

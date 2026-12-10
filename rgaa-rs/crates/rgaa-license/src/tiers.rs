@@ -25,6 +25,9 @@ pub enum Feature {
     Remediation,
     Igt,
     Batch,
+    /// Auto Research (D16) : activation du domaine `seo`, jamais vendue au
+    /// palier gratuit (D12).
+    Research,
     // One per domain plugin (PRD Holo Compte, S-5 / F-DIST-4). The names are
     // shared with the MCP tool groups: `Feature::from_group`.
     A11y,
@@ -43,12 +46,13 @@ pub enum Feature {
 }
 
 impl Feature {
-    pub const ALL: [Feature; 17] = [
+    pub const ALL: [Feature; 18] = [
         Feature::StaticLint,
         Feature::FullAudit,
         Feature::Remediation,
         Feature::Igt,
         Feature::Batch,
+        Feature::Research,
         Feature::A11y,
         Feature::Deliv,
         Feature::Secu,
@@ -90,6 +94,7 @@ impl Feature {
             Feature::Remediation => "remediation",
             Feature::Igt => "igt",
             Feature::Batch => "batch",
+            Feature::Research => "research",
             Feature::A11y => "a11y",
             Feature::Deliv => "deliv",
             Feature::Secu => "secu",
@@ -125,6 +130,7 @@ impl Feature {
             | Feature::Remediation
             | Feature::Igt
             | Feature::Batch
+            | Feature::Research
             | Feature::Compte => Tier::Professional,
         }
     }
@@ -183,6 +189,7 @@ mod tests {
             (Free, Remediation, false),
             (Free, Igt, false),
             (Free, Batch, false),
+            (Free, Research, false),
             (Free, A11y, true),
             (Free, Deliv, true),
             (Free, Secu, true),
@@ -200,6 +207,7 @@ mod tests {
             (Professional, Remediation, true),
             (Professional, Igt, true),
             (Professional, Batch, true),
+            (Professional, Research, true),
             (Professional, A11y, true),
             (Professional, Deliv, true),
             (Professional, Secu, true),
@@ -217,6 +225,7 @@ mod tests {
             (Team, Remediation, true),
             (Team, Igt, true),
             (Team, Batch, true),
+            (Team, Research, true),
             (Team, A11y, true),
             (Team, Deliv, true),
             (Team, Secu, true),

@@ -70,6 +70,9 @@ impl PlanControle<'_, '_> {
             md(&plan.compte),
             plan.date
         );
+        out.push_str(
+            "\n> Brouillon rédigé avec un modèle ; l'agence reste éditrice avant envoi.\n",
+        );
         if let Some(i) = &plan.inventaire {
             out.push_str(&format!(
                 "\nInventaire de dépôt : {} dépendance(s) (preuve : `{}`).\n",

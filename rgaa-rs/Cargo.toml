@@ -51,6 +51,7 @@ members = [
     "crates/rgaa-audit-performance",
     "crates/rgaa-audit-design-system",
     "crates/rgaa-connecteurs",
+    "crates/rgaa-research",
 ]
 
 [workspace.package]

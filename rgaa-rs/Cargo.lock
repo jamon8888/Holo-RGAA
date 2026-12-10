@@ -2959,9 +2959,9 @@ dependencies = [
 
 [[package]]
 name = "email-encoding"
-version = "0.4.3"
+version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f690ae2169f2ceb3f45b28b6fcd8fa16839f2f5c8818546774b9425f5f71004"
+checksum = "3a39e1f97267413d1585683852a5abb1dd99046e53ad175512f193565a1edc2b"
 dependencies = [
  "base64 0.23.1",
  "memchr",
@@ -5403,9 +5403,9 @@ checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
 
 [[package]]
 name = "lettre"
-version = "0.11.25"
+version = "0.11.26"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "15000d8223b52e56d577590183331413c0ef732ebdd9c9b6aebce15824aba899"
+checksum = "35263186e88019728d6587ceb8f70b0ce8fd1b9eb53de5b0707fbf9aecff237e"
 dependencies = [
  "base64 0.23.1",
  "email-encoding",
@@ -8665,10 +8665,13 @@ dependencies = [
 name = "rgaa-core"
 version = "0.1.0"
 dependencies = [
+ "hmac 0.12.1",
  "reqwest 0.12.28",
  "schemars 1.2.3",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "subtle",
  "thiserror 2.0.21",
  "toml",
 ]
@@ -8797,6 +8800,7 @@ dependencies = [
  "rgaa-analysis",
  "rgaa-brief",
  "rgaa-catalogue",
+ "rgaa-connecteurs",
  "rgaa-core",
  "rgaa-explore",
  "rgaa-leviers",
@@ -8808,6 +8812,7 @@ dependencies = [
  "rgaa-orchestrator",
  "rgaa-plugins",
  "rgaa-remediation",
+ "rgaa-research",
  "rmcp",
  "schemars 1.2.3",
  "serde",
@@ -8976,6 +8981,19 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "tracing",
+]
+
+[[package]]
+name = "rgaa-research"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rgaa-brief",
+ "rgaa-opportunites",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

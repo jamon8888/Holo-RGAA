@@ -122,10 +122,10 @@ impl ReviewDecision {
         let mut mac = Hmac::<Sha256>::new_from_slice(&key.0).expect("HMAC accepts any key length");
         mac.update(b"rgaa-review-v1\0");
         mac.update(&self.signing_payload());
+        // `sign` stores the MAC hex-encoded: compare the same encoding.
         bool::from(
-            mac.finalize()
-                .into_bytes()
-                .as_slice()
+            hex(mac.finalize().into_bytes())
+                .as_bytes()
                 .ct_eq(signature.as_bytes()),
         )
     }

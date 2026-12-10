@@ -199,7 +199,9 @@ pub fn empreinte_valide(empreinte: &str) -> bool {
         .is_some_and(|reste| !reste.is_empty())
 }
 
-fn contient_prix(texte: &str) -> bool {
+/// Vrai si un texte libre porte un signe ou un mot monétaire (ADR 0004).
+#[must_use]
+pub fn contient_prix(texte: &str) -> bool {
     // Les mots sont comparés entiers et sans casse : « 999 euros » est un prix,
     // « Europe » n'en est pas un.
     texte.contains(['€', '$', '£'])

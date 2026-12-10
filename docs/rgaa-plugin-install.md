@@ -186,6 +186,7 @@ them exactly as written:
 - `compte_brief` - Assemble deterministic Markdown from structured account evidence and evaluated opportunities
 - `compte_proposer_levier` - Deposit a regulatory lever proposal for human review (`rgaa leviers`)
 - `compte_proposer_recherche` - Propose a 28-day Auto Research plan with a deterministic cost estimate for human review
+- `compte_demander_validation` - Open a pending request for human validation
 - `igt` - Guided keyboard test (**deprecated**: use `analyze` with `config.igt_tools: ["keyboard"]`)
 
 `audit_url` returns a summary only. For per-criterion detail, call `analyze`

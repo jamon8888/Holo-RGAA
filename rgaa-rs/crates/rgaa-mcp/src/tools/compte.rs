@@ -123,6 +123,65 @@ pub struct CompteProposerLevierResponse {
     pub diff: String,
 }
 
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CompteDemanderValidationInput {
+    pub compte_id: String,
+    pub cible: String,
+    pub empreinte: String,
+    pub motif: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CompteDemanderValidationResponse {
+    pub demande_id: String,
+    pub statut: String,
+}
+
+/// Creates a pending review request. It deliberately has no decision, approval or token field.
+pub(crate) async fn compte_demander_validation(
+    input: CompteDemanderValidationInput,
+) -> Result<CompteDemanderValidationResponse, McpFailure> {
+    validate_account_id(&input.compte_id)?;
+    if input.cible.trim().is_empty()
+        || input.empreinte.trim().is_empty()
+        || input.motif.trim().is_empty()
+    {
+        return Err(McpFailure::invalid(
+            "validation request fields must not be empty",
+        ));
+    }
+    let path = std::env::var("RGAA_COMPTE_VALIDATIONS")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| {
+            McpFailure::unsupported(
+                "no validation request spool configured; set RGAA_COMPTE_VALIDATIONS",
+            )
+        })?;
+    let id = format!(
+        "{}-{}",
+        input.compte_id,
+        rgaa_remediation::deliverable_hash(input.empreinte.as_bytes())
+            .trim_start_matches("rgaa-deliverable-v1-")
+    );
+    let request = serde_json::json!({"demande_id": id, "compte_id": input.compte_id, "cible": input.cible, "empreinte": input.empreinte, "motif": input.motif, "statut": "en_attente"});
+    tokio::fs::create_dir_all(&path)
+        .await
+        .map_err(|_| McpFailure::execution("cannot create validation request spool"))?;
+    tokio::fs::write(
+        Path::new(&path).join(format!("{id}.json")),
+        serde_json::to_vec(&request)
+            .map_err(|_| McpFailure::execution("cannot encode validation request"))?,
+    )
+    .await
+    .map_err(|_| McpFailure::execution("cannot write validation request"))?;
+    Ok(CompteDemanderValidationResponse {
+        demande_id: id,
+        statut: "en_attente".into(),
+    })
+}
+
 pub(crate) async fn compte_proposer_levier(
     input: CompteProposerLevierInput,
 ) -> Result<CompteProposerLevierResponse, McpFailure> {
@@ -380,6 +439,13 @@ struct CompteBriefAsset {
     valeur: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct MemoireAgence {
+    ton: String,
+    secteurs: Vec<String>,
+    references: Vec<String>,
+}
+
 pub(crate) async fn compte_brief(input: CompteBriefInput) -> Result<String, McpFailure> {
     let base = std::env::var("RGAA_COMPTE_BASE_URL").map_err(|_| compte_configuration_error())?;
     let key = std::env::var("RGAA_COMPTE_API_KEY").map_err(|_| compte_configuration_error())?;
@@ -422,7 +488,11 @@ async fn compte_brief_to(
         Some(paths) => Some(evaluate_brief_opportunities(&input.opportunites, date, paths).await?),
         None => None,
     };
-    build_compte_brief(input, account, date, opportunites)
+    let memoire_value =
+        compte_request_to(base, key, reqwest::Method::GET, "/v1/agence/memoire", None).await?;
+    let memoire: MemoireAgence = serde_json::from_value(memoire_value)
+        .map_err(|_| McpFailure::execution("Compte API returned invalid agency memory"))?;
+    build_compte_brief(input, account, date, opportunites, memoire)
 }
 
 fn validate_brief_assets(
@@ -447,6 +517,7 @@ fn build_compte_brief(
     account: CompteBriefAccount,
     date: chrono::NaiveDate,
     opportunites: Option<Vec<rgaa_opportunites::Opportunite>>,
+    memoire: MemoireAgence,
 ) -> Result<String, McpFailure> {
     let compte = rgaa_brief::Compte {
         nom: account.nom,
@@ -481,6 +552,24 @@ fn build_compte_brief(
     .to_markdown();
     if opportunites.is_none() {
         markdown.push_str("\n\nOpportunités non évaluées : aucun catalogue d’instance configuré.");
+    }
+    if !memoire.ton.trim().is_empty()
+        || !memoire.secteurs.is_empty()
+        || !memoire.references.is_empty()
+    {
+        markdown.push_str("\n\nMémoire de l’agence");
+        if !memoire.ton.trim().is_empty() {
+            markdown.push_str("\n- Ton : ");
+            markdown.push_str(memoire.ton.trim());
+        }
+        if !memoire.secteurs.is_empty() {
+            markdown.push_str("\n- Secteurs : ");
+            markdown.push_str(&memoire.secteurs.join(", "));
+        }
+        if !memoire.references.is_empty() {
+            markdown.push_str("\n- Références : ");
+            markdown.push_str(&memoire.references.join(", "));
+        }
     }
     Ok(markdown)
 }
@@ -977,12 +1066,33 @@ mod tests {
             mandat_present: false,
         };
         let date = parse_brief_date("2026-12-04").expect("fixture date");
-        let markdown =
-            build_compte_brief(input.clone(), account.clone(), date, None).expect("brief");
+        let markdown = build_compte_brief(
+            input.clone(),
+            account.clone(),
+            date,
+            None,
+            MemoireAgence {
+                ton: String::new(),
+                secteurs: vec![],
+                references: vec![],
+            },
+        )
+        .expect("brief");
         assert!(markdown.contains("aucun catalogue d’instance configuré"));
         assert_eq!(
             markdown,
-            build_compte_brief(input, account, date, None).expect("brief")
+            build_compte_brief(
+                input,
+                account,
+                date,
+                None,
+                MemoireAgence {
+                    ton: String::new(),
+                    secteurs: vec![],
+                    references: vec![]
+                }
+            )
+            .expect("brief")
         );
     }
 
@@ -1120,6 +1230,11 @@ origine = "verdict_automatique"
             },
             date,
             Some(opportunities),
+            MemoireAgence {
+                ton: String::new(),
+                secteurs: vec![],
+                references: vec![],
+            },
         )
         .expect("brief with catalogue opportunity");
         assert!(markdown.contains("Offre factice"));
@@ -1348,16 +1463,32 @@ origine = "verdict_automatique"
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("local listener");
         let address = listener.local_addr().expect("listener address");
         let server = std::thread::spawn(move || {
-            for (status, body) in [
+            for (path, status, body) in [
                 (
+                    "/v1/comptes/00000000-0000-0000-0000-000000000001",
                     "200 OK",
                     r#"{"nom":"Prospect API","statut":"prospect","mandat_present":true}"#,
                 ),
                 (
+                    "/v1/agence/memoire",
+                    "200 OK",
+                    r#"{"ton":"direct","secteurs":[],"references":[]}"#,
+                ),
+                (
+                    "/v1/comptes/00000000-0000-0000-0000-000000000001",
                     "200 OK",
                     r#"{"nom":"Prospect API","statut":"prospect","mandat_present":false}"#,
                 ),
-                ("404 Not Found", r#"{"message":"secret-key"}"#),
+                (
+                    "/v1/agence/memoire",
+                    "200 OK",
+                    r#"{"ton":"direct","secteurs":[],"references":[]}"#,
+                ),
+                (
+                    "/v1/comptes/00000000-0000-0000-0000-000000000001",
+                    "404 Not Found",
+                    r#"{"message":"secret-key"}"#,
+                ),
             ] {
                 let (mut stream, _) = listener.accept().expect("local client connection");
                 let mut request = Vec::new();
@@ -1370,7 +1501,7 @@ origine = "verdict_automatique"
                     }
                 }
                 let request = String::from_utf8_lossy(&request);
-                assert!(request.starts_with("GET /v1/comptes/00000000-0000-0000-0000-000000000001"));
+                assert!(request.starts_with(&format!("GET {path}")), "{request}");
                 assert!(request
                     .to_ascii_lowercase()
                     .contains("authorization: bearer secret-key"));

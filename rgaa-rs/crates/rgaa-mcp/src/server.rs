@@ -1361,7 +1361,7 @@ pub struct ToolServer {
 
 impl ToolServer {
     #[cfg(not(feature = "dev-explore"))]
-    pub const fn tool_names() -> [&'static str; 21] {
+    pub const fn tool_names() -> [&'static str; 22] {
         [
             "analyze",
             "remediate",
@@ -1384,11 +1384,12 @@ impl ToolServer {
             "compte_brief",
             "compte_proposer_levier",
             "compte_proposer_recherche",
+            "compte_demander_validation",
         ]
     }
 
     #[cfg(feature = "dev-explore")]
-    pub const fn tool_names() -> [&'static str; 21] {
+    pub const fn tool_names() -> [&'static str; 23] {
         [
             "explore",
             "analyze",
@@ -1412,6 +1413,7 @@ impl ToolServer {
             "compte_brief",
             "compte_proposer_levier",
             "compte_proposer_recherche",
+            "compte_demander_validation",
         ]
     }
 
@@ -1613,6 +1615,10 @@ macro_rules! tool_router_impl {
                 pub async fn compte_proposer_recherche(&self, request: rmcp::handler::server::wrapper::Parameters<CompteProposerRechercheInput>) -> Result<rmcp::handler::server::wrapper::Json<CompteProposerRechercheResponse>, ErrorData> {
                     self.admit("compte_proposer_recherche")?;
                     compte_proposer_recherche(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "compte_demander_validation", description = "Create a pending human validation request; this tool never decides, approves, signs or receives a token.")]
+                pub async fn compte_demander_validation(&self, request: rmcp::handler::server::wrapper::Parameters<CompteDemanderValidationInput>) -> Result<rmcp::handler::server::wrapper::Json<CompteDemanderValidationResponse>, ErrorData> {
+                    compte_demander_validation(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
                 #[tool(
                     name = "analyze",

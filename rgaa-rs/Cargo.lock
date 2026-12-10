@@ -8663,10 +8663,13 @@ dependencies = [
 name = "rgaa-core"
 version = "0.1.0"
 dependencies = [
+ "hmac 0.12.1",
  "reqwest 0.12.28",
  "schemars 1.2.3",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "subtle",
  "thiserror 2.0.21",
  "toml",
 ]
@@ -8795,6 +8798,7 @@ dependencies = [
  "rgaa-analysis",
  "rgaa-brief",
  "rgaa-catalogue",
+ "rgaa-connecteurs",
  "rgaa-core",
  "rgaa-explore",
  "rgaa-leviers",
@@ -8806,6 +8810,7 @@ dependencies = [
  "rgaa-orchestrator",
  "rgaa-plugins",
  "rgaa-remediation",
+ "rgaa-research",
  "rmcp",
  "schemars 1.2.3",
  "serde",
@@ -8975,6 +8980,19 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "tracing",
+]
+
+[[package]]
+name = "rgaa-research"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rgaa-brief",
+ "rgaa-opportunites",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

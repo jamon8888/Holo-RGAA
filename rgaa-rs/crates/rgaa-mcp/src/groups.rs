@@ -61,6 +61,17 @@ pub fn group_of_tool(name: &str) -> Option<&str> {
     })
 }
 
+/// Returns the dispatch name for a canonical or legacy MCP tool name.
+///
+/// Qualified names are reduced to their final component only when their
+/// group is known; legacy names are returned unchanged.
+pub fn dispatch_name(name: &str) -> &str {
+    match name.split_once('.') {
+        Some((_, dispatch_name)) if group_of_tool(name).is_some() => dispatch_name,
+        _ => name,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,6 +83,9 @@ mod tests {
         assert_eq!(group_of_tool("depot.source_map"), Some("depot"));
         assert_eq!(group_of_tool("source_map"), Some("depot"));
         assert_eq!(group_of_tool("unknown"), None);
+        assert_eq!(dispatch_name("a11y.analyze"), "analyze");
+        assert_eq!(dispatch_name("analyze"), "analyze");
+        assert_eq!(dispatch_name("unknown.analyze"), "unknown.analyze");
     }
 
     #[test]

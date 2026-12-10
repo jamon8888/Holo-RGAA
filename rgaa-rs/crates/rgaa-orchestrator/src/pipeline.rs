@@ -2576,6 +2576,49 @@ mod routing_tests {
     }
 
     #[test]
+    fn silent_manual_and_partially_automatable_criteria_stay_needs_review() {
+        // No candidate at all: every Manuel / PartiallyAutomatable criterion must keep
+        // its pre-routing row (NeedsReview with the original justification).
+        let audit = assemble_page_audit(
+            "https://example.test".to_owned(),
+            None,
+            Vec::new(),
+            &HashMap::new(),
+            0,
+            rgaa_core::AuditType::Complet,
+        );
+        let rows = audit.pages[0].criteria.iter().chain(&audit.site_criteria);
+        let mut checked = 0;
+        for row in rows {
+            let expected = if row.classification == Classification::Manuel {
+                Some("Manual verification required")
+            } else if RgaaCatalog::by_id(&row.criterion_id)
+                .is_some_and(|(_, cat)| cat.automatable == Automatable::PartiallyAutomatable)
+            {
+                Some("Partially automatable — human review required for uncovered portions")
+            } else {
+                None
+            };
+            if let Some(justification) = expected {
+                checked += 1;
+                assert_eq!(
+                    row.status,
+                    CriterionStatus::NeedsReview,
+                    "{}",
+                    row.criterion_id
+                );
+                assert_eq!(
+                    row.justification.as_deref(),
+                    Some(justification),
+                    "{}",
+                    row.criterion_id
+                );
+            }
+        }
+        assert!(checked > 0);
+    }
+
+    #[test]
     fn complementaire_audit_assembles_its_50_criteria_and_complet_all_106() {
         let candidates = complete_prediction_set()
             .into_iter()

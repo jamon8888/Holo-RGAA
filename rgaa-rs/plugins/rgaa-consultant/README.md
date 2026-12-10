@@ -120,7 +120,7 @@ skill warns about photosensitive content before any replay. See `SPEC.md` and
 ## MCP Server
 
 The plugin declares `rgaa-mcp` (stdio transport), exposing **22 tools**: thirteen
-RGAA tools and eight Compte tools. Its marketplace id is `rgaa-accessibility`;
+RGAA tools and nine Compte tools. Its marketplace id is `rgaa-accessibility`;
 `rgaa-compte` and `acces-accessibility` depend on it and share this server
 process. Every accessibility skill reaches for the RGAA tools first; the `rgaa`
 CLI is a fallback for when no MCP session is available, not the primary path.

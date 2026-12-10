@@ -54,6 +54,8 @@ pub fn tool_license(tool: &str) -> Option<ToolLicense> {
         "igt" => Metered(Feature::Igt, 1),
         "remediate" | "source_map" | "verify_fix" => Metered(Feature::Remediation, 1),
         "get_audit_result" | "list_audits" => Access(Feature::FullAudit),
+        // Auto Research (D16) : the only Compte tool with a dedicated Feature.
+        "compte_proposer_recherche" => Metered(Feature::Research, 1),
         // MCP protocol discovery is always available. These names are not
         // ToolServer methods, but keeping them classified documents the
         // transport policy and prevents future dispatch code from metering

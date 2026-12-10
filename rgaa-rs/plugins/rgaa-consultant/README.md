@@ -119,7 +119,7 @@ skill warns about photosensitive content before any replay. See `SPEC.md` and
 
 ## MCP Server
 
-The plugin declares `rgaa-mcp` (stdio transport), exposing **21 tools**: thirteen
+The plugin declares `rgaa-mcp` (stdio transport), exposing **22 tools**: thirteen
 RGAA tools and eight Compte tools. Its marketplace id is `rgaa-accessibility`;
 `rgaa-compte` and `acces-accessibility` depend on it and share this server
 process. Every accessibility skill reaches for the RGAA tools first; the `rgaa`
@@ -147,6 +147,7 @@ CLI is a fallback for when no MCP session is available, not the primary path.
 | `compte_import` | `CompteImportInput -> Json<Value>` (`urls: Option<Vec<String>>`, `csv: Option<String>`) | Import up to 1,000 accounts from exactly one of a URL list or a one-column CSV with a `url` header. Requires a configured Compte instance. |
 | `compte_brief` | `CompteBriefInput -> String` | Resolve opportunities from instance catalogue, levers and rules using caller references (`regle_id`, `actif`, `preuves`); rejects caller-supplied offer, price and validation data. Requires a configured Compte instance. |
 | `compte_proposer_levier` | `CompteProposerLevierInput -> CompteProposerLevierResponse` | Deposit a pending lever proposal next to `RGAA_COMPTE_LEVIERS`; publication is the human `rgaa leviers approve` command. |
+| `compte_proposer_recherche` | `CompteProposerRechercheInput -> CompteProposerRechercheResponse` | Propose an Auto Research plan from a structured site description with a deterministic cost estimate and finalized 28-day period; unknown price, status, and validation fields are rejected, and a human reviewer approves it outside MCP. |
 | `compte_demander_validation` | `CompteDemanderValidationInput -> CompteDemanderValidationResponse` | Open a pending request for human validation. |
 
 The Compte tools require `RGAA_COMPTE_BASE_URL` and `RGAA_COMPTE_API_KEY` to

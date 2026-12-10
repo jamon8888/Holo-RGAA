@@ -1361,7 +1361,7 @@ pub struct ToolServer {
 
 impl ToolServer {
     #[cfg(not(feature = "dev-explore"))]
-    pub const fn tool_names() -> [&'static str; 21] {
+    pub const fn tool_names() -> [&'static str; 22] {
         [
             "analyze",
             "remediate",
@@ -1383,12 +1383,13 @@ impl ToolServer {
             "compte_import",
             "compte_brief",
             "compte_proposer_levier",
+            "compte_proposer_recherche",
             "compte_demander_validation",
         ]
     }
 
     #[cfg(feature = "dev-explore")]
-    pub const fn tool_names() -> [&'static str; 22] {
+    pub const fn tool_names() -> [&'static str; 23] {
         [
             "explore",
             "analyze",
@@ -1411,6 +1412,7 @@ impl ToolServer {
             "compte_import",
             "compte_brief",
             "compte_proposer_levier",
+            "compte_proposer_recherche",
             "compte_demander_validation",
         ]
     }
@@ -1608,6 +1610,11 @@ macro_rules! tool_router_impl {
                 #[tool(name = "compte_proposer_levier", description = "Propose adding, changing or removing a regulatory lever, with the consulted page and its date. The proposal stays pending: it never changes the published registry until a human reviewer approves it outside MCP with `rgaa leviers approve`.")]
                 pub async fn compte_proposer_levier(&self, request: rmcp::handler::server::wrapper::Parameters<CompteProposerLevierInput>) -> Result<rmcp::handler::server::wrapper::Json<CompteProposerLevierResponse>, ErrorData> {
                     compte_proposer_levier(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "compte_proposer_recherche", description = "Propose an Auto Research plan from a structured site description, with a deterministic cost estimate and the finalized 28-day period. Unknown fields (price, status, validation) are rejected; this tool never approves a plan and the proposal is not persisted until the storage contract lands. A human reviewer approves it outside MCP.")]
+                pub async fn compte_proposer_recherche(&self, request: rmcp::handler::server::wrapper::Parameters<CompteProposerRechercheInput>) -> Result<rmcp::handler::server::wrapper::Json<CompteProposerRechercheResponse>, ErrorData> {
+                    self.admit("compte_proposer_recherche")?;
+                    compte_proposer_recherche(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
                 #[tool(name = "compte_demander_validation", description = "Create a pending human validation request; this tool never decides, approves, signs or receives a token.")]
                 pub async fn compte_demander_validation(&self, request: rmcp::handler::server::wrapper::Parameters<CompteDemanderValidationInput>) -> Result<rmcp::handler::server::wrapper::Json<CompteDemanderValidationResponse>, ErrorData> {

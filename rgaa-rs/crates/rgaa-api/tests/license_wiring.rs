@@ -603,6 +603,8 @@ fn every_v1_route_has_the_agreed_classification() {
         (Method::POST, "/v1/batches", Access(Batch)),
         (Method::GET, "/v1/batches/b-1", Access(Batch)),
         (Method::GET, "/v1/batches/b-1/results", Access(Batch)),
+        (Method::GET, "/review", Access(FullAudit)),
+        (Method::POST, "/review/decisions", Access(FullAudit)),
         // Unlisted routes fail closed.
         (Method::POST, "/v1/something-new", Metered(FullAudit, 1)),
         (Method::GET, "/v1/audit-bundlesX", Metered(FullAudit, 1)),

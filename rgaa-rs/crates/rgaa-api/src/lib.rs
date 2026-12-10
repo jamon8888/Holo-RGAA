@@ -146,6 +146,8 @@ pub fn classify_route(method: &Method, path: &str) -> Classification {
     let batches = path == "/v1/batches" || path.starts_with("/v1/batches/");
     let comptes = path == "/v1/comptes" || path.starts_with("/v1/comptes/");
     let memoire = path == "/v1/agence/memoire";
+    // A review page view or decision is not an audit: it must not burn quota.
+    let review = path == "/review" || path.starts_with("/review/");
     match path {
         "/v1/audit-bundles" if method == Method::POST => {
             Classification::Metered(Feature::FullAudit, 1)
@@ -154,7 +156,7 @@ pub fn classify_route(method: &Method, path: &str) -> Classification {
         _ if audits => Classification::Access(Feature::FullAudit),
         _ if bundles => Classification::Access(Feature::FullAudit),
         _ if comptes => Classification::Access(Feature::FullAudit),
-        _ if memoire => Classification::Access(Feature::FullAudit),
+        _ if memoire || review => Classification::Access(Feature::FullAudit),
         "/v1/findings" => Classification::Access(Feature::FullAudit),
         "/v1/policy/evaluate" => Classification::Metered(Feature::Remediation, 1),
         _ if batches => Classification::Access(Feature::Batch),

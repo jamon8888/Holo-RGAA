@@ -16,6 +16,10 @@ for i in "${!plugins[@]}"; do
     '.mcpServers["rgaa-mcp"].args == ["--groups", $group] and (.mcpServers["rgaa-mcp"].command == "rgaa-mcp")' \
     "$dir/.mcp.json" >/dev/null
   jq -e '(.dependencies // []) | length == 0' "$dir/.claude-plugin/plugin.json" >/dev/null
+  if grep -rnF '\`' "$dir"; then
+    echo "escaped backticks render literally in: $plugin" >&2
+    exit 1
+  fi
   if grep -rniE '€|euros?|prix|montant|regle[_ -]?id|opportunit' "$dir/skills"; then
     echo "domain plugin contains business logic: $plugin" >&2
     exit 1

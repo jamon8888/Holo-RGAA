@@ -1,0 +1,194 @@
+# Contrôles « Lisibilité par les moteurs IA » (F-AUD-6, volet robots), déclarés en données
+# (F-REF-1) : un contrôle par robot. La règle appliquée est la RFC 9309 (rgaa-spider/src/robots.rs).
+#
+# `robot` est le jeton de la ligne `User-agent`, écrit comme dans la page de l'éditeur citée par
+# `source`, lue le `consulte_le`. `usage` reprend ce que l'éditeur en dit. `reserve` n'existe que
+# si l'éditeur écrit que ce robot peut passer outre robots.txt : un blocage est alors « à revoir ».
+#
+# Hors champ : le signal de préférence d'entraînement `User-agent: __usage_ai-training`, annoncé
+# par certains éditeurs, qui ne règle pas l'accès aux pages.
+# Absents : `Amzn-SearchBot` (il suit à défaut les règles d'« autres robots de recherche » que
+# l'éditeur ne nomme pas) et `Amzn-User`.
+
+[[controles]]
+id = "ia.robots.gptbot"
+robot = "GPTBot"
+editeur = "OpenAI"
+usage = "entrainement"
+source = "https://developers.openai.com/api/docs/bots"
+consulte_le = "2026-12-07"
+capture = "rgaa_collecteur_domaine::PreuveRobots::fichiers"
+automatisation = "automatique"
+
+[[controles]]
+id = "ia.robots.oai-searchbot"
+robot = "OAI-SearchBot"
+editeur = "OpenAI"
+usage = "recherche"
+source = "https://developers.openai.com/api/docs/bots"
+consulte_le = "2026-12-07"
+capture = "rgaa_collecteur_domaine::PreuveRobots::fichiers"
+automatisation = "automatique"
+
+[[controles]]
+id = "ia.robots.chatgpt-user"
+robot = "ChatGPT-User"
+editeur = "OpenAI"
+usage = "demande_utilisateur"
+source = "https://developers.openai.com/api/docs/bots"
+consulte_le = "2026-12-07"
+capture = "rgaa_collecteur_domaine::PreuveRobots::fichiers"
+automatisation = "automatique"
+reserve = "OpenAI : visite déclenchée par un utilisateur, les règles robots.txt peuvent ne pas s'appliquer"
+
+[[controles]]
+id = "ia.robots.claudebot"
+robot = "ClaudeBot"
+editeur = "Anthropic"
+usage = "entrainement"
+source = "https://support.claude.com/en/articles/8896518-does-anthropic-crawl-data-from-the-web-and-how-can-site-owners-block-the-crawler"
+consulte_le = "2026-12-07"
+capture = "rgaa_collecteur_domaine::PreuveRobots::fichiers"
+automatisation = "automatique"
+
+[[controles]]
+id = "ia.robots.claude-searchbot"
+robot = "Claude-SearchBot"
+editeur = "Anthropic"
+usage = "recherche"
+source = "https://support.claude.com/en/articles/8896518-does-anthropic-crawl-data-from-the-web-and-how-can-site-owners-block-the-crawler"
+consulte_le = "2026-12-07"
+capture = "rgaa_collecteur_domaine::PreuveRobots::fichiers"
+automatisation = "automatique"
+
+[[controles]]
+id = "ia.robots.claude-user"
+robot = "Claude-User"
+editeur = "Anthropic"
+usage = "demande_utilisateur"
+source = "https://support.claude.com/en/articles/8896518-does-anthropic-crawl-data-from-the-web-and-how-can-site-owners-block-the-crawler"
+consulte_le = "2026-12-07"
+capture = "rgaa_collecteur_domaine::PreuveRobots::fichiers"
+automatisation = "automatique"
+
+[[controles]]
+id = "ia.robots.perplexitybot"
+robot = "PerplexityBot"
+editeur = "Perplexity"
+usage = "recherche"
+source = "https://docs.perplexity.ai/guides/bots"
+consulte_le = "2026-12-07"
+capture = "rgaa_collecteur_domaine::PreuveRobots::fichiers"
+automatisation = "automatique"
+
+[[controles]]
+id = "ia.robots.perplexity-user"
+robot = "Perplexity-User"
+editeur = "Perplexity"
+usage = "demande_utilisateur"
+source = "https://docs.perplexity.ai/guides/bots"
+consulte_le = "2026-12-07"
+capture = "rgaa_collecteur_domaine::PreuveRobots::fichiers"
+automatisation = "automatique"
+reserve = "Perplexity : visite demandée par un utilisateur, ce robot ignore généralement robots.txt"
+
+[[controles]]
+id = "ia.robots.google-extended"
+robot = "Google-Extended"
+editeur = "Google"
+usage = "controle"
+source = "https://developers.google.com/crawling/docs/crawlers-fetchers/google-common-crawlers"
+consulte_le = "2026-12-07"
+capture = "rgaa_collecteur_domaine::PreuveRobots::fichiers"
+automatisation = "automatique"
+
+[[controles]]
+id = "ia.robots.applebot-extended"
+robot = "Applebot-Extended"
+editeur = "Apple"
+usage = "controle"
+source = "https://support.apple.com/en-us/119829"
+consulte_le = "2026-12-07"
+capture = "rgaa_collecteur_domaine::PreuveRobots::fichiers"
+automatisation = "automatique"
+
+[[controles]]
+id = "ia.robots.ccbot"
+robot = "CCBot"
+editeur = "Common Crawl"
+usage = "jeu_de_donnees"
+source = "https://commoncrawl.org/ccbot"
+consulte_le = "2026-12-07"
+capture = "rgaa_collecteur_domaine::PreuveRobots::fichiers"
+automatisation = "automatique"
+
+[[controles]]
+id = "ia.robots.meta-externalagent"
+robot = "meta-externalagent"
+editeur = "Meta"
+usage = "entrainement"
+source = "https://developers.facebook.com/docs/sharing/webmasters/web-crawlers/"
+consulte_le = "2026-12-07"
+capture = "rgaa_collecteur_domaine::PreuveRobots::fichiers"
+automatisation = "automatique"
+
+[[controles]]
+id = "ia.robots.meta-webindexer"
+robot = "meta-webindexer"
+editeur = "Meta"
+usage = "recherche"
+source = "https://developers.facebook.com/docs/sharing/webmasters/web-crawlers/"
+consulte_le = "2026-12-07"
+capture = "rgaa_collecteur_domaine::PreuveRobots::fichiers"
+automatisation = "automatique"
+
+[[controles]]
+id = "ia.robots.meta-externalfetcher"
+robot = "meta-externalfetcher"
+editeur = "Meta"
+usage = "demande_utilisateur"
+source = "https://developers.facebook.com/docs/sharing/webmasters/web-crawlers/"
+consulte_le = "2026-12-07"
+capture = "rgaa_collecteur_domaine::PreuveRobots::fichiers"
+automatisation = "automatique"
+reserve = "Meta : visite demandée par un utilisateur, ce robot peut passer outre robots.txt"
+
+[[controles]]
+id = "ia.robots.amazonbot"
+robot = "Amazonbot"
+editeur = "Amazon"
+usage = "entrainement"
+source = "https://developer.amazon.com/amazonbot"
+consulte_le = "2026-12-07"
+capture = "rgaa_collecteur_domaine::PreuveRobots::fichiers"
+automatisation = "automatique"
+
+[[controles]]
+id = "ia.robots.mistralai-training"
+robot = "MistralAI-Training"
+editeur = "Mistral AI"
+usage = "entrainement"
+source = "https://docs.mistral.ai/robots"
+consulte_le = "2026-12-07"
+capture = "rgaa_collecteur_domaine::PreuveRobots::fichiers"
+automatisation = "automatique"
+
+[[controles]]
+id = "ia.robots.mistralai-index"
+robot = "MistralAI-Index"
+editeur = "Mistral AI"
+usage = "recherche"
+source = "https://docs.mistral.ai/robots"
+consulte_le = "2026-12-07"
+capture = "rgaa_collecteur_domaine::PreuveRobots::fichiers"
+automatisation = "automatique"
+
+[[controles]]
+id = "ia.robots.mistralai-user"
+robot = "MistralAI-User"
+editeur = "Mistral AI"
+usage = "demande_utilisateur"
+source = "https://docs.mistral.ai/robots"
+consulte_le = "2026-12-07"
+capture = "rgaa_collecteur_domaine::PreuveRobots::fichiers"
+automatisation = "automatique"

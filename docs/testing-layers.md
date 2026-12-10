@@ -131,7 +131,7 @@ avertissement : vérifier `obscura --version` d'abord.
 
 ```bash
 cd rgaa-rs
-RUN_E2E=1 RGAA_E2E_REQUIRED=1 cargo nextest run -p rgaa-obscura -E 'binary(/^criterion_.+_coverage$/) + binary(=network_capture)'
+RUN_E2E=1 RGAA_E2E_REQUIRED=1 cargo nextest run -p rgaa-obscura -p rgaa-audit-traceurs -E 'binary(/^criterion_.+_coverage$/) + binary(=network_capture) + binary(=consentement_e2e)'
 ```
 
 Sans `RUN_E2E=1`, chaque test sort en tête et l'affiche sur stderr. Les deux

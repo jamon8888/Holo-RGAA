@@ -1,0 +1,129 @@
+//! Plan de recherche, états et estimation (F-AR-1, décisions D7/D11).
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+/// États d'un plan de recherche. L'approbation n'est **pas** une transition
+/// accessible au moteur : elle est posée par un relecteur hors du client agent
+/// (R10, F-CTL-3/#573).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EtatPlan {
+    Draft,
+    Estimated,
+    PendingApproval,
+    Approved,
+    Running,
+    Completed,
+    PartiallyCompleted,
+    Refused,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum ErreurTransition {
+    #[error("transition interdite : {0:?} -> {1:?}")]
+    Interdite(EtatPlan, EtatPlan),
+}
+
+impl EtatPlan {
+    /// Avance d'un état. Refuse toute transition d'approbation : un agent ne
+    /// peut jamais faire passer `PendingApproval` à `Approved` (D7).
+    ///
+    /// # Errors
+    /// [`ErreurTransition::Interdite`] si la transition n'est pas autorisée.
+    pub fn avancer(self, suivant: Self) -> Result<(), ErreurTransition> {
+        let autorise = matches!(
+            (self, suivant),
+            (Self::Draft, Self::Estimated)
+                | (Self::Estimated, Self::PendingApproval)
+                | (Self::Approved, Self::Running)
+                | (Self::Running, Self::Completed)
+                | (Self::Running, Self::PartiallyCompleted)
+                | (Self::Running, Self::Cancelled)
+                | (Self::PendingApproval, Self::Refused)
+                | (Self::PendingApproval, Self::Cancelled)
+        );
+        if autorise {
+            Ok(())
+        } else {
+            Err(ErreurTransition::Interdite(self, suivant))
+        }
+    }
+}
+
+/// plan de recherche proposé à partir d'un compte client.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PlanRecherche {
+    pub id: String,
+    pub compte: String,
+    pub description: String,
+    pub marche: String,
+    pub langue: String,
+    /// Concurrents déclarés par l'agence, jamais découverts activement (R12, D3).
+    pub concurrents: Vec<String>,
+    /// Axes proposés par le modèle, vérifiables et éditables avant estimation.
+    pub seeds: Vec<String>,
+    pub etat: EtatPlan,
+}
+
+/// Estimation affichée avant l'engagement. Le prix par page vient de la
+/// configuration de l'instance : le moteur n'invente aucun montant (R9).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Estimation {
+    pub pages: u32,
+    pub requetes: u32,
+    pub appels_gsc: u32,
+    pub cout_estime: f64,
+}
+
+/// Calcule l'estimation de façon déterministe (D1 : pas de montant avant
+/// F-EVAL-3 ; le tarif est un paramètre, pas une constante du code).
+#[must_use]
+pub fn estimer(pages: u32, requetes: u32, cout_par_page: f64, lignes_par_appel: u32) -> Estimation {
+    let par_appel = lignes_par_appel.max(1);
+    let appels_gsc = requetes.div_ceil(par_appel);
+    let cout_estime = (f64::from(pages) * cout_par_page * 100.0).round() / 100.0;
+    Estimation {
+        pages,
+        requetes,
+        appels_gsc,
+        cout_estime,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn approbation_jamais_a_la_portee_d_un_agent() {
+        assert!(EtatPlan::Draft.avancer(EtatPlan::Estimated).is_ok());
+        assert!(EtatPlan::Estimated
+            .avancer(EtatPlan::PendingApproval)
+            .is_ok());
+        assert!(matches!(
+            EtatPlan::PendingApproval.avancer(EtatPlan::Approved),
+            Err(ErreurTransition::Interdite(
+                EtatPlan::PendingApproval,
+                EtatPlan::Approved
+            ))
+        ));
+        // Une fois approuvé par un humain, le moteur peut lancer le run.
+        assert!(EtatPlan::Approved.avancer(EtatPlan::Running).is_ok());
+        assert!(EtatPlan::Running
+            .avancer(EtatPlan::PartiallyCompleted)
+            .is_ok());
+        assert!(EtatPlan::Completed.avancer(EtatPlan::Running).is_err());
+    }
+
+    #[test]
+    fn estimation_bornee_et_deterministe() {
+        let e = estimer(10, 60_000, 0.13, 25_000);
+        assert_eq!(e.appels_gsc, 3);
+        assert_eq!(e.cout_estime, 1.3);
+        assert_eq!(e, estimer(10, 60_000, 0.13, 25_000));
+        assert_eq!(estimer(0, 0, 0.13, 25_000).appels_gsc, 0);
+    }
+}

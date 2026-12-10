@@ -26,10 +26,15 @@ for i in "${!plugins[@]}"; do
   fi
 done
 compte="$ROOT/rgaa-compte"
-for path in .claude-plugin/plugin.json .mcp.json commands/brief.md skills/brief/SKILL.md skills/onboarding/SKILL.md skills/cartographie/SKILL.md skills/strategie/SKILL.md skills/commercial/SKILL.md skills/veille/SKILL.md agents/onboarding.md agents/cartographie.md agents/stratege.md agents/commercial.md agents/veille.md; do
+for path in .claude-plugin/plugin.json commands/brief.md skills/brief/SKILL.md skills/onboarding/SKILL.md skills/cartographie/SKILL.md skills/strategie/SKILL.md skills/commercial/SKILL.md skills/veille/SKILL.md agents/onboarding.md agents/cartographie.md agents/stratege.md agents/commercial.md agents/veille.md; do
   test -f "$compte/$path"
 done
-jq -e '.mcpServers["rgaa-mcp"].args == ["--groups", "compte"]' "$compte/.mcp.json" >/dev/null
+# compte réutilise le serveur MCP de rgaa-accessibility (ADR 0005) : pas de second .mcp.json.
+if test -e "$compte/.mcp.json"; then
+  echo "rgaa-compte must not declare its own MCP server" >&2
+  exit 1
+fi
+jq -e '.dependencies == ["rgaa-accessibility"]' "$compte/.claude-plugin/plugin.json" >/dev/null
 if grep -rniE '€|euros?|prix|montant|regle[_ -]?id|opportunit' "$compte/skills"; then
   echo "compte plugin contains business logic: rgaa-compte" >&2
   exit 1

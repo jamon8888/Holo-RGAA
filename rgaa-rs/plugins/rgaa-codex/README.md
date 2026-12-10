@@ -44,7 +44,7 @@ source de découverte du plugin.
 
 ## Outils MCP
 
-Le serveur enregistre actuellement ces 20 outils :
+Le serveur enregistre actuellement ces 21 outils :
 
 | Outil | Rôle |
 |---|---|
@@ -68,6 +68,7 @@ Le serveur enregistre actuellement ces 20 outils :
 | `compte_import` | Importe jusqu'à 1 000 comptes depuis une liste d'URLs ou un CSV à colonne `url` (`urls: Option<Vec<String>>`, `csv: Option<String>` ; un seul des deux). |
 | `compte_brief` | Produit un brief Markdown déterministe à partir du compte, des observations structurées et de références (`regle_id`, actif, preuves) évaluées depuis le catalogue de l’instance ; les champs offre, prix et validation fournis par l’appelant sont refusés (`CompteBriefInput -> String`). |
 | `compte_proposer_levier` | Dépose une proposition de levier (ajout, modification, retrait) en attente de revue humaine ; ne modifie jamais le registre publié (`CompteProposerLevierInput -> CompteProposerLevierResponse`). |
+| `compte_proposer_recherche` | Propose un plan Auto Research avec une estimation de coût déterministe et une période de 28 jours ; la proposition n’est pas persistée et nécessite l’approbation d’un relecteur humain. |
 
 Les outils Compte requièrent une instance configurée avec `RGAA_COMPTE_BASE_URL`
 et `RGAA_COMPTE_API_KEY`. Aucun outil ne crée de mandat ni ne met fin au suivi :

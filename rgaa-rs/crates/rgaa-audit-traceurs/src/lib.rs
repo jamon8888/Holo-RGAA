@@ -3,7 +3,9 @@
 //! Crate à part : un auditeur de domaine consomme la capture de `rgaa-obscura` sans la piloter,
 //! et embarque ses listes (CC BY-SA, voir `listes/`). Aucun appel réseau, aucun LLM.
 //!
-//! Le parcours accepter / refuser (F-MES-6) n'est pas couvert.
+//! Le parcours accepter / refuser (F-MES-6) vit dans [`consentement`].
+
+pub mod consentement;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;

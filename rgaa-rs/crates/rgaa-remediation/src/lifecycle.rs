@@ -94,6 +94,17 @@ impl FindingLifecycle {
     pub fn history(&self) -> &[LifecycleEntry] {
         &self.history
     }
+
+    /// Applies a proposed correction only after re-verifying its signed approval.
+    pub fn apply_approved(
+        &mut self,
+        proposal: &crate::PatchProposal,
+        key: &crate::ApprovalKey,
+        actor: &str,
+    ) -> Result<(), RemediationError> {
+        proposal.ensure_approved(key)?;
+        self.transition(FindingState::Applied, actor, "approved correction applied")
+    }
 }
 
 fn valid_transition(from: FindingState, to: FindingState) -> bool {

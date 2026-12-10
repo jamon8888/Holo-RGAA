@@ -120,6 +120,36 @@ async fn free_tier_lints_but_analyze_is_402_with_the_licence_error() {
 }
 
 #[tokio::test]
+async fn grouped_and_legacy_analyze_names_share_dispatch_and_license_checks() {
+    let addr = spawn(free_gate(), None).await;
+
+    for (id, name) in [(1, "a11y.analyze"), (2, "analyze")] {
+        let response = post(addr, &call(id, name, json!({"url":"https://example.test"}))).await;
+        assert_eq!(response.status().as_u16(), 402, "tool name: {name}");
+        let body: Value = response.json().await.expect("json");
+        assert_eq!(body["error"]["data"]["code"], "feature_not_in_tier");
+        assert!(!body["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("unknown tool"));
+    }
+
+    let admitted = post(
+        addr,
+        &call(
+            3,
+            "a11y.lint_static",
+            json!({"sources":[{"path":"a.html","content":"<img src=x>"}]}),
+        ),
+    )
+    .await;
+    assert_eq!(admitted.status().as_u16(), 200);
+    assert_eq!(header(&admitted, "x-license-tier"), Some("free"));
+    assert_eq!(header(&admitted, "x-ratelimit-limit"), Some("10"));
+    assert_eq!(header(&admitted, "x-ratelimit-remaining"), Some("9"));
+}
+
+#[tokio::test]
 async fn source_map_refusal_names_tool_and_feature_over_http() {
     let addr = spawn(free_gate(), None).await;
     let refused = post(

@@ -254,5 +254,5 @@ fn rendu_cite_l_offre_validee_meme_avec_un_identifiant_en_double() {
         .unwrap()
         .to_markdown();
     assert!(rendu.contains("Offre : Offre fictive"), "{rendu}");
-    assert!(!rendu.contains("Brouillon"), "{rendu}");
+    assert!(rendu.contains("Brouillon rédigé avec un modèle"), "{rendu}");
 }

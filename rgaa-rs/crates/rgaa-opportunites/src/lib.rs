@@ -1,6 +1,7 @@
 //! Règles déterministes reliant des constats prouvés aux offres validées.
 
 pub mod cycle;
+pub mod forfait;
 
 use std::{cmp::Reverse, collections::HashSet};
 

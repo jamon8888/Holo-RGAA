@@ -638,6 +638,7 @@ mod tests {
             .expect("pdftotext requis pour vérifier l'ordre de lecture du PDF");
         assert!(extracted.status.success(), "pdftotext a échoué");
         let extracted = String::from_utf8_lossy(&extracted.stdout);
+        let extracted = extracted.split_whitespace().collect::<Vec<_>>().join(" ");
         let report = extracted.find("RGAA Audit Report").expect("titre extrait");
         let summary = extracted
             .find("Conformité vérifiée")

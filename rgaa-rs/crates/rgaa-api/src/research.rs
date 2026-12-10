@@ -18,6 +18,17 @@ use uuid::Uuid;
 
 use crate::{routes::AuthContext, AppState};
 
+/// Colonnes lues, alignées sur `016_research.sql` : `requetes` est exposée
+/// sous `requetes_ciblees` et `estimation_cout` (NUMERIC) en `float8`, que
+/// sqlx décode en `f64` (un NUMERIC brut est refusé).
+macro_rules! colonnes {
+    () => {
+        "id, compte_id, statut, description, marche, langue, concurrents, seeds, \
+         pages_cibles, requetes AS requetes_ciblees, \
+         estimation_cout::float8 AS estimation_cout, created_at"
+    };
+}
+
 const MAX_DESCRIPTION_CHARS: usize = 4_096;
 const MAX_CONCURRENTS: usize = 50;
 const MAX_SEEDS: usize = 200;
@@ -128,17 +139,17 @@ pub async fn create_plan(
     let cout = cout_par_page().map_err(|message| (StatusCode::PRECONDITION_FAILED, message))?;
     let estimation = estimation(demande.pages, cout);
 
-    let plan: ResearchPlan = sqlx::query_as::<_, ResearchPlan>(
+    let plan: ResearchPlan = sqlx::query_as::<_, ResearchPlan>(concat!(
         "INSERT INTO research_plans
             (org_id, compte_id, statut, description, marche, langue,
-             concurrents, seeds, pages_ciblees, requetes_ciblees, estimation_cout)
+             concurrents, seeds, pages_cibles, requetes, estimation_cout)
          SELECT $1, c.id, 'pending_approval', $3, $4, $5, $6, $7, $8, $9, $10
          FROM comptes_clients c
          WHERE c.org_id = $1 AND c.id = $2
-         RETURNING id, compte_id, statut, description, marche, langue,
-                   concurrents, seeds, pages_ciblees, requetes_ciblees,
-                   estimation_cout, created_at",
-    )
+         RETURNING ",
+        colonnes!(),
+        ""
+    ))
     .bind(auth.org_id)
     .bind(demande.compte_id)
     .bind(demande.description.trim())
@@ -168,13 +179,13 @@ pub async fn get_plan(
     Extension(auth): Extension<AuthContext>,
     Path(plan_id): Path<Uuid>,
 ) -> Result<Json<ResearchPlan>, (StatusCode, String)> {
-    let plan: ResearchPlan = sqlx::query_as::<_, ResearchPlan>(
-        "SELECT id, compte_id, statut, description, marche, langue,
-                concurrents, seeds, pages_ciblees, requetes_ciblees,
-                estimation_cout, created_at
+    let plan: ResearchPlan = sqlx::query_as::<_, ResearchPlan>(concat!(
+        "SELECT ",
+        colonnes!(),
+        "
          FROM research_plans
-         WHERE org_id = $1 AND id = $2",
-    )
+         WHERE org_id = $1 AND id = $2"
+    ))
     .bind(auth.org_id)
     .bind(plan_id)
     .fetch_optional(state.storage.pool())
@@ -204,15 +215,15 @@ pub async fn list_plans(
     let decalage = params.offset.unwrap_or(0).max(0);
     let plans = match params.compte_id {
         Some(compte_id) => {
-            sqlx::query_as::<_, ResearchPlan>(
-                "SELECT id, compte_id, statut, description, marche, langue,
-                        concurrents, seeds, pages_ciblees, requetes_ciblees,
-                        estimation_cout, created_at
+            sqlx::query_as::<_, ResearchPlan>(concat!(
+                "SELECT ",
+                colonnes!(),
+                "
                  FROM research_plans
                  WHERE org_id = $1 AND compte_id = $2
                  ORDER BY created_at DESC
-                 LIMIT $3 OFFSET $4",
-            )
+                 LIMIT $3 OFFSET $4"
+            ))
             .bind(auth.org_id)
             .bind(compte_id)
             .bind(limite)
@@ -221,15 +232,15 @@ pub async fn list_plans(
             .await
         }
         None => {
-            sqlx::query_as::<_, ResearchPlan>(
-                "SELECT id, compte_id, statut, description, marche, langue,
-                        concurrents, seeds, pages_ciblees, requetes_ciblees,
-                        estimation_cout, created_at
+            sqlx::query_as::<_, ResearchPlan>(concat!(
+                "SELECT ",
+                colonnes!(),
+                "
                  FROM research_plans
                  WHERE org_id = $1
                  ORDER BY created_at DESC
-                 LIMIT $2 OFFSET $3",
-            )
+                 LIMIT $2 OFFSET $3"
+            ))
             .bind(auth.org_id)
             .bind(limite)
             .bind(decalage)
@@ -248,4 +259,42 @@ pub fn research_router() -> Router<AppState> {
     Router::new()
         .route("/v1/research/plans", post(create_plan).get(list_plans))
         .route("/v1/research/plans/:id", get(get_plan))
+}
+
+#[cfg(test)]
+mod tests {
+    const MIGRATION: &str = include_str!("../../rgaa-storage/migrations/016_research.sql");
+
+    /// Sans base de données dans la CI unitaire, on vérifie au moins que chaque
+    /// colonne lue ou écrite existe dans la migration `research_plans`.
+    #[test]
+    fn colonnes_sql_existent_dans_la_migration() {
+        let table = MIGRATION
+            .split("CREATE TABLE research_plans")
+            .nth(1)
+            .and_then(|reste| reste.split(");").next())
+            .expect("table research_plans");
+        let lues = colonnes!().replace('\\', "");
+        let ecrites = "org_id compte_id statut description marche langue concurrents seeds pages_cibles requetes estimation_cout";
+        let noms = lues
+            .split(',')
+            .map(|c| {
+                c.split_whitespace()
+                    .next()
+                    .unwrap_or_default()
+                    .split("::")
+                    .next()
+                    .unwrap_or_default()
+            })
+            .chain(ecrites.split_whitespace());
+        for nom in noms {
+            assert!(
+                table
+                    .lines()
+                    .any(|l| l.trim_start().starts_with(&format!("{nom} "))),
+                "colonne {nom} absente de research_plans"
+            );
+        }
+        assert!(colonnes!().contains("estimation_cout::float8"));
+    }
 }

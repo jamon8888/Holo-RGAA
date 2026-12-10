@@ -130,10 +130,6 @@ pub fn regles_par_defaut(
     let levier_c = esc(cannibalisation.1);
     let offre_g = esc(gap.0);
     let levier_g = esc(gap.1);
-    // Variables used in format! below; false positive unused warning.
-    let _ = (
-        &offre_s, &levier_s, &offre_c, &levier_c, &offre_g, &levier_g,
-    );
     format!(
         "schema_version = 1\n\
          \n[[regles]]\n\
@@ -234,6 +230,5 @@ mod tests {
         let regles = rgaa_opportunites::depuis_toml(&toml).unwrap();
         assert_eq!(regles.regles.len(), 3);
         assert_eq!(regles.regles[0].offre_id, "offre\"x\"\\y");
-        assert_eq!(regles.regles[0].levier_id, "levier\nz");
-    }
+        assert_eq!(regles.regles[0].levier_id, "levier\nz");    }
 }

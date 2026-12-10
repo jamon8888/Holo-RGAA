@@ -123,6 +123,45 @@ pub struct CompteProposerLevierResponse {
     pub diff: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CompteClientInput {
+    pub compte_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AuditerCompteClientInput {
+    pub compte_id: String,
+    #[serde(default)]
+    pub groupes: Vec<String>,
+}
+
+pub(crate) async fn compte_client_read(
+    input: CompteClientInput,
+    suffix: &str,
+) -> Result<serde_json::Value, McpFailure> {
+    validate_account_id(&input.compte_id)?;
+    compte_request(
+        reqwest::Method::GET,
+        &format!("/v1/comptes/{}/{}", input.compte_id, suffix),
+        None,
+    )
+    .await
+}
+
+pub(crate) async fn auditer_compte_client(
+    input: AuditerCompteClientInput,
+) -> Result<serde_json::Value, McpFailure> {
+    validate_account_id(&input.compte_id)?;
+    compte_request(
+        reqwest::Method::POST,
+        &format!("/v1/comptes/{}/audit", input.compte_id),
+        Some(serde_json::json!({ "groupes": input.groupes })),
+    )
+    .await
+}
+
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CompteDemanderValidationInput {

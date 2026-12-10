@@ -6,3 +6,11 @@ capture = "rgaa_obscura::ObscuraBridge::capture_network_with_cookies"
 automatisation = "automatique"
 # Aucun seuil chiffré : une seule requête vers un domaine listé donne un constat.
 seuils = []
+
+[[controles]]
+id = "traceurs.consentement"
+source = "PRD Holo Compte F-MES-6 (passif au sens de R12) ; sélecteurs des bannières : cmp.toml"
+capture = "rgaa_obscura::ObscuraBridge::capture_network_around_action"
+# Automatique quand une bannière de cmp.toml est reconnue ; sinon « à revoir » (assisté), sans clic.
+automatisation = "assisté"
+seuils = []

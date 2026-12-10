@@ -10,6 +10,7 @@ mod rendu;
 use chrono::NaiveDate;
 use indexmap::{IndexMap, IndexSet};
 use rgaa_catalogue::{citable_offers, Catalogue, FourchettePrix};
+use rgaa_commercial::controle::empreinte_valide;
 use rgaa_core::CriterionStatus;
 use rgaa_leviers::{usable_levers, Registre};
 use serde::Deserialize;
@@ -133,13 +134,6 @@ pub enum ErreurPlan {
     OffreNonCitable(String),
     #[error("domaine déclaré deux fois : {0:?}")]
     DomaineDuplique(Domaine),
-}
-
-/// Empreinte au format des preuves du dépôt.
-fn empreinte_valide(empreinte: &str) -> bool {
-    empreinte
-        .strip_prefix("sha256:")
-        .is_some_and(|reste| !reste.is_empty())
 }
 
 pub struct PlanCompte;

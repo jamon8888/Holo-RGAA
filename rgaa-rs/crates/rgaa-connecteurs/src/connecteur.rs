@@ -2,10 +2,18 @@
 //! de jeton : il dit quoi appeler et quoi lire dans la réponse.
 
 use crate::Erreur;
-use chrono::NaiveDate;
+use chrono::{Duration, NaiveDate};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use url::Url;
+
+/// Bornes de l'API Search Analytics (sources primaires Google, 2026-12-08).
+pub const LIGNES_PAR_PAGE_MAX: u32 = 25_000;
+pub const LIGNES_PAR_JOUR_MAX: u32 = 50_000;
+/// Les données finalisées ne sont disponibles qu'après 2-3 jours (D14).
+pub const DECALAGE_FRAICHEUR_JOURS: i64 = 3;
+pub const JOURS_BASELINE: i64 = 90;
+pub const JOURS_COURANT: i64 = 28;
 
 pub trait Connecteur {
     /// L'identifiant dans le catalogue.
@@ -34,6 +42,27 @@ impl Periode {
         }
         Ok(())
     }
+
+    /// Période courante de [`JOURS_COURANT`] jours, terminée à `aujourdhui - 3`
+    /// pour ne jamais consommer de données « fresh » instables (décision D14).
+    #[must_use]
+    pub fn courante(aujourdhui: NaiveDate) -> Self {
+        let fin = aujourdhui - Duration::days(DECALAGE_FRAICHEUR_JOURS);
+        Self {
+            debut: fin - Duration::days(JOURS_COURANT - 1),
+            fin,
+        }
+    }
+
+    /// Baseline de [`JOURS_BASELINE`] jours, avec la même borne de fraîcheur.
+    #[must_use]
+    pub fn baseline(aujourdhui: NaiveDate) -> Self {
+        let fin = aujourdhui - Duration::days(DECALAGE_FRAICHEUR_JOURS);
+        Self {
+            debut: fin - Duration::days(JOURS_BASELINE - 1),
+            fin,
+        }
+    }
 }
 
 fn sous(api: &Url, segments: &[&str]) -> Result<Url, Erreur> {
@@ -48,16 +77,58 @@ fn sous(api: &Url, segments: &[&str]) -> Result<Url, Erreur> {
 /// Performances de recherche d'une propriété Search Console.
 pub struct SearchConsole;
 
+#[derive(Debug, Clone)]
 pub struct DemandeRecherche {
     /// `https://www.example.com/` ou `sc-domain:example.com`.
     pub propriete: String,
     pub periode: Periode,
     /// Par exemple `query`, `page`, `country`.
     pub dimensions: Vec<String>,
+    /// Lignes par page, 1 à [`LIGNES_PAR_PAGE_MAX`] (25 000).
+    pub row_limit: u32,
+    /// Décalage initial, en lignes (0 par défaut).
+    pub start_row: u32,
+    /// Borne de sécurité : nombre maximal de lignes récupérées (50 000 par
+    /// jour et par type de recherche côté Google).
+    pub max_lignes: u32,
 }
 
-/// Au plus 1 000 lignes (défaut de l'API), les plus cliquées d'abord.
-// shortcut: pas de pagination (`startRow`), à ajouter si un rapport la demande.
+impl DemandeRecherche {
+    /// Construit une demande avec les réglages par défaut de l'API.
+    #[must_use]
+    pub fn new(propriete: impl Into<String>, periode: Periode, dimensions: Vec<String>) -> Self {
+        Self {
+            propriete: propriete.into(),
+            periode,
+            dimensions,
+            row_limit: LIGNES_PAR_PAGE_MAX,
+            start_row: 0,
+            max_lignes: LIGNES_PAR_JOUR_MAX,
+        }
+    }
+
+    /// Même demande, décalée de `start_row` lignes.
+    #[must_use]
+    pub fn page(&self, start_row: u32) -> Self {
+        Self {
+            start_row,
+            ..self.clone()
+        }
+    }
+
+    fn verifier(&self) -> Result<(), Erreur> {
+        self.periode.verifier()?;
+        if self.row_limit == 0 || self.row_limit > LIGNES_PAR_PAGE_MAX {
+            return Err(Erreur::Demande("rowLimit hors de 1..=25000"));
+        }
+        if self.max_lignes == 0 || self.max_lignes > LIGNES_PAR_JOUR_MAX {
+            return Err(Erreur::Demande("limite de lignes hors de 1..=50000"));
+        }
+        Ok(())
+    }
+}
+
+/// Une page de réponse de l'API, au plus [`LIGNES_PAR_PAGE_MAX`] lignes.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct RapportRecherche {
     /// Vide quand la propriété n'a pas de donnée sur la période.
@@ -65,7 +136,20 @@ pub struct RapportRecherche {
     pub lignes: Vec<LigneRecherche>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+/// Export complet, assemblé page par page et porteur de sa propre preuve.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RapportRechercheComplet {
+    #[serde(default, alias = "rows")]
+    pub lignes: Vec<LigneRecherche>,
+    /// SHA-256 hexadécimal de la concaténation des lignes renvoyées par l'API.
+    pub preuve_sha256: String,
+    pub nombre_lignes: usize,
+    pub nombre_appels: usize,
+    /// Vrai si la borne de sécurité ou le plafond API a été atteint.
+    pub tronque: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LigneRecherche {
     #[serde(default, alias = "keys")]
     pub cles: Vec<String>,
@@ -81,7 +165,7 @@ impl Connecteur for SearchConsole {
     type Rapport = RapportRecherche;
 
     fn appel(api: &Url, demande: &DemandeRecherche) -> Result<(Url, Value), Erreur> {
-        demande.periode.verifier()?;
+        demande.verifier()?;
         let propriete = demande.propriete.as_str();
         if !["https://", "http://", "sc-domain:"]
             .iter()
@@ -95,6 +179,8 @@ impl Connecteur for SearchConsole {
                 "startDate": demande.periode.debut,
                 "endDate": demande.periode.fin,
                 "dimensions": demande.dimensions,
+                "rowLimit": demande.row_limit,
+                "startRow": demande.start_row,
             }),
         ))
     }

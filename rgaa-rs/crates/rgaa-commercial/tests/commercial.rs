@@ -172,7 +172,18 @@ fn rendu_deterministe_et_sans_prix_absent_du_catalogue() {
 }
 
 #[test]
-fn une_proposition_sans_opportunité_ne_laisse_pas_passer_un_prix_du_modèle() {
+fn une_offre_sans_prix_reste_soumise_au_controle_de_citabilite() {
+    let mut hors_catalogue = opportunite(100);
+    hors_catalogue.offre.id = "offre-inconnue".into();
+    hors_catalogue.prix = None;
+    assert_eq!(
+        preparer(&[hors_catalogue], &redaction()).expect_err("offre non citable"),
+        [Blocage::OffreNonCitable("offre-inconnue".into())]
+    );
+}
+
+#[test]
+fn une_proposition_sans_opportunite_ne_laisse_pas_passer_un_prix_du_modele() {
     let mut avec_prix = redaction();
     avec_prix.introduction = "Notre tarif est de 999 EUR.".into();
     assert_eq!(

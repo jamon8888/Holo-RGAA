@@ -164,9 +164,10 @@ impl Commercial {
                 texte,
                 preuves: opportunite.preuves.clone(),
                 levier_id: Some(opportunite.levier_id.clone()),
-                offre: opportunite.prix.as_ref().map(|prix| OffreCitee {
+                // L'offre est toujours citée : sans prix, elle doit rester citable.
+                offre: Some(OffreCitee {
                     id: opportunite.offre.id.clone(),
-                    prix: Some(prix.clone()),
+                    prix: opportunite.prix.clone(),
                 }),
             });
             lignes_proposition.push(LigneProposition {

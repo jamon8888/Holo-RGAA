@@ -9,7 +9,7 @@ use rgaa_core::{ReviewDecision, ReviewSigningKey, ReviewTarget};
 use rgaa_remediation::deliverable_hash;
 use thiserror::Error;
 
-use crate::controle::SortieControlee;
+use crate::controle::{contient_prix, Blocage, SortieControlee};
 
 /// Texte rédigé par le modèle pour l'e-mail ; aucun état ni décision.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,32 +30,50 @@ pub struct BrouillonEmail {
 
 impl BrouillonEmail {
     /// Construit le brouillon depuis une sortie contrôlée : une sortie bloquée
-    /// n'a pas de forme rendable et ne peut donc pas être jointe.
-    #[must_use]
+    /// n'a pas de forme rendable et ne peut donc pas être jointe. L'objet et le
+    /// corps rédigés par le modèle ne peuvent pas porter de prix (ADR 0004).
+    ///
+    /// # Errors
+    ///
+    /// `Blocage::PrixHorsCatalogue` si l'objet ou le corps contient un prix.
+    #[must_use = "un brouillon bloqué ne peut pas être soumis à approbation"]
     pub fn rediger(
         sortie: &SortieControlee,
         redaction: &RedactionEmail,
         destinataire: &str,
         piece_jointe_id: &str,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, Blocage> {
+        if contient_prix(&redaction.objet) || contient_prix(&redaction.corps) {
+            return Err(Blocage::PrixHorsCatalogue(piece_jointe_id.to_owned()));
+        }
+        Ok(Self {
             destinataire: destinataire.to_owned(),
             objet: redaction.objet.clone(),
             corps: redaction.corps.clone(),
             piece_jointe_id: piece_jointe_id.to_owned(),
             piece_jointe: sortie.to_markdown(),
-        }
+        })
     }
 
     /// Octets exacts couverts par l'approbation : l'objet, le corps et la pièce
     /// jointe. Un changement d'un seul octet change l'empreinte.
     #[must_use]
     pub fn octets(&self) -> Vec<u8> {
-        format!(
-            "destinataire:{}\nobjet:{}\ncorps:{}\npiece_jointe_id:{}\npiece_jointe:\n{}\n",
-            self.destinataire, self.objet, self.corps, self.piece_jointe_id, self.piece_jointe
-        )
-        .into_bytes()
+        // Chaque champ est préfixé par sa longueur : un saut de ligne dans l'objet
+        // ou le corps ne peut pas déplacer la frontière entre deux champs.
+        let mut out = Vec::new();
+        for (nom, valeur) in [
+            ("destinataire", &self.destinataire),
+            ("objet", &self.objet),
+            ("corps", &self.corps),
+            ("piece_jointe_id", &self.piece_jointe_id),
+            ("piece_jointe", &self.piece_jointe),
+        ] {
+            out.extend_from_slice(format!("{nom}:{}:", valeur.len()).as_bytes());
+            out.extend_from_slice(valeur.as_bytes());
+            out.push(b'\n');
+        }
+        out
     }
 }
 

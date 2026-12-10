@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use chrono::{DateTime, NaiveDate, Utc};
 use rgaa_catalogue::{Catalogue, FourchettePrix, Offre, Validation};
 use rgaa_commercial::{
-    controle::{Affirmation, ControleurSortie, OffreCitee, Sortie},
+    controle::{Affirmation, Blocage, ControleurSortie, OffreCitee, Sortie},
     email::{envoyer_si_approuve, BrouillonEmail, ErreurEnvoi, RedactionEmail},
 };
 use rgaa_core::{CriterionStatus, ReviewDecision, ReviewEvent, ReviewSigningKey, ReviewTarget};
@@ -85,6 +85,7 @@ fn brouillon() -> BrouillonEmail {
         "client@example.test",
         "brief-fixture",
     )
+    .expect("brouillon sans prix")
 }
 
 fn decision(brouillon: &BrouillonEmail, key: &ReviewSigningKey) -> ReviewDecision {
@@ -153,4 +154,52 @@ fn le_brouillon_ne_peut_naitre_que_d_une_sortie_controlee() {
     assert!(brouillon.corps.contains("Veuillez trouver"));
     assert!(brouillon.octets().windows(9).any(|w| w == b"deliv.spf"));
     assert!(brouillon.octets().windows(7).any(|w| w == b"sha256:"));
+}
+
+#[test]
+fn deplacer_la_frontiere_objet_corps_change_les_octets() {
+    let mut a = brouillon();
+    a.objet = "A\ncorps:B".into();
+    a.corps = "C".into();
+    let mut b = brouillon();
+    b.objet = "A".into();
+    b.corps = "B\ncorps:C".into();
+    assert_ne!(a.octets(), b.octets());
+}
+
+#[test]
+fn un_prix_dans_l_objet_ou_le_corps_de_l_email_bloque_le_brouillon() {
+    let sortie = Sortie {
+        id: "brief-fixture".into(),
+        date: NaiveDate::from_ymd_opt(2026, 12, 9).expect("date fixture"),
+        affirmations: vec![Affirmation {
+            controle: "deliv.spf".into(),
+            texte: "État prouvé du domaine.".into(),
+            preuves: vec!["sha256:preuve".into()],
+            levier_id: None,
+            offre: None,
+        }],
+    };
+    let preuves = HashSet::from(["sha256:preuve".to_owned()]);
+    let controlee = ControleurSortie::controler(sortie, &preuves, &registre(), &catalogue())
+        .expect("sortie contrôlée");
+    for (objet, corps) in [
+        ("Offre à 999 €", "Ci-joint."),
+        ("Votre brief", "Tarif : 999 euros."),
+    ] {
+        let redaction = RedactionEmail {
+            objet: objet.into(),
+            corps: corps.into(),
+        };
+        assert_eq!(
+            BrouillonEmail::rediger(
+                &controlee,
+                &redaction,
+                "client@example.test",
+                "brief-fixture"
+            )
+            .expect_err("e-mail chiffré bloqué"),
+            Blocage::PrixHorsCatalogue("brief-fixture".into())
+        );
+    }
 }

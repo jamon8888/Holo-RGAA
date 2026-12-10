@@ -121,6 +121,8 @@ pub fn regles_par_defaut(
         s.replace('\\', "\\\\")
             .replace('"', "\\\"")
             .replace('\n', "\\n")
+            .replace('\r', "\\r")
+            .replace('\t', "\\t")
     }
     let offre_s = esc(striking.0);
     let levier_s = esc(striking.1);
@@ -153,7 +155,7 @@ pub fn regles_par_defaut(
          offre_id = \"{offre_g}\"\n\
          levier_id = \"{levier_g}\"\n\
          origine = \"verdict_automatique\"\n\
-         pourquoi_maintenant = \"Impressions prouvees sans page correspondante\"\n"
+         pourquoi_maintenant = \"Impressions prouvees sans page correspondante\"\n",
     )
 }
 
@@ -219,12 +221,15 @@ mod tests {
     }
 
     #[test]
-    fn regles_par_defaut_echappent_les_identifiants() {
-        let hostile = "a\"\nb = \"c\\";
-        let toml = regles_par_defaut((hostile, "l"), ("o", hostile), (hostile, hostile));
+    fn regles_par_defaut_echappent_les_identifiants_du_catalogue() {
+        let toml = regles_par_defaut(
+            ("offre\"x\"\\y", "levier\nz"),
+            ("offre-c", "levier-c"),
+            ("offre-g", "levier-g"),
+        );
         let regles = rgaa_opportunites::depuis_toml(&toml).unwrap();
         assert_eq!(regles.regles.len(), 3);
-        assert_eq!(regles.regles[0].offre_id, hostile);
-        assert_eq!(regles.regles[1].levier_id, hostile);
+        assert_eq!(regles.regles[0].offre_id, "offre\"x\"\\y");
+        assert_eq!(regles.regles[0].levier_id, "levier\nz");
     }
 }

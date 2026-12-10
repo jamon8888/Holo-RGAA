@@ -41,7 +41,9 @@ keyring = { version = "3", features = ["apple-native", "windows-native", "linux-
 rgaa-analysis = { path = "../rgaa-analysis", default-features = false }
 rgaa-brief = { path = "../rgaa-brief" }
 rgaa-catalogue = { path = "../rgaa-catalogue" }
+rgaa-connecteurs = { path = "../rgaa-connecteurs" }
 rgaa-leviers = { path = "../rgaa-leviers" }
+rgaa-research = { path = "../rgaa-research" }
 rgaa-opportunites = { path = "../rgaa-opportunites" }
 rgaa-plugins = { path = "../rgaa-plugins", default-features = false }
 rgaa-core = { path = "../rgaa-core" }

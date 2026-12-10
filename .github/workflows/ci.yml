@@ -152,11 +152,11 @@ jobs:
           # and it deserves the message, not a bare exit 1.
           # `explore` is dev-only (feature `dev-explore`, off by default) and
           # never appears in the published TypeScript types; ignore it here.
-          registered=$(grep -oE 'name = "[a-z_]+"' \
+          registered=$(grep -oE 'name = "[a-z0-9_.-]+"' \
               rgaa-rs/crates/rgaa-mcp/src/server.rs \
             | sed 's/name = "//; s/"//' | sort -u \
             | sed '/^explore$/d' || true)
-          declared=$(grep -oE '^  \| "[a-z_]+"' types/src/tools.d.ts \
+          declared=$(grep -oE '^  \| "[a-z0-9_.-]+"' types/src/tools.d.ts \
             | sed 's/^  | "//; s/"//' | sort -u || true)
           if [ -z "$registered" ] || [ -z "$declared" ]; then
             echo "::error::could not read one of the two tool lists (parser drift?)"
@@ -407,7 +407,7 @@ jobs:
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/rgaa
           RUSTC_WRAPPER: sccache
         run: |
-          cargo nextest run -p rgaa-api --run-ignored ignored-only \
+          cargo nextest run -p rgaa-api --test-threads 1 --run-ignored ignored-only \
             -E 'test(foreign_account_is_hidden_as_not_found) or test(imports_thirty_accounts_in_under_two_minutes) or test(active_account_routes_refuse_a_prospect_without_mandate)'
           cargo nextest run -p rgaa-storage --run-ignored ignored-only \
             -E 'test(org_isolation_stale_children_hash_and_cascade)'

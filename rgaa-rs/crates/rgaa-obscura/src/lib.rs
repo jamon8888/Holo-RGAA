@@ -515,7 +515,7 @@ impl ObscuraBridge {
     pub async fn capture_network_around_action(
         &self,
         url: &str,
-        host_is_public: Option<&dyn Fn(&str) -> bool>,
+        host_is_public: Option<&(dyn Fn(&str) -> bool + Sync)>,
         script: &str,
     ) -> Result<ActionCapture, String> {
         self.capture_page(url, host_is_public, Some(script)).await
@@ -524,7 +524,7 @@ impl ObscuraBridge {
     async fn capture_page(
         &self,
         url: &str,
-        host_is_public: Option<&dyn Fn(&str) -> bool>,
+        host_is_public: Option<&(dyn Fn(&str) -> bool + Sync)>,
         script: Option<&str>,
     ) -> Result<ActionCapture, String> {
         let Some(host_is_public) = host_is_public else {

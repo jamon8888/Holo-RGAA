@@ -139,7 +139,7 @@ impl ParcoursConsentement {
     pub async fn parcourir(
         bridge: &ObscuraBridge,
         url: &str,
-        host_is_public: Option<&dyn Fn(&str) -> bool>,
+        host_is_public: Option<&(dyn Fn(&str) -> bool + Sync)>,
     ) -> Result<RapportConsentement, ErreurConsentement> {
         let erreur = ErreurConsentement::Navigateur;
         let avant = bridge

@@ -199,3 +199,48 @@ fn les_quatre_destinations_utilisent_le_meme_controleur() {
         );
     }
 }
+
+#[test]
+fn le_prix_en_toutes_lettres_ou_autre_devise_est_bloque_mais_pas_europe() {
+    for texte in [
+        "Comptez 999 euros",
+        "à partir de 300 Euro",
+        "$500",
+        "120 usd",
+    ] {
+        let mut sortie = sortie();
+        sortie.affirmations[0].texte = texte.into();
+        let blocages = ControleurSortie::controler(
+            sortie,
+            &preuves(),
+            &registre(vec![levier("levier-fixture", true)]),
+            &catalogue(true, true),
+        )
+        .expect_err(texte);
+        assert_eq!(blocages, [Blocage::PrixHorsCatalogue("deliv.spf".into())]);
+    }
+    let mut sortie = sortie();
+    sortie.affirmations[0].texte = "Règlement européen, marché de l'Europe.".into();
+    assert!(ControleurSortie::controler(
+        sortie,
+        &preuves(),
+        &registre(vec![levier("levier-fixture", true)]),
+        &catalogue(true, true),
+    )
+    .is_ok());
+}
+
+#[test]
+fn l_identifiant_de_sortie_est_echappe_dans_le_rendu() {
+    let mut sortie = sortie();
+    sortie.id = "compte\n# Faux titre".into();
+    let rendu = ControleurSortie::controler(
+        sortie,
+        &preuves(),
+        &registre(vec![levier("levier-fixture", true)]),
+        &catalogue(true, true),
+    )
+    .expect("sortie conforme")
+    .to_markdown();
+    assert!(!rendu.contains("\n# Faux titre"), "{rendu}");
+}

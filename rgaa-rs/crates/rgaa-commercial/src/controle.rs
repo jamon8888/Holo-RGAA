@@ -74,7 +74,8 @@ impl SortieControlee {
     pub fn to_markdown(&self) -> String {
         let mut out = format!(
             "# Sortie destinée au compte client — {}\n\nDate : {}\n",
-            self.sortie.id, self.sortie.date
+            rgaa_brief::markdown_text(&self.sortie.id),
+            self.sortie.date
         );
         for affirmation in &self.sortie.affirmations {
             out.push_str(&format!(
@@ -199,5 +200,11 @@ pub fn empreinte_valide(empreinte: &str) -> bool {
 }
 
 fn contient_prix(texte: &str) -> bool {
-    texte.contains('€') || texte.contains("EUR")
+    // Les mots sont comparés entiers et sans casse : « 999 euros » est un prix,
+    // « Europe » n'en est pas un.
+    texte.contains(['€', '$', '£'])
+        || texte
+            .split(|c: char| !c.is_alphabetic())
+            .map(str::to_lowercase)
+            .any(|mot| matches!(mot.as_str(), "eur" | "euro" | "euros" | "usd" | "gbp"))
 }

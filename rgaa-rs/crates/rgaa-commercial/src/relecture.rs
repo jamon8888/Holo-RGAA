@@ -65,7 +65,7 @@ impl DemandeValidation {
     pub fn to_markdown(&self) -> String {
         let mut out = format!(
             "# Demande de validation — {}\n\n{}\n## Remarques de formulation\n",
-            self.sortie.sortie().id,
+            md(&self.sortie.sortie().id),
             self.sortie.to_markdown()
         );
         if self.remarques.is_empty() {

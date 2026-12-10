@@ -68,6 +68,7 @@ pub async fn submit(
     if input.target_id.trim().is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let is_control = matches!(target, ReviewTarget::Control { .. });
     let account = auth.key_id.to_string();
     let decision = ReviewDecision {
         target,
@@ -75,7 +76,8 @@ pub async fn submit(
         evidence_digest: input.fingerprint.filter(|v| !v.trim().is_empty()),
         control_version: input.control_version.filter(|v| !v.trim().is_empty()),
         signature: None,
-        business_impact: input.impact,
+        // Documented as control-only; the page form always posts an impact.
+        business_impact: input.impact.filter(|_| is_control),
         carried_from: None,
         event: ReviewEvent {
             status: decision_status,

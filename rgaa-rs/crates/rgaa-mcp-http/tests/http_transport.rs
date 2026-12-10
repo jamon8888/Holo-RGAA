@@ -120,6 +120,7 @@ async fn tools_list_returns_every_registered_tool() {
             "compte_add_asset",
             "compte_brief",
             "compte_create",
+            "compte_demander_validation",
             "compte_get",
             "compte_import",
             "compte_list",

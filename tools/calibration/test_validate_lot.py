@@ -91,6 +91,14 @@ class LotJouet(unittest.TestCase):
         self.assertIn("j02", detail)
         self.assertIn("j03", detail)
 
+    def test_une_etiquette_hors_du_lot_est_signalee_sans_planter(self):
+        key = lot_jouet()
+        labels = etiquettes(key)
+        labels["zz"] = {"qid": "zz", "verdict": "pertinent", "comment": "motif zz"}
+        checks = validate_lot.check(key, labels)
+        self.assertEqual(noms(checks), {"couverture"})
+        self.assertIn("zz", [c for c in checks if c[0] == "couverture"][0][2])
+
     def test_kappa_et_ic95_entre_deux_etiqueteurs(self):
         key = lot_jouet()
         second = etiquettes(key, retournes=("j01", "j02"))

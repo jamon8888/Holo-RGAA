@@ -68,13 +68,17 @@ def check(key, labels=None, labels2=None):
     if labels is None:
         return checks
 
+    # Un `qid` hors de la clé (export d'un autre lot) ne doit ni planter ni compter.
+    inconnues = sorted(set(labels) - set(key))
+    labels = {q: l for q, l in labels.items() if q in key}
     H = {q: l for q, l in labels.items() if l.get("verdict") in VERDICTS}
     manquants = sorted(set(key) - set(labels))
     sans_verdict = sorted(q for q, l in labels.items() if l.get("verdict") not in VERDICTS)
-    checks.append(("couverture", not manquants and not sans_verdict,
+    checks.append(("couverture", not manquants and not sans_verdict and not inconnues,
                    f"{len(H)}/{n} cartes tranchées"
                    + (f" ; sans verdict : {', '.join(sans_verdict)}" if sans_verdict else "")
-                   + (f" ; absentes de l'export : {', '.join(manquants)}" if manquants else "")))
+                   + (f" ; absentes de l'export : {', '.join(manquants)}" if manquants else "")
+                   + (f" ; hors du lot : {', '.join(inconnues)}" if inconnues else "")))
 
     sans_justif = sorted(q for q, l in H.items()
                          if len((l.get("comment") or "").strip()) < MIN_JUSTIFICATION)

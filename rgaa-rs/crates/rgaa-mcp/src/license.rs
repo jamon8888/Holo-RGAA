@@ -55,6 +55,8 @@ pub fn tool_license(tool: &str) -> Option<ToolLicense> {
         "a11y.remediate" | "a11y.verify_fix" | "remediate" | "verify_fix" => Metered(Feature::Remediation, 1),
         "depot.source_map" | "source_map" => Metered(Feature::Remediation, 1),
         "a11y.get_audit_result" | "a11y.list_audits" | "get_audit_result" | "list_audits" => Access(Feature::FullAudit),
+        // Auto Research (D16) : the only Compte tool with a dedicated Feature.
+        "compte_proposer_recherche" => Metered(Feature::Research, 1),
         // MCP protocol discovery is always available. These names are not
         // ToolServer methods, but keeping them classified documents the
         // transport policy and prevents future dispatch code from metering
@@ -85,6 +87,7 @@ pub fn tool_license(tool: &str) -> Option<ToolLicense> {
         | "compte.auditer_compte_client"
         | "compte.opportunites_compte_client"
         | "compte.veille_ecarts"
+        | "compte_demander_validation"
         | "initialize"
         | "tools/list" => Exempt,
         // shortcut: unmetered today (its handler never calls `admit`); decide whether it

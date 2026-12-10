@@ -2,7 +2,7 @@ use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
 use std::collections::HashMap;
 use std::process::Stdio;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::net::TcpStream;
 use tokio::process::{Child, Command};
@@ -102,6 +102,22 @@ pub struct NetworkCapture {
     pub cookies: Option<Vec<CapturedCookie>>,
 }
 
+/// One page load observed before and after a single script-driven action.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ActionCapture {
+    /// Everything seen before the action; the whole load when no action happened.
+    pub avant: NetworkCapture,
+    /// Last non-null value returned by the script.
+    pub resultat: Option<serde_json::Value>,
+    /// New requests, and the cookie jar, after a script value carrying `"fait": true`.
+    pub apres: Option<NetworkCapture>,
+}
+
+/// How long a settled page is re-offered to the script (banners are often injected late).
+const ACTION_WAIT: Duration = Duration::from_secs(5);
+/// Minimum observation after the action, for requests it starts with a delay.
+const AFTER_ACTION_QUIET: Duration = Duration::from_secs(2);
+
 fn captured_cookies(result: &serde_json::Value) -> Option<Vec<CapturedCookie>> {
     let text = |cookie: &serde_json::Value, key: &str| cookie[key].as_str().map(str::to_owned);
     let mut cookies = result["cookies"]
@@ -138,8 +154,6 @@ use rgaa_rules::AxeMapper;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-const AXE_CORE_CDN: &str = "https://cdnjs.cloudflare.com/ajax/libs/axe-core/4.9.1/axe.min.js";
-
 /// Obscura 0.2.4 keeps `!important` inside `style.getPropertyValue()` and answers `""` to
 /// `getPropertyPriority()`, so axe's `avoid-inline-spacing` (10.12) could never fire.
 /// A conforming engine never puts `!important` in the value, so there the shim is inert.
@@ -153,8 +167,9 @@ const CSSOM_PRIORITY_SHIM: &str = r#"(() => {
   };
 })();"#;
 
-/// Cached axe-core source to avoid repeated CDN downloads
-static AXE_CORE_CACHE: OnceLock<String> = OnceLock::new();
+/// Embedded axe-core 4.9.1 source (minified) for offline audits and reproducibility.
+/// Previously fetched from CDN at runtime; now embedded at compile time.
+const EMBEDDED_AXE_CORE: &str = include_str!("../assets/axe-core-4.9.1.min.js");
 
 /// Pinned substrate version. Keep in sync with `OBSCURA_VERSION` in
 /// `install.sh` / `install.ps1` and the e2e gate in `ci.yml`.
@@ -489,17 +504,39 @@ impl ObscuraBridge {
         url: &str,
         host_is_public: Option<&(dyn Fn(&str) -> bool + Sync)>,
     ) -> Result<NetworkCapture, String> {
+        Ok(self.capture_page(url, host_is_public, None).await?.avant)
+    }
+
+    /// Same capture, split around one action. Once the page is quiet, `script` is evaluated until
+    /// it returns an object with `"fait": true` or [`ACTION_WAIT`] elapses.
+    // shortcut: a page that never goes quiet within 30 s never gets the script; offer it on a
+    // timer instead if real sites with heartbeat requests show up as "not acted".
+    pub async fn capture_network_around_action(
+        &self,
+        url: &str,
+        host_is_public: Option<&(dyn Fn(&str) -> bool + Sync)>,
+        script: &str,
+    ) -> Result<ActionCapture, String> {
+        self.capture_page(url, host_is_public, Some(script)).await
+    }
+
+    async fn capture_page(
+        &self,
+        url: &str,
+        host_is_public: Option<&(dyn Fn(&str) -> bool + Sync)>,
+        script: Option<&str>,
+    ) -> Result<ActionCapture, String> {
         let Some(host_is_public) = host_is_public else {
-            return Ok(NetworkCapture::default());
+            return Ok(ActionCapture::default());
         };
         let Some(page_host) = reqwest::Url::parse(url)
             .ok()
             .and_then(|url| url.host_str().map(str::to_owned))
         else {
-            return Ok(NetworkCapture::default());
+            return Ok(ActionCapture::default());
         };
         if !host_is_public(&page_host) {
-            return Ok(NetworkCapture::default());
+            return Ok(ActionCapture::default());
         }
         let ws_url = self.get_browser_ws_url().await?;
         let (mut ws, _) = connect_async(&ws_url).await.map_err(|e| e.to_string())?;
@@ -557,20 +594,54 @@ impl ObscuraBridge {
             let mut denied = std::collections::HashSet::new();
             let mut pending = std::collections::HashSet::new();
             let mut final_document_host = None;
-            let deadline = Instant::now() + Duration::from_secs(30);
+            let mut deadline = Instant::now() + Duration::from_secs(30);
             let mut deadline_reached = false;
             let mut loaded = false;
             let mut quiet_until = None;
+            // Pending (cookie jar, script) command ids, and the journal as it was when issued.
+            let mut evaluation = None;
+            let mut snapshot = (std::collections::HashSet::new(), None);
+            let mut jar_before = None;
+            let mut script_deadline = None;
+            let mut resultat = None;
+            let mut acted = false;
             loop {
                 if Instant::now() >= deadline {
                     deadline_reached = true;
                     break;
                 }
-                if loaded
+                if evaluation.is_none()
+                    && loaded
                     && pending.is_empty()
                     && quiet_until.is_some_and(|until| Instant::now() >= until)
                 {
-                    break;
+                    let Some(script) = script.filter(|_| !acted) else {
+                        break;
+                    };
+                    let now = Instant::now();
+                    if now >= *script_deadline.get_or_insert(now + ACTION_WAIT) {
+                        break;
+                    }
+                    // Both are issued without awaiting, so no network event is discarded.
+                    let jar_id = Self::cdp_issue(
+                        &mut ws,
+                        "Network.getAllCookies",
+                        serde_json::json!({}),
+                        Some(&session_id),
+                    )
+                    .await?;
+                    let script_id = Self::cdp_issue(
+                        &mut ws,
+                        "Runtime.evaluate",
+                        serde_json::json!({"expression":script,"returnByValue":true}),
+                        Some(&session_id),
+                    )
+                    .await?;
+                    evaluation = Some((jar_id, script_id));
+                    snapshot = (
+                        requests.keys().cloned().collect(),
+                        final_document_host.clone(),
+                    );
                 }
                 let wait = quiet_until
                     .map(|until| {
@@ -596,6 +667,29 @@ impl ObscuraBridge {
                         .map(str::to_owned);
                     continue;
                 }
+                if let Some((jar_id, script_id)) = evaluation {
+                    let id = message.get("id").and_then(|v| v.as_u64());
+                    if id == Some(jar_id) {
+                        jar_before = captured_cookies(&message["result"]);
+                        continue;
+                    }
+                    if id == Some(script_id) {
+                        evaluation = None;
+                        let value = &message["result"]["result"]["value"];
+                        if !value.is_null() {
+                            resultat = Some(value.clone());
+                        }
+                        acted = value["fait"] == serde_json::json!(true);
+                        let wait = if acted {
+                            deadline = Instant::now() + Duration::from_secs(30);
+                            AFTER_ACTION_QUIET
+                        } else {
+                            Duration::from_millis(500)
+                        };
+                        quiet_until = Some(Instant::now() + wait);
+                        continue;
+                    }
+                }
                 let method = message
                     .get("method")
                     .and_then(|v| v.as_str())
@@ -603,7 +697,8 @@ impl ObscuraBridge {
                 let params = &message["params"];
                 if method == "Page.loadEventFired" {
                     loaded = true;
-                    quiet_until = Some(Instant::now() + Duration::from_millis(500));
+                    quiet_until =
+                        quiet_until.max(Some(Instant::now() + Duration::from_millis(500)));
                     continue;
                 }
                 let Some(id) = params.get("requestId").and_then(|v| v.as_str()) else {
@@ -651,7 +746,8 @@ impl ObscuraBridge {
                                 response_headers: HashMap::new(),
                             });
                         pending.insert(id.to_owned());
-                        quiet_until = Some(Instant::now() + Duration::from_millis(500));
+                        quiet_until =
+                            quiet_until.max(Some(Instant::now() + Duration::from_millis(500)));
                     }
                     "Network.responseReceived" if !denied.contains(id) => {
                         let Some(response) = params.get("response") else {
@@ -711,7 +807,8 @@ impl ObscuraBridge {
                                 }
                             }
                         }
-                        quiet_until = Some(Instant::now() + Duration::from_millis(500));
+                        quiet_until =
+                            quiet_until.max(Some(Instant::now() + Duration::from_millis(500)));
                     }
                     "Network.loadingFinished" if !denied.contains(id) => {
                         if let Some(request) = requests.get_mut(id) {
@@ -719,11 +816,13 @@ impl ObscuraBridge {
                                 params.get("encodedDataLength").and_then(|v| v.as_u64());
                         }
                         pending.remove(id);
-                        quiet_until = Some(Instant::now() + Duration::from_millis(500));
+                        quiet_until =
+                            quiet_until.max(Some(Instant::now() + Duration::from_millis(500)));
                     }
                     "Network.loadingFailed" if !denied.contains(id) => {
                         pending.remove(id);
-                        quiet_until = Some(Instant::now() + Duration::from_millis(500))
+                        quiet_until =
+                            quiet_until.max(Some(Instant::now() + Duration::from_millis(500)))
                     }
                     _ => {}
                 }
@@ -755,8 +854,15 @@ impl ObscuraBridge {
                     );
                 }
             }
-            let document_host = final_document_host.as_deref().unwrap_or(&page_host);
-            for request in requests.values_mut() {
+            let (ids_before, host_before) = snapshot;
+            for (id, request) in requests.iter_mut() {
+                // A click may navigate elsewhere: earlier requests keep the earlier document.
+                let host = if acted && ids_before.contains(id) {
+                    &host_before
+                } else {
+                    &final_document_host
+                };
+                let document_host = host.as_deref().unwrap_or(&page_host);
                 request.third_party =
                     request_hosts.get(&request.id).map(String::as_str) != Some(document_host);
             }
@@ -773,7 +879,28 @@ impl ObscuraBridge {
             .await
             .ok()
             .and_then(|result| captured_cookies(&result));
-            Ok::<_, String>(NetworkCapture { requests, cookies })
+            let (avant, apres) = if acted {
+                let (before, after) = requests
+                    .into_iter()
+                    .partition(|request| ids_before.contains(&request.id));
+                (
+                    NetworkCapture {
+                        requests: before,
+                        cookies: jar_before,
+                    },
+                    Some(NetworkCapture {
+                        requests: after,
+                        cookies,
+                    }),
+                )
+            } else {
+                (NetworkCapture { requests, cookies }, None)
+            };
+            Ok::<_, String>(ActionCapture {
+                avant,
+                resultat,
+                apres,
+            })
         }
         .await;
         // Disposing the context closes its page and drops its cookie jar.
@@ -1041,28 +1168,7 @@ impl ObscuraBridge {
     ) -> Result<AnalyzePageResult, ObscuraError> {
         request.validate_supported()?;
         let started = Instant::now();
-        let axe_source = match timeout(
-            Duration::from_millis(request.config.timeout_ms),
-            self.fetch_axe_source(),
-        )
-        .await
-        {
-            Ok(Ok(source)) => source,
-            Ok(Err(error)) => {
-                return Ok(AnalyzePageResult::failed(
-                    &request.url,
-                    Self::classify_error(error),
-                    started.elapsed().as_millis() as u64,
-                ))
-            }
-            Err(_) => {
-                return Ok(AnalyzePageResult::failed(
-                    &request.url,
-                    ObscuraError::Timeout("timed out fetching axe-core".into()),
-                    started.elapsed().as_millis() as u64,
-                ))
-            }
-        };
+        let axe_source = self.fetch_axe_source();
         let mut attempt = 0;
         let (raw, evidence, igt, final_url) = loop {
             let result = timeout(
@@ -1915,20 +2021,10 @@ impl ObscuraBridge {
             .ok_or_else(|| "No webSocketDebuggerUrl in /json/version".to_string())
     }
 
-    /// Fetch the axe-core source once (used by single and batch runs)
-    async fn fetch_axe_source(&self) -> Result<String, String> {
-        if let Some(cached) = AXE_CORE_CACHE.get() {
-            return Ok(cached.clone());
-        }
-        let source = reqwest::get(AXE_CORE_CDN)
-            .await
-            .map_err(|e| format!("Failed to fetch axe-core: {e}"))?
-            .text()
-            .await
-            .map_err(|e| format!("Failed to read axe-core: {e}"))?;
-        let source = format!("{CSSOM_PRIORITY_SHIM}\n{source}");
-        AXE_CORE_CACHE.set(source.clone()).ok();
-        Ok(source)
+    /// Return the embedded axe-core source (with CSSOM priority shim prepended).
+    /// Embedded at compile time for offline audits and reproducibility.
+    fn fetch_axe_source(&self) -> String {
+        format!("{CSSOM_PRIORITY_SHIM}\n{EMBEDDED_AXE_CORE}")
     }
 
     /// Run axe-core against `url` using a pre-fetched axe-core source string.
@@ -2613,8 +2709,8 @@ impl ObscuraBridge {
             concurrency, "Running batch axe-core audit via CDP (pooled)"
         );
 
-        // Fetch axe-core once for the whole batch.
-        let axe_source = self.fetch_axe_source().await?;
+        // Fetch axe-core once for the whole batch (embedded, synchronous).
+        let axe_source = self.fetch_axe_source();
         let url_count = urls.len();
         let mut audits = futures_util::stream::iter(urls.into_iter().map(|url| {
             let axe = axe_source.clone();

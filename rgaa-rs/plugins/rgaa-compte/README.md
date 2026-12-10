@@ -4,6 +4,10 @@ Plugin de domaine Compte sur le moteur `rgaa-mcp` partagé. Il dépend du plugin
 
 Configurez `RGAA_COMPTE_BASE_URL` et `RGAA_COMPTE_API_KEY` vers l'API de l'agence ; le portefeuille et son état restent dans son instance Postgres.
 
+La mémoire de l'agence (ton, secteurs et références) est également stockée dans cette instance via
+`GET/PUT /v1/agence/memoire`. `compte_brief` la relit automatiquement pour que l'agent commercial réutilise le contexte
+de l'agence ; elle n'est pas enregistrée dans les skills.
+
 Installation depuis le marketplace :
 
 ```text

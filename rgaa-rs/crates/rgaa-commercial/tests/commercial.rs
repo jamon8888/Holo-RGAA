@@ -170,3 +170,14 @@ fn rendu_deterministe_et_sans_prix_absent_du_catalogue() {
     assert!(!a.devis_markdown().contains("300"));
     assert!(a.devis_markdown().contains("sha256:preuve"));
 }
+
+#[test]
+fn une_offre_sans_prix_reste_soumise_au_controle_de_citabilite() {
+    let mut hors_catalogue = opportunite(100);
+    hors_catalogue.offre.id = "offre-inconnue".into();
+    hors_catalogue.prix = None;
+    assert_eq!(
+        preparer(&[hors_catalogue], &redaction()).expect_err("offre non citable"),
+        [Blocage::OffreNonCitable("offre-inconnue".into())]
+    );
+}

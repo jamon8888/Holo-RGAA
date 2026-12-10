@@ -155,3 +155,14 @@ fn le_brouillon_ne_peut_naitre_que_d_une_sortie_controlee() {
     assert!(brouillon.octets().windows(9).any(|w| w == b"deliv.spf"));
     assert!(brouillon.octets().windows(7).any(|w| w == b"sha256:"));
 }
+
+#[test]
+fn deplacer_la_frontiere_objet_corps_change_les_octets() {
+    let mut a = brouillon();
+    a.objet = "A\ncorps:B".into();
+    a.corps = "C".into();
+    let mut b = brouillon();
+    b.objet = "A".into();
+    b.corps = "B\ncorps:C".into();
+    assert_ne!(a.octets(), b.octets());
+}

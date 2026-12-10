@@ -50,11 +50,21 @@ impl BrouillonEmail {
     /// jointe. Un changement d'un seul octet change l'empreinte.
     #[must_use]
     pub fn octets(&self) -> Vec<u8> {
-        format!(
-            "destinataire:{}\nobjet:{}\ncorps:{}\npiece_jointe_id:{}\npiece_jointe:\n{}\n",
-            self.destinataire, self.objet, self.corps, self.piece_jointe_id, self.piece_jointe
-        )
-        .into_bytes()
+        // Chaque champ est préfixé par sa longueur : un saut de ligne dans l'objet
+        // ou le corps ne peut pas déplacer la frontière entre deux champs.
+        let mut out = Vec::new();
+        for (nom, valeur) in [
+            ("destinataire", &self.destinataire),
+            ("objet", &self.objet),
+            ("corps", &self.corps),
+            ("piece_jointe_id", &self.piece_jointe_id),
+            ("piece_jointe", &self.piece_jointe),
+        ] {
+            out.extend_from_slice(format!("{nom}:{}:", valeur.len()).as_bytes());
+            out.extend_from_slice(valeur.as_bytes());
+            out.push(b'\n');
+        }
+        out
     }
 }
 

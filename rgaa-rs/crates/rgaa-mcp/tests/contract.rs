@@ -38,6 +38,7 @@ fn exposes_every_registered_agent_tool() {
         "compte_import",
         "compte_brief",
         "compte_proposer_levier",
+        "compte_demander_validation",
     ];
     #[cfg(feature = "dev-explore")]
     expected.insert(0, "explore");

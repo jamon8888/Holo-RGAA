@@ -120,6 +120,65 @@ pub struct CompteProposerLevierResponse {
     pub diff: String,
 }
 
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CompteDemanderValidationInput {
+    pub compte_id: String,
+    pub cible: String,
+    pub empreinte: String,
+    pub motif: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CompteDemanderValidationResponse {
+    pub demande_id: String,
+    pub statut: String,
+}
+
+/// Creates a pending review request. It deliberately has no decision, approval or token field.
+pub(crate) async fn compte_demander_validation(
+    input: CompteDemanderValidationInput,
+) -> Result<CompteDemanderValidationResponse, McpFailure> {
+    validate_account_id(&input.compte_id)?;
+    if input.cible.trim().is_empty()
+        || input.empreinte.trim().is_empty()
+        || input.motif.trim().is_empty()
+    {
+        return Err(McpFailure::invalid(
+            "validation request fields must not be empty",
+        ));
+    }
+    let path = std::env::var("RGAA_COMPTE_VALIDATIONS")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| {
+            McpFailure::unsupported(
+                "no validation request spool configured; set RGAA_COMPTE_VALIDATIONS",
+            )
+        })?;
+    let id = format!(
+        "{}-{}",
+        input.compte_id,
+        rgaa_remediation::deliverable_hash(input.empreinte.as_bytes())
+            .trim_start_matches("rgaa-deliverable-v1-")
+    );
+    let request = serde_json::json!({"demande_id": id, "compte_id": input.compte_id, "cible": input.cible, "empreinte": input.empreinte, "motif": input.motif, "statut": "en_attente"});
+    tokio::fs::create_dir_all(&path)
+        .await
+        .map_err(|_| McpFailure::execution("cannot create validation request spool"))?;
+    tokio::fs::write(
+        Path::new(&path).join(format!("{id}.json")),
+        serde_json::to_vec(&request)
+            .map_err(|_| McpFailure::execution("cannot encode validation request"))?,
+    )
+    .await
+    .map_err(|_| McpFailure::execution("cannot write validation request"))?;
+    Ok(CompteDemanderValidationResponse {
+        demande_id: id,
+        statut: "en_attente".into(),
+    })
+}
+
 pub(crate) async fn compte_proposer_levier(
     input: CompteProposerLevierInput,
 ) -> Result<CompteProposerLevierResponse, McpFailure> {

@@ -265,6 +265,162 @@ pub fn assemble_page_audit(
 
     // Preserve a row for every in-scope criterion, while keeping silence
     // unresolved rather than turning it into an automatic pass.
+    // Use EnginePlan to route each criterion to its correct primary engine.
+    for criterion in RgaaCriteria::all() {
+        if !audit_type.contains(criterion.id) {
+            continue;
+        }
+        // Manual and partially-automatable criteria keep their NeedsReview row,
+        // built by the loop below; the plan must not shadow it with NotTested.
+        let partially_automatable = RgaaCatalog::by_id(criterion.id)
+            .is_some_and(|(_, cat)| cat.automatable == Automatable::PartiallyAutomatable);
+        if criterion.classification == Classification::Manuel || partially_automatable {
+            continue;
+        }
+        let primary_engine = EnginePlan::primary(criterion.id);
+        // Criterion owned by axe-core: keep axe-core verdict, mark as routed
+        if primary_engine == Some(PlanEngine::AxeCore) {
+            all_results
+                .entry(criterion.id.to_string())
+                .or_insert_with(|| CriterionResult {
+                    criterion_id: criterion.id.to_string(),
+                    title: criterion.title.to_string(),
+                    classification: criterion.classification,
+                    status: CriterionStatus::NotTested,
+                    violations: vec![],
+                    confidence: None,
+                    raw_confidence: None,
+                    justification: Some("Axe-core route — verdict from axe-core phase".into()),
+                    source: "axe-core-plan".into(),
+                    citations: vec![],
+                    considered_sources: vec![],
+                    tests: vec![],
+                    automated_verdict: None,
+                    verdict_basis: vec![],
+                    evidence: Vec::new(),
+                    confidence_calibration_version: None,
+                    review_required: false,
+                    review_reason: None,
+                    verified_status: None,
+                    review_events: Vec::new(),
+                });
+            continue;
+        }
+        // Criterion owned by deterministic: keep deterministic probe verdict
+        if primary_engine == Some(PlanEngine::Deterministic) {
+            all_results
+                .entry(criterion.id.to_string())
+                .or_insert_with(|| CriterionResult {
+                    criterion_id: criterion.id.to_string(),
+                    title: criterion.title.to_string(),
+                    classification: criterion.classification,
+                    status: CriterionStatus::NotTested,
+                    violations: vec![],
+                    confidence: None,
+                    raw_confidence: None,
+                    justification: Some(
+                        "Deterministic route — probe verdict to be supplied".into(),
+                    ),
+                    source: "deterministic-plan".into(),
+                    citations: vec![],
+                    considered_sources: vec![],
+                    tests: vec![],
+                    automated_verdict: None,
+                    verdict_basis: vec![],
+                    evidence: Vec::new(),
+                    confidence_calibration_version: None,
+                    review_required: false,
+                    review_reason: None,
+                    verified_status: None,
+                    review_events: Vec::new(),
+                });
+            continue;
+        }
+        // Criterion owned by Holo: will be evaluated by IA
+        if primary_engine == Some(PlanEngine::Holo) {
+            all_results
+                .entry(criterion.id.to_string())
+                .or_insert_with(|| CriterionResult {
+                    criterion_id: criterion.id.to_string(),
+                    title: criterion.title.to_string(),
+                    classification: criterion.classification,
+                    status: CriterionStatus::NotTested,
+                    violations: vec![],
+                    confidence: None,
+                    raw_confidence: None,
+                    justification: Some("Holo route — IA estimate pending".into()),
+                    source: "holo-plan".into(),
+                    citations: vec![],
+                    considered_sources: vec![],
+                    tests: vec![],
+                    automated_verdict: None,
+                    verdict_basis: vec![],
+                    evidence: Vec::new(),
+                    confidence_calibration_version: None,
+                    review_required: false,
+                    review_reason: None,
+                    verified_status: None,
+                    review_events: Vec::new(),
+                });
+            continue;
+        }
+        // Criterion owned by human: manual verification required
+        if primary_engine == Some(PlanEngine::Human) {
+            all_results
+                .entry(criterion.id.to_string())
+                .or_insert_with(|| CriterionResult {
+                    criterion_id: criterion.id.to_string(),
+                    title: criterion.title.to_string(),
+                    classification: criterion.classification,
+                    status: CriterionStatus::NeedsReview,
+                    violations: vec![],
+                    confidence: None,
+                    raw_confidence: None,
+                    justification: Some("Human route — manual review required".into()),
+                    source: "human-plan".into(),
+                    citations: vec![],
+                    considered_sources: vec![],
+                    tests: vec![],
+                    automated_verdict: None,
+                    verdict_basis: vec![],
+                    evidence: Vec::new(),
+                    confidence_calibration_version: None,
+                    review_required: true,
+                    review_reason: None,
+                    verified_status: None,
+                    review_events: Vec::new(),
+                });
+            continue;
+        }
+        // Fallback: criterion not in EnginePlan
+        all_results
+            .entry(criterion.id.to_string())
+            .or_insert_with(|| CriterionResult {
+                criterion_id: criterion.id.to_string(),
+                title: criterion.title.to_string(),
+                classification: criterion.classification,
+                status: CriterionStatus::NotTested,
+                violations: vec![],
+                confidence: None,
+                raw_confidence: None,
+                justification: Some("No EnginePlan route found".into()),
+                source: "unrouted".into(),
+                citations: vec![],
+                considered_sources: vec![],
+                tests: vec![],
+                automated_verdict: None,
+                verdict_basis: vec![],
+                evidence: Vec::new(),
+                confidence_calibration_version: None,
+                review_required: false,
+                review_reason: None,
+                verified_status: None,
+                review_events: Vec::new(),
+            });
+        continue;
+    }
+    // Preserve a row for every in-scope criterion, while keeping silence
+    // unresolved rather than turning it into an automatic pass.
     for criterion in RgaaCriteria::all() {
         if !audit_type.contains(criterion.id) {
             continue;
@@ -2311,6 +2467,68 @@ mod routing_tests {
         results
     }
 
+    /// The plan routing must not shadow the manual / partially-automatable
+    /// handling: a silent criterion stays `NeedsReview`, never `NotTested`.
+    #[test]
+    fn silent_manual_and_partially_automatable_criteria_need_review() {
+        let audit = assemble_page_audit(
+            "https://example.test".to_owned(),
+            None,
+            Vec::new(),
+            &HashMap::new(),
+            0,
+            AuditType::Complet,
+        );
+        let mut checked = 0;
+        for result in &audit.pages[0].criteria {
+            let manual = result.classification == Classification::Manuel;
+            let partial = RgaaCatalog::by_id(&result.criterion_id)
+                .is_some_and(|(_, cat)| cat.automatable == Automatable::PartiallyAutomatable);
+            if manual || partial {
+                checked += 1;
+                assert_eq!(
+                    result.status,
+                    CriterionStatus::NeedsReview,
+                    "{} ({})",
+                    result.criterion_id,
+                    result.source
+                );
+            }
+            if manual {
+                assert_eq!(result.classification, Classification::Manuel);
+            }
+        }
+        assert!(checked > 0);
+    }
+
+    /// A human-owned criterion that the catalog does not label `Manuel`
+    /// (13.1, 13.7) keeps its catalog classification: the plan routes the
+    /// verdict, it does not re-label the criterion.
+    #[test]
+    fn human_routed_criteria_keep_their_catalog_classification() {
+        let audit = assemble_page_audit(
+            "https://example.test".to_owned(),
+            None,
+            Vec::new(),
+            &HashMap::new(),
+            0,
+            AuditType::Complet,
+        );
+        let mut checked = 0;
+        for result in &audit.pages[0].criteria {
+            if EnginePlan::primary(&result.criterion_id) != Some(PlanEngine::Human) {
+                continue;
+            }
+            let catalog = RgaaCriteria::all()
+                .iter()
+                .find(|c| c.id == result.criterion_id)
+                .expect("catalog entry");
+            assert_eq!(result.classification, catalog.classification);
+            checked += 1;
+        }
+        assert_eq!(checked, 8);
+    }
+
     /// #428: a partial audit must not evaluate, count or report criteria
     /// outside its official 25/50-criterion scope.
     #[test]
@@ -2355,6 +2573,49 @@ mod routing_tests {
         assert_eq!(audit.etat_conformite, "audit partiel");
         assert_eq!(audit.overall_compliance, 0.0);
         assert_eq!(audit.taux_global, 0.0);
+    }
+
+    #[test]
+    fn silent_manual_and_partially_automatable_criteria_stay_needs_review() {
+        // No candidate at all: every Manuel / PartiallyAutomatable criterion must keep
+        // its pre-routing row (NeedsReview with the original justification).
+        let audit = assemble_page_audit(
+            "https://example.test".to_owned(),
+            None,
+            Vec::new(),
+            &HashMap::new(),
+            0,
+            rgaa_core::AuditType::Complet,
+        );
+        let rows = audit.pages[0].criteria.iter().chain(&audit.site_criteria);
+        let mut checked = 0;
+        for row in rows {
+            let expected = if row.classification == Classification::Manuel {
+                Some("Manual verification required")
+            } else if RgaaCatalog::by_id(&row.criterion_id)
+                .is_some_and(|(_, cat)| cat.automatable == Automatable::PartiallyAutomatable)
+            {
+                Some("Partially automatable — human review required for uncovered portions")
+            } else {
+                None
+            };
+            if let Some(justification) = expected {
+                checked += 1;
+                assert_eq!(
+                    row.status,
+                    CriterionStatus::NeedsReview,
+                    "{}",
+                    row.criterion_id
+                );
+                assert_eq!(
+                    row.justification.as_deref(),
+                    Some(justification),
+                    "{}",
+                    row.criterion_id
+                );
+            }
+        }
+        assert!(checked > 0);
     }
 
     #[test]

@@ -1,0 +1,20 @@
+[package]
+name = "rgaa-audit-lisibilite-ia"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Auditeur de lisibilité par les moteurs IA : directives robots.txt par robot (F-AUD-6)"
+rust-version.workspace = true
+
+[dependencies]
+rgaa-core = { path = "../rgaa-core" }
+rgaa-collecteur-domaine = { path = "../rgaa-collecteur-domaine" }
+rgaa-spider = { path = "../rgaa-spider" }
+indexmap = { workspace = true, features = ["serde"] }
+serde = { workspace = true }
+thiserror = { workspace = true }
+toml = { workspace = true }
+url = "2"
+
+[dev-dependencies]
+chrono = { workspace = true }

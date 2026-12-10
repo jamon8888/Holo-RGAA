@@ -11,6 +11,7 @@ use rgaa_core::{AuditType, CrawlConfig};
 use rgaa_license::LicenseGate;
 use rgaa_orchestrator::Orchestrator;
 
+use crate::groups::{group_of_tool, AllGroups, GroupGate};
 use crate::license::{denial_error_data_for_tool, tool_license, LicenseOutcome, ToolLicense};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -1357,12 +1358,37 @@ pub struct ToolServer {
     storage_service: Arc<dyn AuditStorageService>,
     analysis_service: Arc<dyn AnalysisService>,
     license: Arc<LicenseGate>,
+    group_gate: Arc<dyn GroupGate>,
 }
 
 impl ToolServer {
     #[cfg(not(feature = "dev-explore"))]
-    pub const fn tool_names() -> [&'static str; 20] {
+    pub const fn tool_names() -> [&'static str; 46] {
         [
+            "a11y.analyze",
+            "a11y.remediate",
+            "a11y.igt",
+            "a11y.audit_url",
+            "a11y.get_audit_result",
+            "a11y.list_audits",
+            "a11y.list_criteria",
+            "a11y.lint_static",
+            "depot.source_map",
+            "a11y.verify_fix",
+            "a11y.get_test_methodology",
+            "a11y.list_analysis_plugins",
+            "a11y.run_analysis_plugin",
+            "compte.list_comptes_clients",
+            "compte.get_compte_client",
+            "compte.creer_compte_client",
+            "compte.ajouter_actif",
+            "compte.importer_comptes_clients",
+            "compte.brief_de_compte",
+            "compte.proposer_levier",
+            "compte.cartographier_compte_client",
+            "compte.auditer_compte_client",
+            "compte.opportunites_compte_client",
+            "compte.veille_ecarts",
             "analyze",
             "remediate",
             "igt",
@@ -1383,13 +1409,39 @@ impl ToolServer {
             "compte_import",
             "compte_brief",
             "compte_proposer_levier",
+            "compte_proposer_recherche",
+            "compte_demander_validation",
         ]
     }
 
     #[cfg(feature = "dev-explore")]
-    pub const fn tool_names() -> [&'static str; 21] {
+    pub const fn tool_names() -> [&'static str; 47] {
         [
             "explore",
+            "a11y.analyze",
+            "a11y.remediate",
+            "a11y.igt",
+            "a11y.audit_url",
+            "a11y.get_audit_result",
+            "a11y.list_audits",
+            "a11y.list_criteria",
+            "a11y.lint_static",
+            "depot.source_map",
+            "a11y.verify_fix",
+            "a11y.get_test_methodology",
+            "a11y.list_analysis_plugins",
+            "a11y.run_analysis_plugin",
+            "compte.list_comptes_clients",
+            "compte.get_compte_client",
+            "compte.creer_compte_client",
+            "compte.ajouter_actif",
+            "compte.importer_comptes_clients",
+            "compte.brief_de_compte",
+            "compte.proposer_levier",
+            "compte.cartographier_compte_client",
+            "compte.auditer_compte_client",
+            "compte.opportunites_compte_client",
+            "compte.veille_ecarts",
             "analyze",
             "remediate",
             "igt",
@@ -1410,6 +1462,8 @@ impl ToolServer {
             "compte_import",
             "compte_brief",
             "compte_proposer_levier",
+            "compte_proposer_recherche",
+            "compte_demander_validation",
         ]
     }
 
@@ -1453,6 +1507,7 @@ impl ToolServer {
                 false,
                 crate::license::upgrade_url_from_env(),
             )),
+            group_gate: Arc::new(AllGroups),
         }
     }
 
@@ -1464,6 +1519,27 @@ impl ToolServer {
 
     pub fn license(&self) -> &Arc<LicenseGate> {
         &self.license
+    }
+
+    /// Replaces the installed-plugin/licence gate used for tool discovery.
+    pub fn with_group_gate(mut self, gate: Arc<dyn GroupGate>) -> Self {
+        self.group_gate = gate;
+        self
+    }
+
+    /// Returns only grouped tools covered by the installed plugins/licence.
+    pub fn available_tool_names(&self) -> Vec<&'static str> {
+        Self::tool_router()
+            .list_all()
+            .into_iter()
+            .filter_map(|tool| {
+                let name = tool.name.as_ref();
+                group_of_tool(name).filter(|group| self.group_gate.enabled(group))?;
+                Self::tool_names()
+                    .into_iter()
+                    .find(|candidate| *candidate == name)
+            })
+            .collect()
     }
 
     /// The licence decision for one call of `tool`. Consumes quota when the
@@ -1562,7 +1638,27 @@ macro_rules! tool_router_impl {
         #[tool_router(vis = "pub")]
         impl ToolServer {
             $($extra_tool)*
-                #[tool(name = "compte_list", description = "List agency accounts with bounded pagination; includes status and follow-up end date.")]
+                #[tool(name = "compte.cartographier_compte_client", description = "Cartographier les actifs d'un compte client en lecture seule.")]
+                pub async fn cartographier_compte_client(&self, request: rmcp::handler::server::wrapper::Parameters<CompteClientInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("compte.cartographier_compte_client")?;
+                    compte_client_read(request.0, "cartographie").await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "compte.auditer_compte_client", description = "Auditer les groupes actifs d'un compte client.")]
+                pub async fn auditer_compte_client(&self, request: rmcp::handler::server::wrapper::Parameters<AuditerCompteClientInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("compte.auditer_compte_client")?;
+                    auditer_compte_client(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "compte.opportunites_compte_client", description = "Lire les opportunités déterministes d'un compte client.")]
+                pub async fn opportunites_compte_client(&self, request: rmcp::handler::server::wrapper::Parameters<CompteClientInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("compte.opportunites_compte_client")?;
+                    compte_client_read(request.0, "opportunites").await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "compte.veille_ecarts", description = "Lire les écarts de veille d'un compte client.")]
+                pub async fn veille_ecarts(&self, request: rmcp::handler::server::wrapper::Parameters<CompteClientInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
+                    self.admit("compte.veille_ecarts")?;
+                    compte_client_read(request.0, "veille/ecarts").await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "compte.list_comptes_clients", description = "List agency accounts with bounded pagination; includes status and follow-up end date.")]
                 pub async fn compte_list(&self, request: rmcp::handler::server::wrapper::Parameters<CompteListInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     let input = request.0;
                     if input.limit.is_some_and(|n| n == 0 || n > 500) || input.offset.is_some_and(|n| n > 1_000_000) { return Err(McpFailure::invalid("pagination is outside the allowed bounds").into_error_data()); }
@@ -1570,20 +1666,20 @@ macro_rules! tool_router_impl {
                     let value = compte_request(reqwest::Method::GET, &format!("/v1/comptes{query}"), None).await.map_err(McpFailure::into_error_data)?;
                     Ok(rmcp::handler::server::wrapper::Json(value))
                 }
-                #[tool(name = "compte_get", description = "Read one agency account, including its status and whether a mandate is recorded.")]
+                #[tool(name = "compte.get_compte_client", description = "Read one agency account, including its status and whether a mandate is recorded.")]
                 pub async fn compte_get(&self, request: rmcp::handler::server::wrapper::Parameters<CompteGetInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     validate_account_id(&request.0.id).map_err(McpFailure::into_error_data)?;
                     let value = compte_request(reqwest::Method::GET, &format!("/v1/comptes/{}", request.0.id), None).await.map_err(McpFailure::into_error_data)?;
                     Ok(rmcp::handler::server::wrapper::Json(value))
                 }
-                #[tool(name = "compte_create", description = "Create an account as a prospect. Conversion to client remains a human action.")]
+                #[tool(name = "compte.creer_compte_client", description = "Create an account as a prospect. Conversion to client remains a human action.")]
                 pub async fn compte_create(&self, request: rmcp::handler::server::wrapper::Parameters<CompteCreateInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     let nom = request.0.nom.trim();
                     if nom.is_empty() || nom.chars().count() > 200 { return Err(McpFailure::invalid("account name must contain 1 to 200 characters").into_error_data()); }
                     let value = compte_request(reqwest::Method::POST, "/v1/comptes", Some(serde_json::json!({"nom": nom}))).await.map_err(McpFailure::into_error_data)?;
                     Ok(rmcp::handler::server::wrapper::Json(value))
                 }
-                #[tool(name = "compte_add_asset", description = "Add a URL, domain or repository asset to an account.")]
+                #[tool(name = "compte.ajouter_actif", description = "Add a URL, domain or repository asset to an account.")]
                 pub async fn compte_add_asset(&self, request: rmcp::handler::server::wrapper::Parameters<CompteAddAssetInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     let input = request.0;
                     validate_account_id(&input.compte_id).map_err(McpFailure::into_error_data)?;
@@ -1592,30 +1688,39 @@ macro_rules! tool_router_impl {
                     let value = compte_request(reqwest::Method::POST, &format!("/v1/comptes/{}/actifs", input.compte_id), Some(serde_json::json!({"type_actif": input.type_actif, "valeur": input.valeur}))).await.map_err(McpFailure::into_error_data)?;
                     Ok(rmcp::handler::server::wrapper::Json(value))
                 }
-                #[tool(name = "compte_import", description = "Import up to 1000 accounts from a URL list or one-column CSV.")]
+                #[tool(name = "compte.importer_comptes_clients", description = "Import up to 1000 accounts from a URL list or one-column CSV.")]
                 pub async fn compte_import(&self, request: rmcp::handler::server::wrapper::Parameters<CompteImportInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     let input = request.0;
                     validate_compte_import(&input).map_err(McpFailure::into_error_data)?;
                     let value = compte_request(reqwest::Method::POST, "/v1/comptes/import", Some(serde_json::to_value(input).map_err(|_| McpFailure::invalid("invalid import input").into_error_data())?)).await.map_err(McpFailure::into_error_data)?;
                     Ok(rmcp::handler::server::wrapper::Json(value))
                 }
-                #[tool(name = "compte_brief", description = "Assemble the deterministic Markdown account brief from the instance account record, structured current and previous observations, and caller references to opportunity rules, assets and evidence hashes. Opportunities, offers and validated prices are resolved from the instance catalogue; caller-supplied offer, price and validation fields are rejected.")]
+                #[tool(name = "compte.brief_de_compte", description = "Assemble the deterministic Markdown account brief from the instance account record, structured current and previous observations, and caller references to opportunity rules, assets and evidence hashes. Opportunities, offers and validated prices are resolved from the instance catalogue; caller-supplied offer, price and validation fields are rejected.")]
                 pub async fn compte_brief(&self, request: rmcp::handler::server::wrapper::Parameters<CompteBriefInput>) -> Result<String, ErrorData> {
                     compte_brief(request.0).await.map_err(McpFailure::into_error_data)
                 }
-                #[tool(name = "compte_proposer_levier", description = "Propose adding, changing or removing a regulatory lever, with the consulted page and its date. The proposal stays pending: it never changes the published registry until a human reviewer approves it outside MCP with `rgaa leviers approve`.")]
+                #[tool(name = "compte.proposer_levier", description = "Propose adding, changing or removing a regulatory lever, with the consulted page and its date. The proposal stays pending: it never changes the published registry until a human reviewer approves it outside MCP with `rgaa leviers approve`.")]
                 pub async fn compte_proposer_levier(&self, request: rmcp::handler::server::wrapper::Parameters<CompteProposerLevierInput>) -> Result<rmcp::handler::server::wrapper::Json<CompteProposerLevierResponse>, ErrorData> {
                     compte_proposer_levier(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
+                #[tool(name = "compte_proposer_recherche", description = "Propose an Auto Research plan from a structured site description, with a deterministic cost estimate and the finalized 28-day period. Unknown fields (price, status, validation) are rejected; this tool never approves a plan and the proposal is not persisted until the storage contract lands. A human reviewer approves it outside MCP.")]
+                pub async fn compte_proposer_recherche(&self, request: rmcp::handler::server::wrapper::Parameters<CompteProposerRechercheInput>) -> Result<rmcp::handler::server::wrapper::Json<CompteProposerRechercheResponse>, ErrorData> {
+                    self.admit("compte_proposer_recherche")?;
+                    compte_proposer_recherche(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                }
+                #[tool(name = "compte_demander_validation", description = "Create a pending human validation request; this tool never decides, approves, signs or receives a token.")]
+                pub async fn compte_demander_validation(&self, request: rmcp::handler::server::wrapper::Parameters<CompteDemanderValidationInput>) -> Result<rmcp::handler::server::wrapper::Json<CompteDemanderValidationResponse>, ErrorData> {
+                    compte_demander_validation(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                }
                 #[tool(
-                    name = "analyze",
+                    name = "a11y.analyze",
                     description = "Analyze a URL for RGAA accessibility findings. Returns detailed per-criterion findings with criterion_id, status (Pass/Fail/NeedsReview/NotTested/NotApplicable/Error), source (axe-core/gap-fix/agent/manual), evidence, and justification. Note: Both Manuel and PartiellementAutomatable criteria map to NeedsReview status — watch this single status for human-review items."
                 )]
                 pub async fn analyze(
                     &self,
                     request: rmcp::handler::server::wrapper::Parameters<AnalyzeRequest>,
                 ) -> Result<rmcp::handler::server::wrapper::Json<AnalyzeResponse>, ErrorData> {
-                    self.admit("analyze")?;
+                    self.admit("a11y.analyze")?;
                     let (domain, screenshot_writer) = request
                         .0
                         .to_domain()
@@ -1646,14 +1751,14 @@ macro_rules! tool_router_impl {
                 }
 
                 #[tool(
-                    name = "remediate",
+                    name = "a11y.remediate",
                     description = "Create approval-gated remediation guidance for accessibility issues."
                 )]
                 pub fn remediate(
                     &self,
                     request: rmcp::handler::server::wrapper::Parameters<RemediationRequest>,
                 ) -> Result<rmcp::handler::server::wrapper::Json<RemediationResponse>, ErrorData> {
-                    self.admit("remediate")?;
+                    self.admit("a11y.remediate")?;
                     let inputs = request.0.issues;
                     RemediationRequest::validate_issue_count(inputs.len())
                         .map_err(McpFailure::into_error_data)?;
@@ -1671,14 +1776,14 @@ macro_rules! tool_router_impl {
                 }
 
                 #[tool(
-                    name = "igt",
+                    name = "a11y.igt",
                     description = "[DEPRECATED] Use `analyze` with `config.igt_tools: [\"keyboard\"]` instead. Run a bounded, reproducible intelligent guided accessibility test (keyboard navigation). Reports keyboard-trap after 5 consecutive tabs on the same element. Sets status: incomplete with terminated_reason: ExecutionError on CDP failures."
                 )]
                 pub async fn igt(
                     &self,
                     request: rmcp::handler::server::wrapper::Parameters<GuidedTestRequest>,
                 ) -> Result<rmcp::handler::server::wrapper::Json<GuidedTestResponse>, ErrorData> {
-                    self.admit("igt")?;
+                    self.admit("a11y.igt")?;
                     let test: rgaa_obscura::GuidedTest = request.0.test.into();
                     let result = self
                         .guided_service
@@ -1691,14 +1796,14 @@ macro_rules! tool_router_impl {
                 }
 
                 #[tool(
-                    name = "audit_url",
+                    name = "a11y.audit_url",
                     description = "Run an RGAA audit on a URL using the orchestrator pipeline. `audit_type` selects the scope: rapide (25 criteria), complementaire (50) or complet (106, the default). `timeout_ms` sets the maximum duration for crawling and auditing (positive integer; default: 600000 ms / 10 minutes; maximum: 86400000 ms / 24 hours). Only in-scope criteria are evaluated — a rapide audit makes no LLM call for the other 81. Returns a summary (audit_id, audit_type, taux_global, etat_conformite), sampled_page_urls, and `stored`: when true the full result can be read back with `get_audit_result` using `audit_id`; when false, `storage_error` says why it was not saved. A rapide audit never yields a conformity declaration. IMPORTANT: This returns a summary only — for per-criterion details with evidence, use the `analyze` tool on URLs from sampled_page_urls."
                 )]
                 pub async fn audit_url(
                     &self,
                     request: rmcp::handler::server::wrapper::Parameters<AuditUrlInput>,
                 ) -> Result<rmcp::handler::server::wrapper::Json<AuditUrlResult>, ErrorData> {
-                    self.admit("audit_url")?;
+                    self.admit("a11y.audit_url")?;
                     let input = request.0;
                     let timeout_ms = resolve_audit_url_timeout(input.timeout_ms)
                         .map_err(McpFailure::into_error_data)?;
@@ -1733,14 +1838,14 @@ macro_rules! tool_router_impl {
                 }
 
                 #[tool(
-                    name = "get_audit_result",
+                    name = "a11y.get_audit_result",
                     description = "Retrieve a previously run audit by the `audit_id` that `audit_url` returned with `stored: true`. Returns null when no audit with that ID is stored."
                 )]
                 pub async fn get_audit_result(
                     &self,
                     request: rmcp::handler::server::wrapper::Parameters<GetAuditInput>,
                 ) -> Result<rmcp::handler::server::wrapper::Json<Option<AuditResultDto>>, ErrorData> {
-                    self.admit("get_audit_result")?;
+                    self.admit("a11y.get_audit_result")?;
                     let result = self
                         .storage_service
                         .get_audit(&request.0.audit_id)
@@ -1752,14 +1857,14 @@ macro_rules! tool_router_impl {
                 }
 
                 #[tool(
-                    name = "list_audits",
+                    name = "a11y.list_audits",
                     description = "List audit summaries newest first. limit is clamped to 1..=200 and offset to a non-negative value."
                 )]
                 pub async fn list_audits(
                     &self,
                     request: rmcp::handler::server::wrapper::Parameters<ListAuditsInput>,
                 ) -> Result<rmcp::handler::server::wrapper::Json<Vec<AuditSummaryDto>>, ErrorData> {
-                    self.admit("list_audits")?;
+                    self.admit("a11y.list_audits")?;
                     let input = request.0;
                     let results = self.storage_service
                         .list_audits(input.limit.clamp(1, 200), input.offset)
@@ -1771,14 +1876,14 @@ macro_rules! tool_router_impl {
                 }
 
                 #[tool(
-                    name = "source_map",
+                    name = "depot.source_map",
                     description = "Relocate browser findings to the template that produced them. Takes a source_root directory and findings carrying a CSS selector and/or the element's outerHTML, and returns a source_location (file, line, column, snippet) per mapped finding. Matching is a best-effort literal search — the browser reports the rendered DOM while the repository holds templates, so there is no exact inverse. Supports React JSX, Vue SFC, Angular and vanilla HTML. Findings that stay ambiguous are returned in `unmappable` with a reason instead of a guessed location; always check `confidence` and `matched_on` before editing."
                 )]
                 pub async fn source_map(
                     &self,
                     request: rmcp::handler::server::wrapper::Parameters<SourceMapRequest>,
                 ) -> Result<rmcp::handler::server::wrapper::Json<SourceMapResponse>, ErrorData> {
-                    self.admit("source_map")?;
+                    self.admit("depot.source_map")?;
                     let request = request.0;
                     SourceMapRequest::validate_finding_count(request.findings.len())
                         .map_err(McpFailure::into_error_data)?;
@@ -1799,14 +1904,14 @@ macro_rules! tool_router_impl {
                 }
 
                 #[tool(
-                    name = "verify_fix",
+                    name = "a11y.verify_fix",
                     description = "Re-verify corrected files against a reference audit bundle. Re-runs the same analysis used by `analyze` on each corrected file's page and diffs the result against the reference with the shared baseline comparison, returning findings as fixed / remaining / new, plus `unverified` for pages that could not be re-analysed. Citations from the reference audit's criterion verdicts travel with each finding. Each page gets at most 30s."
                 )]
                 pub async fn verify_fix(
                     &self,
                     request: rmcp::handler::server::wrapper::Parameters<VerifyFixRequest>,
                 ) -> Result<rmcp::handler::server::wrapper::Json<VerifyFixResponse>, ErrorData> {
-                    self.admit("verify_fix")?;
+                    self.admit("a11y.verify_fix")?;
                     let input = request.0;
                     if input.files.is_empty() || input.files.len() > MAX_FILES {
                         return Err(McpFailure::invalid(format!(
@@ -1896,13 +2001,13 @@ macro_rules! tool_router_impl {
                 }
 
                 #[tool(
-                    name = "list_criteria",
+                    name = "a11y.list_criteria",
                     description = "List all 106 RGAA criteria with their IDs, titles, and classifications."
                 )]
                 pub fn list_criteria(
                     &self,
                 ) -> Result<rmcp::handler::server::wrapper::Json<ListCriteriaResponse>, ErrorData> {
-                    self.admit("list_criteria")?;
+                    self.admit("a11y.list_criteria")?;
                     let criteria = rgaa_core::RgaaCriteria::all()
                         .iter()
                         .map(|c| CriterionDto {
@@ -1917,7 +2022,7 @@ macro_rules! tool_router_impl {
                 }
 
                 #[tool(
-                    name = "get_test_methodology",
+                    name = "a11y.get_test_methodology",
                     description = "Return the official RGAA test method for one test key (e.g. \"1.2.3\"): the numbered verification steps from RGAA/methodologies.json (DISIC/accessibilite.numerique.gouv.fr, pinned commit). Skills cite this instead of describing a method from memory. Returns `methodology: null` when the key is not an RGAA 4.1.2 test."
                 )]
                 pub fn get_test_methodology(
@@ -1939,7 +2044,7 @@ macro_rules! tool_router_impl {
                 }
 
                 #[tool(
-                    name = "list_analysis_plugins",
+                    name = "a11y.list_analysis_plugins",
                     description = "List compiled analysis plugins with their versions, RGAA tests, required models and presence. Sidecars show their exact command and executable digest. Plugins produce proofs, never statuses."
                 )]
                 pub fn list_analysis_plugins(
@@ -1953,7 +2058,7 @@ macro_rules! tool_router_impl {
                 }
 
                 #[tool(
-                    name = "run_analysis_plugin",
+                    name = "a11y.run_analysis_plugin",
                     description = "Run one analysis plugin on a URL and return its Preuve values (measurements, artefacts, hashes). No status or verdict is returned: the orchestrator and a human reviewer decide (R-P1)."
                 )]
                 pub async fn run_analysis_plugin(
@@ -1972,17 +2077,59 @@ macro_rules! tool_router_impl {
                 }
 
                 #[tool(
-                    name = "lint_static",
+                    name = "a11y.lint_static",
                     description = "Lint HTML, JSX/TSX or Vue source for accessibility defects without a browser: missing img alt, unlabelled form controls, nameless buttons and links. Returns line/column, rule, severity and a fix hint per finding, against a selectable profile (rgaa-4.1, wcag-2.1-aa, section-508). Sub-millisecond per file, so it suits an edit loop — it is a first pass over source, NOT a conformance verdict: use `analyze` on a rendered page for that. Pass `source_files` to have the files read from disk and findings mapped onto their real paths."
                 )]
                 pub fn lint_static(
                     &self,
                     request: rmcp::handler::server::wrapper::Parameters<LintStaticRequest>,
                 ) -> Result<rmcp::handler::server::wrapper::Json<LintStaticResponse>, ErrorData> {
-                    self.admit("lint_static")?;
+                    self.admit("a11y.lint_static")?;
                     let report = request.0.run().map_err(McpFailure::into_error_data)?;
                     Ok(rmcp::handler::server::wrapper::Json(report))
                 }
+
+                // Compatibility aliases kept for one release; canonical names carry a domain prefix.
+                #[tool(name = "analyze", description = "[DEPRECATED] Use a11y.analyze.")]
+                pub async fn alias_analyze(&self, request: rmcp::handler::server::wrapper::Parameters<AnalyzeRequest>) -> Result<rmcp::handler::server::wrapper::Json<AnalyzeResponse>, ErrorData> { self.analyze(request).await }
+                #[tool(name = "remediate", description = "[DEPRECATED] Use a11y.remediate.")]
+                pub fn alias_remediate(&self, request: rmcp::handler::server::wrapper::Parameters<RemediationRequest>) -> Result<rmcp::handler::server::wrapper::Json<RemediationResponse>, ErrorData> { self.remediate(request) }
+                #[tool(name = "igt", description = "[DEPRECATED] Use a11y.igt.")]
+                pub async fn alias_igt(&self, request: rmcp::handler::server::wrapper::Parameters<GuidedTestRequest>) -> Result<rmcp::handler::server::wrapper::Json<GuidedTestResponse>, ErrorData> { self.igt(request).await }
+                #[tool(name = "audit_url", description = "[DEPRECATED] Use a11y.audit_url.")]
+                pub async fn alias_audit_url(&self, request: rmcp::handler::server::wrapper::Parameters<AuditUrlInput>) -> Result<rmcp::handler::server::wrapper::Json<AuditUrlResult>, ErrorData> { self.audit_url(request).await }
+                #[tool(name = "get_audit_result", description = "[DEPRECATED] Use a11y.get_audit_result.")]
+                pub async fn alias_get_audit_result(&self, request: rmcp::handler::server::wrapper::Parameters<GetAuditInput>) -> Result<rmcp::handler::server::wrapper::Json<Option<AuditResultDto>>, ErrorData> { self.get_audit_result(request).await }
+                #[tool(name = "list_audits", description = "[DEPRECATED] Use a11y.list_audits.")]
+                pub async fn alias_list_audits(&self, request: rmcp::handler::server::wrapper::Parameters<ListAuditsInput>) -> Result<rmcp::handler::server::wrapper::Json<Vec<AuditSummaryDto>>, ErrorData> { self.list_audits(request).await }
+                #[tool(name = "source_map", description = "[DEPRECATED] Use depot.source_map.")]
+                pub async fn alias_source_map(&self, request: rmcp::handler::server::wrapper::Parameters<SourceMapRequest>) -> Result<rmcp::handler::server::wrapper::Json<SourceMapResponse>, ErrorData> { self.source_map(request).await }
+                #[tool(name = "verify_fix", description = "[DEPRECATED] Use a11y.verify_fix.")]
+                pub async fn alias_verify_fix(&self, request: rmcp::handler::server::wrapper::Parameters<VerifyFixRequest>) -> Result<rmcp::handler::server::wrapper::Json<VerifyFixResponse>, ErrorData> { self.verify_fix(request).await }
+                #[tool(name = "list_criteria", description = "[DEPRECATED] Use a11y.list_criteria.")]
+                pub fn alias_list_criteria(&self) -> Result<rmcp::handler::server::wrapper::Json<ListCriteriaResponse>, ErrorData> { self.list_criteria() }
+                #[tool(name = "get_test_methodology", description = "[DEPRECATED] Use a11y.get_test_methodology.")]
+                pub fn alias_get_test_methodology(&self, request: rmcp::handler::server::wrapper::Parameters<GetTestMethodologyRequest>) -> Result<rmcp::handler::server::wrapper::Json<GetTestMethodologyResponse>, ErrorData> { self.get_test_methodology(request) }
+                #[tool(name = "list_analysis_plugins", description = "[DEPRECATED] Use a11y.list_analysis_plugins.")]
+                pub fn alias_list_analysis_plugins(&self) -> Result<rmcp::handler::server::wrapper::Json<ListAnalysisPluginsResponse>, ErrorData> { self.list_analysis_plugins() }
+                #[tool(name = "run_analysis_plugin", description = "[DEPRECATED] Use a11y.run_analysis_plugin.")]
+                pub async fn alias_run_analysis_plugin(&self, request: rmcp::handler::server::wrapper::Parameters<RunAnalysisPluginInput>) -> Result<rmcp::handler::server::wrapper::Json<RunAnalysisPluginResponse>, ErrorData> { self.run_analysis_plugin(request).await }
+                #[tool(name = "lint_static", description = "[DEPRECATED] Use a11y.lint_static.")]
+                pub fn alias_lint_static(&self, request: rmcp::handler::server::wrapper::Parameters<LintStaticRequest>) -> Result<rmcp::handler::server::wrapper::Json<LintStaticResponse>, ErrorData> { self.lint_static(request) }
+                #[tool(name = "compte_list", description = "[DEPRECATED] Use compte.list_comptes_clients.")]
+                pub async fn alias_compte_list(&self, request: rmcp::handler::server::wrapper::Parameters<CompteListInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> { self.compte_list(request).await }
+                #[tool(name = "compte_get", description = "[DEPRECATED] Use compte.get_compte_client.")]
+                pub async fn alias_compte_get(&self, request: rmcp::handler::server::wrapper::Parameters<CompteGetInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> { self.compte_get(request).await }
+                #[tool(name = "compte_create", description = "[DEPRECATED] Use compte.creer_compte_client.")]
+                pub async fn alias_compte_create(&self, request: rmcp::handler::server::wrapper::Parameters<CompteCreateInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> { self.compte_create(request).await }
+                #[tool(name = "compte_add_asset", description = "[DEPRECATED] Use compte.ajouter_actif.")]
+                pub async fn alias_compte_add_asset(&self, request: rmcp::handler::server::wrapper::Parameters<CompteAddAssetInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> { self.compte_add_asset(request).await }
+                #[tool(name = "compte_import", description = "[DEPRECATED] Use compte.importer_comptes_clients.")]
+                pub async fn alias_compte_import(&self, request: rmcp::handler::server::wrapper::Parameters<CompteImportInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> { self.compte_import(request).await }
+                #[tool(name = "compte_brief", description = "[DEPRECATED] Use compte.brief_de_compte.")]
+                pub async fn alias_compte_brief(&self, request: rmcp::handler::server::wrapper::Parameters<CompteBriefInput>) -> Result<String, ErrorData> { self.compte_brief(request).await }
+                #[tool(name = "compte_proposer_levier", description = "[DEPRECATED] Use compte.proposer_levier.")]
+                pub async fn alias_compte_proposer_levier(&self, request: rmcp::handler::server::wrapper::Parameters<CompteProposerLevierInput>) -> Result<rmcp::handler::server::wrapper::Json<CompteProposerLevierResponse>, ErrorData> { self.compte_proposer_levier(request).await }
         }
     };
 }
@@ -2015,7 +2162,39 @@ tool_router_impl! {
 }
 
 #[tool_handler]
-impl ServerHandler for ToolServer {}
+impl ServerHandler for ToolServer {
+    async fn list_tools(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::ListToolsResult, ErrorData> {
+        let supports_cache_hints = context
+            .protocol_version()
+            .is_some_and(|version| version >= rmcp::model::ProtocolVersion::V_2026_07_28);
+        let tools = Self::tool_router()
+            .list_all()
+            .into_iter()
+            .filter(|tool| {
+                group_of_tool(tool.name.as_ref()).is_none_or(|group| self.group_gate.enabled(group))
+            })
+            .collect();
+        Ok(rmcp::model::ListToolsResult {
+            result_type: Some(rmcp::model::ResultType::COMPLETE),
+            tools,
+            meta: None,
+            next_cursor: None,
+            ttl_ms: supports_cache_hints.then_some(0),
+            cache_scope: supports_cache_hints.then_some(rmcp::model::CacheScope::Public),
+        })
+    }
+
+    fn get_tool(&self, name: &str) -> Option<rmcp::model::Tool> {
+        match group_of_tool(name) {
+            Some(group) if !self.group_gate.enabled(group) => None,
+            _ => Self::tool_router().get(name).cloned(),
+        }
+    }
+}
 
 async fn run_audit_with_timeout<T>(
     timeout_ms: u64,

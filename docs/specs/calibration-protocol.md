@@ -297,7 +297,9 @@ avec le porteur est l'extraction, traitée au §5.
 
 ## 7. Outillage
 
-`tools/calibration/` — consolidé depuis le harnais jetable de #339.
+`tools/calibration/` — consolidé depuis le harnais jetable de #339. Le
+[`docs/eval/calibration-protocole.md`](../eval/calibration-protocole.md) en donne le résumé
+opérationnel ; ce document reste la référence des contrôles et de l'état des lots.
 
 | Fichier | Rôle |
 |---|---|
@@ -307,6 +309,7 @@ avec le porteur est l'extraction, traitée au §5.
 | `prompts/neutre.txt` | consigne modèle qui ne donne que le texte officiel du test, sans règle de pertinence |
 | `recheck.py` | re-vérification à l'aveugle d'un sous-ensemble, et calcul de la cohérence test-retest de l'étiqueteur |
 | `run_models.py` | exécute un modèle sur un lot. Backends `ollama` (local) et `openai`. **Le backend externe refuse de partir sans `--allow-external`** et ne reçoit la clé que par nom de variable d'environnement, jamais en ligne de commande |
+| `validate_lot.py` | contrôle de composition avant étiquetage (taille/IC95, équilibre, ancres dont une factuellement fausse), puis couverture et justification ; affiche kappa et IC95 sans juger l'accord humain / règle. Tests sur lot jouet : `python3 -m unittest test_validate_lot -v` |
 | `score.py` | accord, kappa de Cohen, intervalles de Wilson, matrice de confusion, repère trivial, ancres, et **phi(justification, verdict)** — le contrôle de collinéarité du §2 |
 
 ## 8. État

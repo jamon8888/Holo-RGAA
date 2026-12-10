@@ -23,6 +23,7 @@ rgaa-storage = { path = "../rgaa-storage" }
 rgaa-orchestrator = { path = "../rgaa-orchestrator" }
 rgaa-license = { path = "../rgaa-license", features = ["axum"] }
 rgaa-remediation = { path = "../rgaa-remediation" }
+rgaa-collecteur-depot = { path = "../rgaa-collecteur-depot" }
 rgaa-obscura = { path = "../rgaa-obscura" }
 rgaa-spider = { path = "../rgaa-spider" }
 axum = "0.7"
@@ -49,3 +50,4 @@ csv = "1.4"
 toml = { workspace = true }
 # Même crate que `reqwest-egress` des dépendances : les tests parlent HTTP brut aux serveurs locaux.
 reqwest-egress = { package = "reqwest", version = "0.13", features = ["json"] }
+tempfile = "3"

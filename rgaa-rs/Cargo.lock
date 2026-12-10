@@ -9049,6 +9049,7 @@ name = "rgaa-spider"
 version = "0.1.0"
 dependencies = [
  "futures",
+ "psl",
  "rig-core",
  "schemars 1.2.3",
  "serde",

@@ -11,7 +11,7 @@ use rgaa_core::{AuditType, CrawlConfig};
 use rgaa_license::LicenseGate;
 use rgaa_orchestrator::Orchestrator;
 
-use crate::groups::{group_of_tool, AllGroups, GroupGate};
+use crate::groups::{group_of_tool, GroupGate, LicenseGroups};
 use crate::license::{denial_error_data_for_tool, tool_license, LicenseOutcome, ToolLicense};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -1492,6 +1492,10 @@ impl ToolServer {
         storage: Arc<dyn AuditStorageService>,
         analysis: Arc<dyn AnalysisService>,
     ) -> Self {
+        let license = Arc::new(LicenseGate::from_env(
+            false,
+            crate::license::upgrade_url_from_env(),
+        ));
         Self {
             analyze_service: analyze,
             remediation_service: remediation,
@@ -1503,16 +1507,14 @@ impl ToolServer {
             // quota (a counter in a user-writable file is not enforceable on
             // the user's own machine). The hosted HTTP server replaces it
             // with a metering gate through `with_license`.
-            license: Arc::new(LicenseGate::from_env(
-                false,
-                crate::license::upgrade_url_from_env(),
-            )),
-            group_gate: Arc::new(AllGroups),
+            license: Arc::clone(&license),
+            group_gate: Arc::new(LicenseGroups::new(Arc::clone(&license))),
         }
     }
 
     /// Replaces the licence gate every tool call is checked against.
     pub fn with_license(mut self, gate: Arc<LicenseGate>) -> Self {
+        self.group_gate = Arc::new(LicenseGroups::new(Arc::clone(&gate)));
         self.license = gate;
         self
     }
@@ -1529,15 +1531,19 @@ impl ToolServer {
 
     /// Returns only grouped tools covered by the installed plugins/licence.
     pub fn available_tool_names(&self) -> Vec<&'static str> {
+        Self::tool_names()
+            .into_iter()
+            .filter(|name| group_of_tool(name).is_none_or(|group| self.group_gate.enabled(group)))
+            .collect()
+    }
+
+    /// The registered MCP tools, minus those whose group is not enabled.
+    pub fn available_tools(&self) -> Vec<rmcp::model::Tool> {
         Self::tool_router()
             .list_all()
             .into_iter()
-            .filter_map(|tool| {
-                let name = tool.name.as_ref();
-                group_of_tool(name).filter(|group| self.group_gate.enabled(group))?;
-                Self::tool_names()
-                    .into_iter()
-                    .find(|candidate| *candidate == name)
+            .filter(|tool| {
+                group_of_tool(tool.name.as_ref()).is_none_or(|group| self.group_gate.enabled(group))
             })
             .collect()
     }
@@ -1646,7 +1652,11 @@ macro_rules! tool_router_impl {
                 #[tool(name = "compte.auditer_compte_client", description = "Auditer les groupes actifs d'un compte client.")]
                 pub async fn auditer_compte_client(&self, request: rmcp::handler::server::wrapper::Parameters<AuditerCompteClientInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
                     self.admit("compte.auditer_compte_client")?;
-                    auditer_compte_client(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
+                    let input = request.0;
+                    if let Err(error) = self.license.track_followed_account(&input.compte_id) {
+                        tracing::warn!(error = %error, compte_id = %input.compte_id, "monthly followed-account count was not saved");
+                    }
+                    auditer_compte_client(input).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
                 #[tool(name = "compte.opportunites_compte_client", description = "Lire les opportunités déterministes d'un compte client.")]
                 pub async fn opportunites_compte_client(&self, request: rmcp::handler::server::wrapper::Parameters<CompteClientInput>) -> Result<rmcp::handler::server::wrapper::Json<serde_json::Value>, ErrorData> {
@@ -2171,13 +2181,7 @@ impl ServerHandler for ToolServer {
         let supports_cache_hints = context
             .protocol_version()
             .is_some_and(|version| version >= rmcp::model::ProtocolVersion::V_2026_07_28);
-        let tools = Self::tool_router()
-            .list_all()
-            .into_iter()
-            .filter(|tool| {
-                group_of_tool(tool.name.as_ref()).is_none_or(|group| self.group_gate.enabled(group))
-            })
-            .collect();
+        let tools = self.available_tools();
         Ok(rmcp::model::ListToolsResult {
             result_type: Some(rmcp::model::ResultType::COMPLETE),
             tools,

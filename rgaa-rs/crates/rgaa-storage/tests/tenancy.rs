@@ -231,3 +231,138 @@ async fn org_isolation_stale_children_hash_and_cascade() {
         .expect("checkpoint orphan check");
     assert_eq!(remaining, 0, "cascade must not leave stale checkpoints");
 }
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
+async fn account_purge_cascades_capture_dom_bundle_and_derivatives() {
+    let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");
+    let storage = PostgresStorage::new(&url)
+        .await
+        .expect("connect and provision schema");
+    let repo = Repository::new(storage.pool());
+    let org = repo
+        .create_organization("account-purge-test", "free")
+        .await
+        .expect("organization");
+    let account = uuid::Uuid::new_v4();
+    let survivor = uuid::Uuid::new_v4();
+    sqlx::query("INSERT INTO comptes_clients (id, org_id, nom, statut) VALUES ($1, $2, 'purged', 'client'), ($3, $2, 'survivor', 'client')")
+        .bind(account)
+        .bind(org.id)
+        .bind(survivor)
+        .execute(storage.pool())
+        .await
+        .expect("accounts");
+
+    let audit_id = format!("account-purge-{}", uuid::Uuid::new_v4());
+    let survivor_audit_id = format!("account-survivor-{}", uuid::Uuid::new_v4());
+    for (id, compte_id) in [(&audit_id, account), (&survivor_audit_id, survivor)] {
+        sqlx::query(
+            "INSERT INTO audits (id, url, data, taux_global, etat_conformite, org_id, compte_id) \
+             VALUES ($1, 'https://example.test', '{\"capture\":\"png\",\"dom\":\"html\"}', 0, 'inconnu', $2, $3)",
+        )
+        .bind(id)
+        .bind(org.id)
+        .bind(compte_id)
+        .execute(storage.pool())
+        .await
+        .expect("audit with capture and DOM");
+    }
+    sqlx::query(
+        "INSERT INTO findings (id, audit_id, finding_id, rule, url, target, status, fingerprint, source, org_id, compte_id) \
+         VALUES ($1, $2, 'finding', 'image-alt', 'https://example.test', 'img', 'fail', 'hash', 'axe', $3, $4)",
+    )
+    .bind(uuid::Uuid::new_v4())
+    .bind(&audit_id)
+    .bind(org.id)
+    .bind(account)
+    .execute(storage.pool())
+    .await
+    .expect("finding");
+    sqlx::query(
+        "INSERT INTO audit_bundle_versions (id, audit_id, version, bundle_hash, schema_version, org_id, compte_id) \
+         VALUES ($1, $2, 1, 'bundle-hash', '1', $3, $4)",
+    )
+    .bind(uuid::Uuid::new_v4())
+    .bind(&audit_id)
+    .bind(org.id)
+    .bind(account)
+    .execute(storage.pool())
+    .await
+    .expect("bundle");
+    sqlx::query(
+        "INSERT INTO checkpoints (id, audit_id, checkpoint_id, criterion_id, status, summary, org_id, compte_id) \
+         VALUES ($1, $2, 'checkpoint', '1.1', 'fail', 'summary', $3, $4)",
+    )
+    .bind(uuid::Uuid::new_v4())
+    .bind(&audit_id)
+    .bind(org.id)
+    .bind(account)
+    .execute(storage.pool())
+    .await
+    .expect("checkpoint");
+    sqlx::query(
+        "INSERT INTO audit_logs (id, audit_id, action, org_id, compte_id) \
+         VALUES ($1, $2, 'captured', $3, $4)",
+    )
+    .bind(format!("purge-log-{}", uuid::Uuid::new_v4()))
+    .bind(&audit_id)
+    .bind(org.id)
+    .bind(account)
+    .execute(storage.pool())
+    .await
+    .expect("audit log");
+    sqlx::query(
+        "INSERT INTO audit_batches (batch_id, record, org_id, created_at, expires_at, compte_id) \
+         VALUES ($1, '{}', $2, now(), now(), $3)",
+    )
+    .bind(format!("purge-batch-{}", uuid::Uuid::new_v4()))
+    .bind(org.id)
+    .bind(account)
+    .execute(storage.pool())
+    .await
+    .expect("audit batch");
+
+    sqlx::query("DELETE FROM comptes_clients WHERE org_id = $1 AND id = $2")
+        .bind(org.id)
+        .bind(account)
+        .execute(storage.pool())
+        .await
+        .expect("purge account");
+    for query in [
+        "SELECT count(*) FROM audits WHERE org_id = $1 AND compte_id = $2",
+        "SELECT count(*) FROM findings WHERE org_id = $1 AND compte_id = $2",
+        "SELECT count(*) FROM checkpoints WHERE org_id = $1 AND compte_id = $2",
+        "SELECT count(*) FROM audit_bundle_versions WHERE org_id = $1 AND compte_id = $2",
+        "SELECT count(*) FROM audit_logs WHERE org_id = $1 AND compte_id = $2",
+        "SELECT count(*) FROM audit_batches WHERE org_id = $1 AND compte_id = $2",
+    ] {
+        let count: i64 = sqlx::query_scalar(query)
+            .bind(org.id)
+            .bind(account)
+            .fetch_one(storage.pool())
+            .await
+            .expect("purged rows");
+        assert_eq!(count, 0, "purge left account artifacts");
+    }
+    let survivor_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audits WHERE org_id = $1 AND compte_id = $2")
+            .bind(org.id)
+            .bind(survivor)
+            .fetch_one(storage.pool())
+            .await
+            .expect("survivor audit");
+    assert_eq!(survivor_count, 1, "purge crossed account boundary");
+
+    // audits.org_id has no ON DELETE CASCADE (003_tenancy.sql), so the surviving audit must go first.
+    sqlx::query("DELETE FROM audits WHERE org_id = $1")
+        .bind(org.id)
+        .execute(storage.pool())
+        .await
+        .expect("cleanup audits");
+    sqlx::query("DELETE FROM organizations WHERE id = $1")
+        .bind(org.id)
+        .execute(storage.pool())
+        .await
+        .expect("cleanup organization");
+}

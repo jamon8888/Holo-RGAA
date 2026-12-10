@@ -181,6 +181,24 @@ async fn compte_tool_is_dispatched_over_http_and_rejects_unknown_input() {
 }
 
 #[tokio::test]
+async fn validation_request_reaches_the_http_handler() {
+    let (addr, _h) = spawn(Duration::ZERO).await;
+    let response = rpc(addr, serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "compte_demander_validation", "arguments": {
+            "compte_id": "00000000-0000-0000-0000-000000000001", "cible": "", "empreinte": "hash", "motif": "test"
+        }}
+    })).await;
+    assert!(
+        response["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("validation request fields must not be empty"),
+        "{response}"
+    );
+}
+
+#[tokio::test]
 async fn call_list_criteria_returns_106_criteria() {
     let (addr, _h) = spawn(Duration::ZERO).await;
     let resp = rpc(

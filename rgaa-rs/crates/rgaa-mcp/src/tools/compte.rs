@@ -1,4 +1,7 @@
 use crate::server::McpFailure;
+use chrono::Utc;
+use rgaa_connecteurs::{Periode, LIGNES_PAR_PAGE_MAX};
+use rgaa_research::{estimer, Estimation, EtatPlan, PlanRecherche};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, path::Path};
@@ -159,6 +162,65 @@ pub(crate) async fn auditer_compte_client(
     .await
 }
 
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CompteDemanderValidationInput {
+    pub compte_id: String,
+    pub cible: String,
+    pub empreinte: String,
+    pub motif: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CompteDemanderValidationResponse {
+    pub demande_id: String,
+    pub statut: String,
+}
+
+/// Creates a pending review request. It deliberately has no decision, approval or token field.
+pub(crate) async fn compte_demander_validation(
+    input: CompteDemanderValidationInput,
+) -> Result<CompteDemanderValidationResponse, McpFailure> {
+    validate_account_id(&input.compte_id)?;
+    if input.cible.trim().is_empty()
+        || input.empreinte.trim().is_empty()
+        || input.motif.trim().is_empty()
+    {
+        return Err(McpFailure::invalid(
+            "validation request fields must not be empty",
+        ));
+    }
+    let path = std::env::var("RGAA_COMPTE_VALIDATIONS")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| {
+            McpFailure::unsupported(
+                "no validation request spool configured; set RGAA_COMPTE_VALIDATIONS",
+            )
+        })?;
+    let id = format!(
+        "{}-{}",
+        input.compte_id,
+        rgaa_remediation::deliverable_hash(input.empreinte.as_bytes())
+            .trim_start_matches("rgaa-deliverable-v1-")
+    );
+    let request = serde_json::json!({"demande_id": id, "compte_id": input.compte_id, "cible": input.cible, "empreinte": input.empreinte, "motif": input.motif, "statut": "en_attente"});
+    tokio::fs::create_dir_all(&path)
+        .await
+        .map_err(|_| McpFailure::execution("cannot create validation request spool"))?;
+    tokio::fs::write(
+        Path::new(&path).join(format!("{id}.json")),
+        serde_json::to_vec(&request)
+            .map_err(|_| McpFailure::execution("cannot encode validation request"))?,
+    )
+    .await
+    .map_err(|_| McpFailure::execution("cannot write validation request"))?;
+    Ok(CompteDemanderValidationResponse {
+        demande_id: id,
+        statut: "en_attente".into(),
+    })
+}
+
 pub(crate) async fn compte_proposer_levier(
     input: CompteProposerLevierInput,
 ) -> Result<CompteProposerLevierResponse, McpFailure> {
@@ -169,6 +231,113 @@ pub(crate) async fn compte_proposer_levier(
             McpFailure::unsupported("no lever registry configured; set RGAA_COMPTE_LEVIERS")
         })?;
     deposer_proposition(input, &registre).await
+}
+
+/// Proposition de plan Auto Research (F-AR-1, décisions D7/D8/D16).
+///
+/// `deny_unknown_fields` refuse tout champ prix, statut ou validation fourni
+/// par l'appelant (leçon B9/#613) : le prix vient de la configuration de
+/// l'instance et l'approbation reste un acte humain hors bande (R10).
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CompteProposerRechercheInput {
+    pub compte_id: String,
+    pub description: String,
+    pub marche: String,
+    pub langue: String,
+    #[serde(default)]
+    pub concurrents: Vec<String>,
+    #[serde(default)]
+    pub seeds: Vec<String>,
+    /// Pages à auditer, bornées pour éviter un plan démesuré.
+    pub pages: u32,
+    /// Requêtes à collecter, bornées de la même façon.
+    pub requetes: u32,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CompteProposerRechercheResponse {
+    pub plan_id: String,
+    pub etat: EtatPlan,
+    pub estimation: Estimation,
+    pub periode_debut: String,
+    pub periode_fin: String,
+    /// Toujours `false` ici : la persistance arrive avec le contrat #622.
+    pub stored: bool,
+    /// Pourquoi l'identifiant n'est pas encore relisible (NF-U3).
+    pub raison: String,
+}
+
+pub(crate) async fn compte_proposer_recherche(
+    input: CompteProposerRechercheInput,
+) -> Result<CompteProposerRechercheResponse, McpFailure> {
+    let cout_par_page = std::env::var("RGAA_RESEARCH_COUT_PAR_PAGE")
+        .ok()
+        .filter(|valeur| !valeur.trim().is_empty())
+        .ok_or_else(|| {
+            McpFailure::unsupported(
+                "research cost per page is not configured; set RGAA_RESEARCH_COUT_PAR_PAGE from the instance configuration",
+            )
+        })?
+        .parse::<f64>()
+        .map_err(|_| McpFailure::invalid("invalid research cost per page"))?;
+    proposer_recherche(input, cout_par_page)
+}
+
+fn proposer_recherche(
+    input: CompteProposerRechercheInput,
+    cout_par_page: f64,
+) -> Result<CompteProposerRechercheResponse, McpFailure> {
+    let invalide = |message: &str| McpFailure::invalid(message);
+    if input.compte_id.trim().is_empty() || input.compte_id.chars().count() > 128 {
+        return Err(invalide("invalid account identifier"));
+    }
+    if input.description.trim().is_empty() || input.description.chars().count() > 4096 {
+        return Err(invalide("invalid site description"));
+    }
+    if input.marche.trim().is_empty() || input.langue.trim().is_empty() {
+        return Err(invalide("market and language are required"));
+    }
+    if input.concurrents.len() > 50 || input.seeds.len() > 200 {
+        return Err(invalide("too many competitors or seeds"));
+    }
+    if input.pages > 100_000 || input.requetes > 1_000_000 {
+        return Err(invalide("research limits exceeded"));
+    }
+    if !cout_par_page.is_finite() || cout_par_page < 0.0 {
+        return Err(invalide("invalid research cost per page"));
+    }
+
+    let periode = Periode::courante(Utc::now().date_naive());
+    let plan = PlanRecherche {
+        id: format!(
+            "plan-{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ),
+        compte: input.compte_id,
+        description: input.description,
+        marche: input.marche,
+        langue: input.langue,
+        concurrents: input.concurrents,
+        seeds: input.seeds,
+        etat: EtatPlan::Estimated,
+    };
+    let estimation = estimer(
+        input.pages,
+        input.requetes,
+        cout_par_page,
+        LIGNES_PAR_PAGE_MAX,
+    );
+    Ok(CompteProposerRechercheResponse {
+        plan_id: plan.id,
+        etat: plan.etat,
+        estimation,
+        periode_debut: periode.debut.to_string(),
+        periode_fin: periode.fin.to_string(),
+        stored: false,
+        raison: "plan non persisté : contrat de stockage #622 et approbation #573 non encore disponibles"
+            .into(),
+    })
 }
 
 /// Writes a pending proposal next to the registry. Never writes the registry:
@@ -309,6 +478,13 @@ struct CompteBriefAsset {
     valeur: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct MemoireAgence {
+    ton: String,
+    secteurs: Vec<String>,
+    references: Vec<String>,
+}
+
 pub(crate) async fn compte_brief(input: CompteBriefInput) -> Result<String, McpFailure> {
     let base = std::env::var("RGAA_COMPTE_BASE_URL").map_err(|_| compte_configuration_error())?;
     let key = std::env::var("RGAA_COMPTE_API_KEY").map_err(|_| compte_configuration_error())?;
@@ -351,7 +527,11 @@ async fn compte_brief_to(
         Some(paths) => Some(evaluate_brief_opportunities(&input.opportunites, date, paths).await?),
         None => None,
     };
-    build_compte_brief(input, account, date, opportunites)
+    let memoire_value =
+        compte_request_to(base, key, reqwest::Method::GET, "/v1/agence/memoire", None).await?;
+    let memoire: MemoireAgence = serde_json::from_value(memoire_value)
+        .map_err(|_| McpFailure::execution("Compte API returned invalid agency memory"))?;
+    build_compte_brief(input, account, date, opportunites, memoire)
 }
 
 fn validate_brief_assets(
@@ -376,6 +556,7 @@ fn build_compte_brief(
     account: CompteBriefAccount,
     date: chrono::NaiveDate,
     opportunites: Option<Vec<rgaa_opportunites::Opportunite>>,
+    memoire: MemoireAgence,
 ) -> Result<String, McpFailure> {
     let compte = rgaa_brief::Compte {
         nom: account.nom,
@@ -410,6 +591,24 @@ fn build_compte_brief(
     .to_markdown();
     if opportunites.is_none() {
         markdown.push_str("\n\nOpportunités non évaluées : aucun catalogue d’instance configuré.");
+    }
+    if !memoire.ton.trim().is_empty()
+        || !memoire.secteurs.is_empty()
+        || !memoire.references.is_empty()
+    {
+        markdown.push_str("\n\nMémoire de l’agence");
+        if !memoire.ton.trim().is_empty() {
+            markdown.push_str("\n- Ton : ");
+            markdown.push_str(memoire.ton.trim());
+        }
+        if !memoire.secteurs.is_empty() {
+            markdown.push_str("\n- Secteurs : ");
+            markdown.push_str(&memoire.secteurs.join(", "));
+        }
+        if !memoire.references.is_empty() {
+            markdown.push_str("\n- Références : ");
+            markdown.push_str(&memoire.references.join(", "));
+        }
     }
     Ok(markdown)
 }
@@ -736,6 +935,50 @@ pub(crate) fn validate_account_id(value: &str) -> Result<(), McpFailure> {
 mod tests {
     use super::*;
 
+    fn recherche_input() -> CompteProposerRechercheInput {
+        serde_json::from_value(serde_json::json!({
+            "compte_id": "compte-1",
+            "description": "Boutique de livres audio",
+            "marche": "FR",
+            "langue": "fr",
+            "concurrents": ["https://concurrent.example/"],
+            "seeds": ["livre audio"],
+            "pages": 10,
+            "requetes": 60000,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn proposition_recherche_refuse_prix_statut_et_validation() {
+        for champ in ["prix", "cout_par_page", "statut", "validation", "approuve"] {
+            let mut valeur = serde_json::to_value(recherche_input()).unwrap();
+            valeur
+                .as_object_mut()
+                .unwrap()
+                .insert(champ.into(), serde_json::json!(1));
+            assert!(
+                serde_json::from_value::<CompteProposerRechercheInput>(valeur).is_err(),
+                "{champ} doit être refusé"
+            );
+        }
+    }
+
+    #[test]
+    fn proposition_recherche_est_estimee_non_persistee_et_sans_approbation() {
+        let reponse = proposer_recherche(recherche_input(), 0.13).unwrap();
+        assert!(reponse.plan_id.starts_with("plan-"));
+        assert_eq!(reponse.etat, EtatPlan::Estimated);
+        assert_eq!(reponse.estimation.cout_estime, 1.3);
+        assert_eq!(reponse.estimation.appels_gsc, 3);
+        assert!(!reponse.stored);
+        assert!(reponse.raison.contains("#622"));
+        let fin = chrono::NaiveDate::parse_from_str(&reponse.periode_fin, "%Y-%m-%d").unwrap();
+        assert_eq!(fin, Utc::now().date_naive() - chrono::Duration::days(3));
+        assert!(reponse.etat.avancer(EtatPlan::Approved).is_err());
+        assert!(proposer_recherche(recherche_input(), -1.0).is_err());
+    }
+
     // Comparer les valeurs ne suffit pas : 0x20000 est juste sur x86_64 (la CI) et faux
     // sur aarch64. On vérifie la source, sans les blancs pour ignorer la mise en forme ;
     // concat! évite que le motif se trouve lui-même.
@@ -862,12 +1105,33 @@ mod tests {
             mandat_present: false,
         };
         let date = parse_brief_date("2026-12-04").expect("fixture date");
-        let markdown =
-            build_compte_brief(input.clone(), account.clone(), date, None).expect("brief");
+        let markdown = build_compte_brief(
+            input.clone(),
+            account.clone(),
+            date,
+            None,
+            MemoireAgence {
+                ton: String::new(),
+                secteurs: vec![],
+                references: vec![],
+            },
+        )
+        .expect("brief");
         assert!(markdown.contains("aucun catalogue d’instance configuré"));
         assert_eq!(
             markdown,
-            build_compte_brief(input, account, date, None).expect("brief")
+            build_compte_brief(
+                input,
+                account,
+                date,
+                None,
+                MemoireAgence {
+                    ton: String::new(),
+                    secteurs: vec![],
+                    references: vec![]
+                }
+            )
+            .expect("brief")
         );
     }
 
@@ -1005,6 +1269,11 @@ origine = "verdict_automatique"
             },
             date,
             Some(opportunities),
+            MemoireAgence {
+                ton: String::new(),
+                secteurs: vec![],
+                references: vec![],
+            },
         )
         .expect("brief with catalogue opportunity");
         assert!(markdown.contains("Offre factice"));
@@ -1233,16 +1502,32 @@ origine = "verdict_automatique"
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("local listener");
         let address = listener.local_addr().expect("listener address");
         let server = std::thread::spawn(move || {
-            for (status, body) in [
+            for (path, status, body) in [
                 (
+                    "/v1/comptes/00000000-0000-0000-0000-000000000001",
                     "200 OK",
                     r#"{"nom":"Prospect API","statut":"prospect","mandat_present":true}"#,
                 ),
                 (
+                    "/v1/agence/memoire",
+                    "200 OK",
+                    r#"{"ton":"direct","secteurs":[],"references":[]}"#,
+                ),
+                (
+                    "/v1/comptes/00000000-0000-0000-0000-000000000001",
                     "200 OK",
                     r#"{"nom":"Prospect API","statut":"prospect","mandat_present":false}"#,
                 ),
-                ("404 Not Found", r#"{"message":"secret-key"}"#),
+                (
+                    "/v1/agence/memoire",
+                    "200 OK",
+                    r#"{"ton":"direct","secteurs":[],"references":[]}"#,
+                ),
+                (
+                    "/v1/comptes/00000000-0000-0000-0000-000000000001",
+                    "404 Not Found",
+                    r#"{"message":"secret-key"}"#,
+                ),
             ] {
                 let (mut stream, _) = listener.accept().expect("local client connection");
                 let mut request = Vec::new();
@@ -1255,7 +1540,7 @@ origine = "verdict_automatique"
                     }
                 }
                 let request = String::from_utf8_lossy(&request);
-                assert!(request.starts_with("GET /v1/comptes/00000000-0000-0000-0000-000000000001"));
+                assert!(request.starts_with(&format!("GET {path}")), "{request}");
                 assert!(request
                     .to_ascii_lowercase()
                     .contains("authorization: bearer secret-key"));

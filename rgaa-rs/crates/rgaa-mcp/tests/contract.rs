@@ -33,6 +33,8 @@ fn unlicensed_group_is_absent_from_discovery() {
     assert!(names.contains(&"a11y.analyze"));
     assert!(!names.contains(&"depot.source_map"));
     assert!(!names.contains(&"source_map"));
+    assert!(!names.contains(&"compte_proposer_recherche"));
+    assert!(!names.contains(&"compte_demander_validation"));
     // `tools/list` over HTTP and stdio shares this filter.
     let tools = server.available_tools();
     assert!(tools.iter().any(|t| t.name == "a11y.analyze"));
@@ -45,24 +47,58 @@ fn unlicensed_group_is_absent_from_discovery() {
 #[test]
 fn exposes_every_registered_agent_tool() {
     let names = ToolServer::tool_names();
-    for expected in [
+    #[cfg_attr(not(feature = "dev-explore"), allow(unused_mut))]
+    let mut expected: Vec<&str> = vec![
         "a11y.analyze",
         "a11y.remediate",
+        "a11y.igt",
         "a11y.audit_url",
+        "a11y.get_audit_result",
+        "a11y.list_audits",
+        "a11y.list_criteria",
+        "a11y.lint_static",
         "depot.source_map",
+        "a11y.verify_fix",
+        "a11y.get_test_methodology",
+        "a11y.list_analysis_plugins",
+        "a11y.run_analysis_plugin",
         "compte.list_comptes_clients",
+        "compte.get_compte_client",
+        "compte.creer_compte_client",
+        "compte.ajouter_actif",
+        "compte.importer_comptes_clients",
+        "compte.brief_de_compte",
+        "compte.proposer_levier",
         "compte.cartographier_compte_client",
         "compte.auditer_compte_client",
         "compte.opportunites_compte_client",
         "compte.veille_ecarts",
         "analyze",
+        "remediate",
+        "igt",
+        "audit_url",
+        "get_audit_result",
+        "list_audits",
+        "list_criteria",
+        "lint_static",
         "source_map",
-    ] {
-        assert!(
-            names.contains(&expected),
-            "missing registered tool {expected}"
-        );
-    }
+        "verify_fix",
+        "get_test_methodology",
+        "list_analysis_plugins",
+        "run_analysis_plugin",
+        "compte_list",
+        "compte_get",
+        "compte_create",
+        "compte_add_asset",
+        "compte_import",
+        "compte_brief",
+        "compte_proposer_levier",
+        "compte_proposer_recherche",
+        "compte_demander_validation",
+    ];
+    #[cfg(feature = "dev-explore")]
+    expected.insert(0, "explore");
+    assert_eq!(names.to_vec(), expected);
 }
 
 #[test]

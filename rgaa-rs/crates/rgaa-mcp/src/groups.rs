@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use rgaa_license::LicenseGate;
-
 /// Groupes connus par le moteur. Les noms sont ceux du contrat MCP.
 pub const GROUPS: &[&str] = &[
     "a11y",
@@ -77,9 +76,22 @@ pub fn group_of_tool(name: &str) -> Option<&str> {
         | "compte_add_asset"
         | "compte_import"
         | "compte_brief"
-        | "compte_proposer_levier" => "compte",
+        | "compte_proposer_levier"
+        | "compte_proposer_recherche"
+        | "compte_demander_validation" => "compte",
         _ => return None,
     })
+}
+
+/// Returns the dispatch name for a canonical or legacy MCP tool name.
+///
+/// Qualified names are reduced to their final component only when their
+/// group is known; legacy names are returned unchanged.
+pub fn dispatch_name(name: &str) -> &str {
+    match name.split_once('.') {
+        Some((_, dispatch_name)) if group_of_tool(name).is_some() => dispatch_name,
+        _ => name,
+    }
 }
 
 #[cfg(test)]
@@ -92,7 +104,12 @@ mod tests {
         assert_eq!(group_of_tool("analyze"), Some("a11y"));
         assert_eq!(group_of_tool("depot.source_map"), Some("depot"));
         assert_eq!(group_of_tool("source_map"), Some("depot"));
+        assert_eq!(group_of_tool("compte_proposer_recherche"), Some("compte"));
+        assert_eq!(group_of_tool("compte_demander_validation"), Some("compte"));
         assert_eq!(group_of_tool("unknown"), None);
+        assert_eq!(dispatch_name("a11y.analyze"), "analyze");
+        assert_eq!(dispatch_name("analyze"), "analyze");
+        assert_eq!(dispatch_name("unknown.analyze"), "unknown.analyze");
     }
 
     #[test]

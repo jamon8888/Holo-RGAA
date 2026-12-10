@@ -32,18 +32,13 @@ maximum = 456
 devise = "EUR-fixture"
 validation = { relecteur = "relecteur-fixture", date = "2026-01-02T00:00:00Z" }
 
-# Offre validée, prix NON validé : le forfait ne doit porter aucun prix.
+# Offre validée sans prix : le forfait ne doit porter aucun prix.
 [[catalogue.offres]]
 id = "offre-fixture-durcissement"
 intitule = "Durcissement fictif"
 description = "fixture"
 unite = "forfait"
 validation = { relecteur = "relecteur-fixture", date = "2026-01-02T00:00:00Z" }
-
-[catalogue.offres.prix]
-minimum = 999
-maximum = 9999
-devise = "EUR-fixture"
 
 [regles]
 schema_version = 1

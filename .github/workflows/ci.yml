@@ -407,7 +407,7 @@ jobs:
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/rgaa
           RUSTC_WRAPPER: sccache
         run: |
-          cargo nextest run -p rgaa-api --run-ignored ignored-only \
+          cargo nextest run -p rgaa-api --test-threads 1 --run-ignored ignored-only \
             -E 'test(foreign_account_is_hidden_as_not_found) or test(imports_thirty_accounts_in_under_two_minutes) or test(active_account_routes_refuse_a_prospect_without_mandate)'
           cargo nextest run -p rgaa-storage --run-ignored ignored-only \
             -E 'test(org_isolation_stale_children_hash_and_cascade)'

@@ -115,8 +115,31 @@ async fn tools_list_returns_every_registered_tool() {
     assert_eq!(
         names,
         vec![
+            "a11y.analyze",
+            "a11y.audit_url",
+            "a11y.get_audit_result",
+            "a11y.get_test_methodology",
+            "a11y.igt",
+            "a11y.lint_static",
+            "a11y.list_analysis_plugins",
+            "a11y.list_audits",
+            "a11y.list_criteria",
+            "a11y.remediate",
+            "a11y.run_analysis_plugin",
+            "a11y.verify_fix",
             "analyze",
             "audit_url",
+            "compte.ajouter_actif",
+            "compte.auditer_compte_client",
+            "compte.brief_de_compte",
+            "compte.cartographier_compte_client",
+            "compte.creer_compte_client",
+            "compte.get_compte_client",
+            "compte.importer_comptes_clients",
+            "compte.list_comptes_clients",
+            "compte.opportunites_compte_client",
+            "compte.proposer_levier",
+            "compte.veille_ecarts",
             "compte_add_asset",
             "compte_brief",
             "compte_create",
@@ -125,6 +148,8 @@ async fn tools_list_returns_every_registered_tool() {
             "compte_import",
             "compte_list",
             "compte_proposer_levier",
+            "compte_proposer_recherche",
+            "depot.source_map",
             "get_audit_result",
             "get_test_methodology",
             "igt",
@@ -219,6 +244,24 @@ async fn compte_demander_validation_is_dispatched_over_http() {
     assert!(
         resp["error"].is_object() && !message.contains("unknown tool"),
         "must reach the handler and fail on the account id: {resp}"
+    );
+}
+
+#[tokio::test]
+async fn validation_request_reaches_the_http_handler() {
+    let (addr, _h) = spawn(Duration::ZERO).await;
+    let response = rpc(addr, serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "compte_demander_validation", "arguments": {
+            "compte_id": "00000000-0000-0000-0000-000000000001", "cible": "", "empreinte": "hash", "motif": "test"
+        }}
+    })).await;
+    assert!(
+        response["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("validation request fields must not be empty"),
+        "{response}"
     );
 }
 

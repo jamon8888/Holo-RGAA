@@ -287,7 +287,62 @@ async fn automatic_estimator_returns_unresolved_ids_on_provider_or_shape_failure
         assert_eq!(results["4.2"].automated_verdict, None);
         assert_eq!(results["4.2"].verified_status, None);
         assert!(results["4.2"].review_required);
+        if status == 500 {
+            assert!(results["4.2"].review_reason.as_deref().is_some_and(
+                |reason| reason.starts_with("automatic estimate provider call failed")
+            ));
+        }
         request.recv().unwrap();
         server.join().unwrap();
     }
+}
+
+fn ia_criterion() -> Criterion {
+    Criterion {
+        id: "1.3",
+        title: "Test Criterion".to_string(),
+        classification: Classification::IaAssiste,
+        wcag_refs: "1.1.1",
+    }
+}
+
+#[tokio::test]
+async fn evaluate_criterion_flags_llm_unavailable_only_on_provider_failure() {
+    // NF-6: a provider outage goes to review with cause `llm_unavailable`,
+    // while a reply that came back is not an outage.
+    let (config, request, server) = estimate_provider("{}", 500);
+    let agent = RgaaAgent::new(&config).await.unwrap();
+    let failed = agent
+        .evaluate_criterion(&ia_criterion(), &estimate_context())
+        .await;
+    request.recv().unwrap();
+    server.join().unwrap();
+    assert_eq!(failed.source, "agent-error");
+    assert!(failed.review_required);
+    assert_eq!(failed.review_reason.as_deref(), Some("llm_unavailable"));
+
+    let reply = r#"{"verdict":"pass","confidence":0.9,"justification":"ok"}"#;
+    let (config, request, server) = estimate_provider(reply, 200);
+    let agent = RgaaAgent::new(&config).await.unwrap();
+    let answered = agent
+        .evaluate_criterion(&ia_criterion(), &estimate_context())
+        .await;
+    request.recv().unwrap();
+    server.join().unwrap();
+    assert_eq!(answered.source, "agent");
+    assert_ne!(answered.review_reason.as_deref(), Some("llm_unavailable"));
+}
+
+#[tokio::test]
+async fn run_ia_assiste_flags_llm_unavailable_on_provider_failure() {
+    let (config, request, server) = estimate_provider("{}", 500);
+    let agent = std::sync::Arc::new(RgaaAgent::new(&config).await.unwrap());
+    let results = agent
+        .run_ia_assiste(vec![ia_criterion()], estimate_context())
+        .await;
+    request.recv().unwrap();
+    server.join().unwrap();
+    let result = &results["1.3"];
+    assert!(result.review_required);
+    assert_eq!(result.review_reason.as_deref(), Some("llm_unavailable"));
 }

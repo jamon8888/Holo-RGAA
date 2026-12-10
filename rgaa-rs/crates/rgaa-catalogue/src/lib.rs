@@ -3,7 +3,7 @@
 use std::{collections::HashSet, fmt, fs::File, io::Read, path::Path};
 
 use chrono::{DateTime, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// Gabarits d'offres neutres livrés avec le catalogue.
@@ -34,7 +34,7 @@ pub fn gabarits() -> Result<Catalogue, CatalogueError> {
 pub const MAX_CATALOGUE_BYTES: usize = 1_048_576;
 
 /// Une offre proposée dans le catalogue de l'agence.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Offre {
     pub id: String,
@@ -48,7 +48,7 @@ pub struct Offre {
 }
 
 /// Fourchette tarifaire, présente uniquement si elle est explicitement renseignée.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FourchettePrix {
     pub minimum: i64,
@@ -59,7 +59,7 @@ pub struct FourchettePrix {
 }
 
 /// Validation explicite par un relecteur de l'agence.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Validation {
     pub relecteur: String,
@@ -67,7 +67,7 @@ pub struct Validation {
 }
 
 /// Catalogue des offres d'une agence.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Catalogue {
     pub offres: Vec<Offre>,
@@ -82,13 +82,72 @@ pub enum CatalogueError {
     Lecture(#[from] std::io::Error),
     #[error("catalogue TOML invalide: {0}")]
     Toml(#[from] toml::de::Error),
+    #[error("brouillon de catalogue invalide: {0:?}")]
+    BrouillonInvalide(Vec<Violation>),
+    #[error("provenance de brouillon invalide: {0:?}")]
+    ProvenanceInvalide(Vec<String>),
+    #[error("impossible de sérialiser le catalogue: {0}")]
+    Serialisation(String),
 }
 
 /// Provenance d'une offre dans le fichier compagnon `catalogue.provenance.toml`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProvenanceBrouillon {
     sources: std::collections::HashMap<String, String>,
+}
+
+/// Offre extraite par l'onboarding depuis une source de l'agence.
+///
+/// Le type ne contient volontairement aucun prix : un brouillon ne peut donc
+/// pas en inventer. Le relecteur ajoute ensuite les prix dans le catalogue
+/// validé, sur la page de revue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OffreSource {
+    pub id: String,
+    pub intitule: String,
+    pub description: String,
+    pub unite: String,
+    pub source: String,
+}
+
+/// Produit les deux fichiers TOML de l'onboarding en une seule passe.
+///
+/// Les offres sont copiées telles qu'extraites et leurs prix restent absents.
+/// Les invariants du catalogue et la provenance sont contrôlés avant retour.
+#[must_use = "handle catalogue draft generation errors"]
+pub fn generer_brouillon(offres: &[OffreSource]) -> Result<(String, String), CatalogueError> {
+    let catalogue = Catalogue {
+        offres: offres
+            .iter()
+            .map(|offre| Offre {
+                id: offre.id.clone(),
+                intitule: offre.intitule.clone(),
+                description: offre.description.clone(),
+                unite: offre.unite.clone(),
+                validation: None,
+                prix: None,
+            })
+            .collect(),
+    };
+    if let Err(violations) = validate(&catalogue) {
+        return Err(CatalogueError::BrouillonInvalide(violations));
+    }
+    let provenance = ProvenanceBrouillon {
+        sources: offres
+            .iter()
+            .map(|offre| (offre.id.clone(), offre.source.clone()))
+            .collect(),
+    };
+    let catalogue_toml = toml::to_string(&catalogue)
+        .map_err(|error| CatalogueError::Serialisation(error.to_string()))?;
+    let provenance_toml = toml::to_string(&provenance)
+        .map_err(|error| CatalogueError::Serialisation(error.to_string()))?;
+    let rapport = verifier_brouillon(&catalogue_toml, &provenance_toml)?;
+    if !rapport.est_valide() {
+        return Err(CatalogueError::ProvenanceInvalide(rapport.violations));
+    }
+    Ok((catalogue_toml, provenance_toml))
 }
 
 /// Rapport déterministe de vérification d'un brouillon.
@@ -300,10 +359,13 @@ pub fn validate(catalogue: &Catalogue) -> Result<(), Vec<Violation>> {
 
 /// Parcourt uniquement les offres validées par un relecteur de l'agence.
 pub fn citable_offers(catalogue: &Catalogue) -> impl Iterator<Item = &Offre> {
-    catalogue
-        .offres
-        .iter()
-        .filter(|offre| offre.validation.is_some())
+    catalogue.offres.iter().filter(|offre| {
+        offre.validation.is_some()
+            && offre
+                .prix
+                .as_ref()
+                .map_or(true, |prix| prix.validation.is_some())
+    })
 }
 
 #[cfg(test)]
@@ -485,6 +547,43 @@ mod tests {
         let catalogue = depuis_toml(toml).unwrap();
         assert_eq!(catalogue.offres[0].id, "offre-test-toml");
         assert!(catalogue.offres[0].prix.is_none());
+    }
+
+    #[test]
+    fn brouillon_depuis_sources_ne_contient_jamais_de_prix() {
+        let (catalogue, provenance) = generer_brouillon(&[OffreSource {
+            id: "audit-site".into(),
+            intitule: "Audit du site".into(),
+            description: "Description issue du document agence".into(),
+            unite: "forfait".into(),
+            source: "https://agence.test/offres".into(),
+        }])
+        .expect("valid draft");
+        assert!(!catalogue.contains("prix"));
+        assert!(provenance.contains("audit-site"));
+        let rapport = verifier_brouillon(&catalogue, &provenance).expect("valid provenance");
+        assert!(rapport.violations.is_empty());
+        assert_eq!(rapport.prix_absents, vec!["audit-site"]);
+    }
+
+    #[test]
+    fn brouillon_refuse_une_source_absente() {
+        let erreur = generer_brouillon(&[OffreSource {
+            id: "audit-site".into(),
+            intitule: "Audit du site".into(),
+            description: "Description".into(),
+            unite: "forfait".into(),
+            source: " ".into(),
+        }])
+        .expect_err("source required");
+        assert!(matches!(erreur, CatalogueError::ProvenanceInvalide(_)));
+    }
+
+    #[test]
+    fn offre_avec_prix_non_valide_n_est_pas_citable() {
+        let mut offre = avec_prix(offre_test("offre-test-non-citable"));
+        offre.prix.as_mut().expect("prix").validation = None;
+        assert_eq!(citable_offers(&catalogue(vec![offre])).count(), 0);
     }
 
     #[test]

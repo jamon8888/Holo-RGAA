@@ -40,38 +40,33 @@ fn known_axe_rules() -> HashSet<String> {
     injected_axe_rules().rules.into_iter().collect()
 }
 
-/// The rule list is only meaningful for the version the browser layer injects. Every
-/// `axe-core/<version>/axe.min.js` URL in `rgaa-obscura` must name the version the list
-/// was extracted from, so bumping the CDN without regenerating the list fails here.
+/// The rule list must match the version of the embedded asset that Obscura injects.
 #[test]
 fn injected_axe_rule_list_matches_the_injected_version() {
     let list = injected_axe_rules();
-    let obscura_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rgaa-obscura/src");
-    let mut seen = Vec::new();
-    for file in ["lib.rs", "native.rs"] {
-        let source = std::fs::read_to_string(obscura_src.join(file))
-            .unwrap_or_else(|e| panic!("rgaa-obscura/src/{file}: {e}"));
-        const PREFIX: &str = "ajax/libs/axe-core/";
-        for (at, _) in source.match_indices(PREFIX) {
-            let version: String = source[at + PREFIX.len()..]
-                .chars()
-                .take_while(|c| c.is_ascii_digit() || *c == '.')
-                .collect();
-            seen.push((file, version));
-        }
-    }
+    let obscura = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rgaa-obscura");
+    let source = std::fs::read_to_string(obscura.join("src/lib.rs"))
+        .expect("rgaa-obscura/src/lib.rs must be readable");
+    const PREFIX: &str = "include_str!(\"../assets/axe-core-";
+    let at = source
+        .find(PREFIX)
+        .expect("rgaa-obscura must embed its injected axe-core asset");
+    let version: String = source[at + PREFIX.len()..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    let version = version.trim_end_matches('.');
+    let asset = obscura
+        .join("assets")
+        .join(format!("axe-core-{version}.min.js"));
+    let header = std::fs::read_to_string(&asset)
+        .unwrap_or_else(|e| panic!("embedded axe-core asset {}: {e}", asset.display()));
     assert!(
-        !seen.is_empty(),
-        "no axe-core CDN URL found in rgaa-obscura: the injected version can no longer be checked"
+        header.starts_with(&format!("/*! axe v{}", list.axe_version)),
+        "rgaa-obscura embeds axe-core {version}, but axe_rules_injected.json lists the rules \
+         of {}: rerun scripts/extract-axe-rule-ids.py",
+        list.axe_version
     );
-    for (file, version) in &seen {
-        assert_eq!(
-            version, &list.axe_version,
-            "rgaa-obscura/src/{file} injects axe-core {version}, but axe_rules_injected.json \
-             lists the rules of {}: rerun scripts/extract-axe-rule-ids.py",
-            list.axe_version
-        );
-    }
 }
 
 /// A rule the injected build lacks can never raise a violation: citing one is a

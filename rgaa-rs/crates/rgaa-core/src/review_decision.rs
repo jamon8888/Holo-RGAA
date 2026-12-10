@@ -8,9 +8,20 @@
 //! This module only holds the data and the carry-forward rule. Nothing here lets an
 //! agent produce a decision: signing belongs to the reviewer's key (R7, #573).
 
+use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+use subtle::ConstantTimeEq;
 
 use crate::ReviewEvent;
+
+fn hex(bytes: impl AsRef<[u8]>) -> String {
+    bytes
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
 
 /// What a decision is about.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -26,6 +37,31 @@ pub enum ReviewTarget {
     Control { control_id: String },
     /// A deliverable meant for a client account (brief, quote, e-mail, PR).
     Deliverable { deliverable_id: String },
+}
+
+/// Impact métier posé par le relecteur sur un contrôle (jamais une proposition du modèle).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BusinessImpact {
+    Mineur,
+    Majeur,
+    Bloquant,
+}
+
+/// Clé détenue uniquement par le relecteur authentifié.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ReviewSigningKey(Vec<u8>);
+
+impl ReviewSigningKey {
+    pub fn new(secret: impl Into<Vec<u8>>) -> Self {
+        Self(secret.into())
+    }
+}
+
+impl std::fmt::Debug for ReviewSigningKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReviewSigningKey(..)")
+    }
 }
 
 /// A reviewer's decision on one target, tied to the evidence it was taken on.
@@ -46,6 +82,9 @@ pub struct ReviewDecision {
     /// type: until the verifier of #573 is wired, a present value proves nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
+    /// Impact métier, uniquement pour une cible contrôle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub business_impact: Option<BusinessImpact>,
     /// Set when the decision was carried to a later pass: the pass it was first taken on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub carried_from: Option<String>,
@@ -54,6 +93,38 @@ pub struct ReviewDecision {
 }
 
 impl ReviewDecision {
+    fn signing_payload(&self) -> Vec<u8> {
+        serde_json::to_vec(&(
+            &self.target,
+            &self.account,
+            &self.evidence_digest,
+            &self.control_version,
+            &self.business_impact,
+            &self.event,
+        ))
+        .expect("review decision fields are serializable")
+    }
+
+    /// Signs the complete decision with the reviewer's private key.
+    pub fn sign(mut self, key: &ReviewSigningKey) -> Self {
+        let mut mac = Hmac::<Sha256>::new_from_slice(&key.0).expect("HMAC accepts any key length");
+        mac.update(b"rgaa-review-v1\0");
+        mac.update(&self.signing_payload());
+        self.signature = Some(hex(mac.finalize().into_bytes()));
+        self
+    }
+
+    /// Verifies the signature before a decision is applied.
+    pub fn verify_signature(&self, key: &ReviewSigningKey) -> bool {
+        let Some(signature) = &self.signature else {
+            return false;
+        };
+        let mut mac = Hmac::<Sha256>::new_from_slice(&key.0).expect("HMAC accepts any key length");
+        mac.update(b"rgaa-review-v1\0");
+        mac.update(&self.signing_payload());
+        let expected = hex(mac.finalize().into_bytes());
+        bool::from(expected.as_bytes().ct_eq(signature.as_bytes()))
+    }
     /// Reads an existing event as a decision on an RGAA criterion, with no
     /// fingerprint and no version: it can never be carried forward.
     pub fn from_legacy(criterion_id: &str, event: ReviewEvent) -> Self {
@@ -66,6 +137,7 @@ impl ReviewDecision {
             evidence_digest: None,
             control_version: None,
             signature: None,
+            business_impact: None,
             carried_from: None,
             event,
         }
@@ -115,6 +187,7 @@ mod tests {
             evidence_digest: Some("sha256:aa".to_string()),
             control_version: Some("v1".to_string()),
             signature: None,
+            business_impact: None,
             carried_from: None,
             event: event(),
         }
@@ -169,5 +242,16 @@ mod tests {
         let back: ReviewDecision = serde_json::from_str(&serde_json::to_string(&d)?)?;
         assert_eq!(back, d);
         Ok(())
+    }
+
+    #[test]
+    fn signature_requires_the_reviewer_key_and_detects_tampering() {
+        let key = ReviewSigningKey::new(b"reviewer-secret".to_vec());
+        let signed = decision(control()).sign(&key);
+        assert!(signed.verify_signature(&key));
+        assert!(!signed.verify_signature(&ReviewSigningKey::new(b"other".to_vec())));
+        let mut changed = signed.clone();
+        changed.event.reason.push('x');
+        assert!(!changed.verify_signature(&key));
     }
 }

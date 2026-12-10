@@ -16,7 +16,7 @@ for i in "${!plugins[@]}"; do
     '.mcpServers["rgaa-mcp"].args == ["--groups", $group] and (.mcpServers["rgaa-mcp"].command == "rgaa-mcp")' \
     "$dir/.mcp.json" >/dev/null
   jq -e '(.dependencies // []) | length == 0' "$dir/.claude-plugin/plugin.json" >/dev/null
-  if rg -n -i '€|euros?|prix|montant|regle[_ -]?id|opportunit' "$dir/skills"; then
+  if grep -rniE '€|euros?|prix|montant|regle[_ -]?id|opportunit' "$dir/skills"; then
     echo "domain plugin contains business logic: $plugin" >&2
     exit 1
   fi
@@ -26,7 +26,7 @@ for path in .claude-plugin/plugin.json .mcp.json commands/brief.md skills/brief/
   test -f "$compte/$path"
 done
 jq -e '.mcpServers["rgaa-mcp"].args == ["--groups", "compte"]' "$compte/.mcp.json" >/dev/null
-if rg -n -i '€|euros?|prix|montant|regle[_ -]?id|opportunit' "$compte/skills"; then
+if grep -rniE '€|euros?|prix|montant|regle[_ -]?id|opportunit' "$compte/skills"; then
   echo "compte plugin contains business logic: rgaa-compte" >&2
   exit 1
 fi

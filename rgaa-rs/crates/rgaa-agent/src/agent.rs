@@ -655,8 +655,8 @@ impl RgaaAgent {
                     verdict_basis: Vec::new(),
                     evidence: Vec::new(),
                     confidence_calibration_version: None,
-                    review_required: true,
-                    review_reason: Some("llm_unavailable".to_string()),
+                    review_required: false,
+                    review_reason: None,
                     verified_status: None,
                     review_events: Vec::new(),
                 }
@@ -687,8 +687,8 @@ impl RgaaAgent {
                     verdict_basis: Vec::new(),
                     evidence: Vec::new(),
                     confidence_calibration_version: None,
-                    review_required: false,
-                    review_reason: None,
+                    review_required: true,
+                    review_reason: Some("llm_unavailable".to_string()),
                     verified_status: None,
                     review_events: Vec::new(),
                 }
@@ -963,8 +963,8 @@ impl RgaaAgent {
                     verdict_basis: Vec::new(),
                     evidence: Vec::new(),
                     confidence_calibration_version: None,
-                    review_required: false,
-                    review_reason: None,
+                    review_required: true,
+                    review_reason: Some("llm_unavailable".to_string()),
                     verified_status: None,
                     review_events: Vec::new(),
                 }

@@ -144,6 +144,19 @@ impl Montees {
 
 /// Remplace la contrainte sur l'unique ligne qui déclare la dépendance ; rend le texte et le diff.
 fn appliquer(texte: &str, montee: &Montee) -> Result<(String, String), ErreurMontee> {
+    // `vers` est écrit tel quel entre guillemets : sans ce garde-fou, un `"` ou un saut de ligne
+    // injecterait des lignes dans le manifeste (lancé par les tests avant relecture) et dans le diff.
+    if montee.vers.is_empty()
+        || montee
+            .vers
+            .chars()
+            .any(|c| c == '"' || c == '\\' || c.is_control())
+    {
+        return Err(ErreurMontee::Inapplicable(format!(
+            "version cible invalide: {:?}",
+            montee.vers
+        )));
+    }
     let ancienne = format!("\"{}\"", montee.de);
     let nouvelle = format!("\"{}\"", montee.vers);
     let declare = |ligne: &str| {

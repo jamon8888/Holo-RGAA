@@ -188,3 +188,26 @@ fn manifeste_hors_du_depot_refuse() {
         ));
     });
 }
+
+#[test]
+fn version_cible_injectee_refusee() {
+    let depot = depot_fixture();
+    let commande = tests_du_depot();
+    let local = DepotLocal {
+        racine: depot.path(),
+        commande_tests: &commande,
+    };
+    let avant = fs::read_to_string(depot.path().join("Cargo.toml")).unwrap();
+    for vers in ["", "0.9\"\n[patch.crates-io]", "0.9\\", "0.9\r"] {
+        avec_mandat(&["open_pull_request".into()], |compte| {
+            assert!(matches!(
+                Montees::proposer(compte, &local, &montee_rand(depot.path(), vers)),
+                Err(ErreurMontee::Inapplicable(_))
+            ));
+        });
+    }
+    assert_eq!(
+        fs::read_to_string(depot.path().join("Cargo.toml")).unwrap(),
+        avant
+    );
+}

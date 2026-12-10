@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use chrono::NaiveDate;
 use rgaa_catalogue::{citable_offers, Catalogue, FourchettePrix};
-use rgaa_core::{ReviewDecision, ReviewSigningKey, ReviewTarget};
+use rgaa_core::{CriterionStatus, ReviewDecision, ReviewSigningKey, ReviewTarget};
 use rgaa_leviers::{usable_levers, Registre};
 use rgaa_remediation::deliverable_hash;
 use thiserror::Error;
@@ -209,7 +209,9 @@ impl ControleurSortie {
             &decision.target,
             ReviewTarget::Deliverable { deliverable_id } if deliverable_id == &controlee.sortie.id
         );
+        // Une décision signée « non conforme » est un refus, pas une approbation.
         if !cible
+            || decision.event.status != CriterionStatus::Pass
             || decision.evidence_digest.as_deref() != Some(digest.as_str())
             || !decision.verify_signature(key)
         {

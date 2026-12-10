@@ -5,7 +5,7 @@
 //! est fournie par le relecteur. Un outil exposé à un agent ne peut donc ni
 //! approuver ni déclencher l'envoi.
 
-use rgaa_core::{ReviewDecision, ReviewSigningKey, ReviewTarget};
+use rgaa_core::{CriterionStatus, ReviewDecision, ReviewSigningKey, ReviewTarget};
 use rgaa_remediation::deliverable_hash;
 use thiserror::Error;
 
@@ -110,7 +110,9 @@ pub fn envoyer_si_approuve(
         &decision.target,
         ReviewTarget::Deliverable { deliverable_id } if deliverable_id == &brouillon.piece_jointe_id
     );
+    // Une décision signée « non conforme » est un refus, pas une approbation.
     if !cible
+        || decision.event.status != CriterionStatus::Pass
         || decision.evidence_digest.as_deref() != Some(deliverable_hash(&octets).as_str())
         || !decision.verify_signature(key)
     {

@@ -203,3 +203,64 @@ fn un_prix_dans_l_objet_ou_le_corps_de_l_email_bloque_le_brouillon() {
         );
     }
 }
+
+#[test]
+fn une_decision_signee_de_refus_n_autorise_pas_l_envoi() {
+    let brouillon = brouillon();
+    let key = ReviewSigningKey::new(b"reviewer-secret".to_vec());
+    let mut refus = decision(&brouillon, &key);
+    refus.event.status = CriterionStatus::Fail;
+    let refus = refus.sign(&key);
+    assert_eq!(
+        envoyer_si_approuve(&brouillon, &refus, &key).expect_err("refus signé"),
+        ErreurEnvoi::NonApprouve
+    );
+}
+
+fn sortie_fixture() -> Sortie {
+    Sortie {
+        id: "brief-fixture".into(),
+        date: NaiveDate::from_ymd_opt(2026, 12, 9).expect("date fixture"),
+        affirmations: vec![Affirmation {
+            controle: "deliv.spf".into(),
+            texte: "État prouvé du domaine.".into(),
+            preuves: vec!["sha256:preuve".into()],
+            levier_id: Some("levier-fixture".into()),
+            offre: None,
+        }],
+    }
+}
+
+#[test]
+fn controler_approuvee_exige_une_decision_signee_favorable_sur_le_rendu_exact() {
+    let preuves = HashSet::from(["sha256:preuve".to_owned()]);
+    let key = ReviewSigningKey::new(b"reviewer-secret".to_vec());
+    let controlee =
+        ControleurSortie::controler(sortie_fixture(), &preuves, &registre(), &catalogue())
+            .expect("sortie contrôlée");
+    let mut decision = decision(&brouillon(), &key);
+    decision.evidence_digest = Some(deliverable_hash(controlee.to_markdown().as_bytes()));
+    let decision = decision.sign(&key);
+    let controler = |decision: &ReviewDecision, key: &ReviewSigningKey| {
+        ControleurSortie::controler_approuvee(
+            sortie_fixture(),
+            &preuves,
+            &registre(),
+            &catalogue(),
+            decision,
+            key,
+        )
+    };
+    assert!(controler(&decision, &key).is_ok());
+    let autre_cle = ReviewSigningKey::new(b"autre".to_vec());
+    assert_eq!(
+        controler(&decision, &autre_cle).expect_err("autre clé"),
+        [Blocage::ApprobationInvalide]
+    );
+    let mut refus = decision.clone();
+    refus.event.status = CriterionStatus::Fail;
+    assert_eq!(
+        controler(&refus.sign(&key), &key).expect_err("refus signé"),
+        [Blocage::ApprobationInvalide]
+    );
+}

@@ -416,6 +416,7 @@ jobs:
         if: contains(fromJSON(needs.changes.outputs.packages), '--workspace') || contains(fromJSON(needs.changes.outputs.packages), 'rgaa-report')
         env:
           RUSTC_WRAPPER: sccache
+          RGAA_CHROMIUM_NO_SANDBOX: "1"
         run: |
           RGAA_CHROMIUM="$(command -v google-chrome chromium chromium-browser | head -n 1)" \
             cargo nextest run -p rgaa-report --run-ignored ignored-only

@@ -5,8 +5,8 @@
 Le test `pdf_marque_blanche_est_accessible_et_refuse_une_palette_sous_contraste`
 (`rgaa-report/src/report.rs`) vérifie la langue française, le titre PDF, l'arbre
 de structure, l'alternative du logo, l'ordre de lecture et le contraste. Il
-est exécuté avec `RGAA_CHROMIUM` ; l'invocation passe `--no-sandbox`, requis
-par le binaire headless local quand les user namespaces sont désactivés.
+est exécuté avec `RGAA_CHROMIUM` ; `--no-sandbox` n'est passé que si `RGAA_CHROMIUM_NO_SANDBOX` est défini
+(hôtes sans user namespaces ; positionné par la CI).
 
 ## Page de revue réelle
 

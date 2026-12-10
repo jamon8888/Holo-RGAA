@@ -10,6 +10,17 @@ use std::process::Command;
 
 use crate::ReportError;
 
+/// Fixed flags. The sandbox stays on unless the operator opts out explicitly
+/// (`RGAA_CHROMIUM_NO_SANDBOX`, for hosts without user namespaces): the HTML
+/// embeds audited-site content, so it must not be rendered unsandboxed by default.
+fn chromium_flags(no_sandbox: bool) -> Vec<&'static str> {
+    let mut flags = vec!["--headless", "--disable-gpu", "--no-pdf-header-footer"];
+    if no_sandbox {
+        flags.push("--no-sandbox");
+    }
+    flags
+}
+
 /// Renders `html` to `pdf` with headless Chromium.
 ///
 /// Chromium takes the output path as the value of `--print-to-pdf`; the
@@ -23,12 +34,9 @@ pub fn print_to_pdf_chromium(
     let mut print_to_pdf = OsString::from("--print-to-pdf=");
     print_to_pdf.push(pdf);
     let output = Command::new(chromium_bin)
-        .args([
-            "--headless",
-            "--disable-gpu",
-            "--no-sandbox",
-            "--no-pdf-header-footer",
-        ])
+        .args(chromium_flags(
+            std::env::var_os("RGAA_CHROMIUM_NO_SANDBOX").is_some_and(|v| !v.is_empty()),
+        ))
         .arg(print_to_pdf)
         .arg(html)
         .output()
@@ -48,6 +56,12 @@ pub fn print_to_pdf_chromium(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn le_bac_a_sable_chromium_n_est_desactive_que_sur_demande() {
+        assert!(!chromium_flags(false).contains(&"--no-sandbox"));
+        assert!(chromium_flags(true).contains(&"--no-sandbox"));
+    }
 
     #[test]
     fn binaire_manquant_signale_clairement() {

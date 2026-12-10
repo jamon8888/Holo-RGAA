@@ -8461,6 +8461,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rgaa-audit-lisibilite-ia"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "indexmap 2.14.2",
+ "rgaa-collecteur-domaine",
+ "rgaa-core",
+ "rgaa-spider",
+ "serde",
+ "thiserror 2.0.21",
+ "toml",
+ "url",
+]
+
+[[package]]
 name = "rgaa-audit-obsolescence"
 version = "0.1.0"
 dependencies = [
@@ -8505,9 +8520,12 @@ dependencies = [
  "reqwest 0.12.28",
  "rgaa-core",
  "rgaa-obscura",
+ "rgaa-test-corpus",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
  "toml",
 ]
 

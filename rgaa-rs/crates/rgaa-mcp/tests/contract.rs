@@ -33,6 +33,13 @@ fn unlicensed_group_is_absent_from_discovery() {
     assert!(names.contains(&"a11y.analyze"));
     assert!(!names.contains(&"depot.source_map"));
     assert!(!names.contains(&"source_map"));
+    assert!(!names.contains(&"compte_proposer_recherche"));
+    assert!(!names.contains(&"compte_demander_validation"));
+    // `tools/list` over HTTP and stdio shares this filter.
+    let tools = server.available_tools();
+    assert!(tools.iter().any(|t| t.name == "a11y.analyze"));
+    assert!(!tools.iter().any(|t| t.name == "depot.source_map"));
+    assert!(!tools.iter().any(|t| t.name == "source_map"));
 }
 
 /// The tool surface is a contract with every agent already wired to this

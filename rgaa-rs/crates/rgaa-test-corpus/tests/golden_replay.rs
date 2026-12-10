@@ -7,6 +7,8 @@ use serde::Deserialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+const CONTRADICTORY_CASSETTE_ACCOUNT: &str = "atelier-accessible";
+
 #[derive(Deserialize)]
 struct GoldenCatalogue {
     opportunity_ids: Vec<String>,
@@ -131,7 +133,11 @@ async fn every_golden_account_replays_offline_and_meets_blocking_invariants() {
             assert_eq!(fixture.expected_status, expected, "{}", result.case_id);
             assert!(!result.fixture_html.trim().is_empty(), "{}", result.case_id);
         }
-        aggregate.results.extend(report.results);
+        // Cassette volontairement contradictoire (scénario négatif de fusion
+        // axe/modèle) : exclue des métriques agrégées, sinon elle compte comme faux verdict.
+        if report.account_id != CONTRADICTORY_CASSETTE_ACCOUNT {
+            aggregate.results.extend(report.results);
+        }
     }
     assert_eq!(domains.len(), 6, "all six account domains must be covered");
     let metrics = aggregate.metrics();

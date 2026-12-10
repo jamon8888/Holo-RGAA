@@ -8644,6 +8644,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rgaa-commercial"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rgaa-brief",
+ "rgaa-catalogue",
+ "rgaa-leviers",
+ "rgaa-opportunites",
+ "rgaa-remediation",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rgaa-connecteurs"
 version = "0.1.0"
 dependencies = [
@@ -8928,6 +8941,7 @@ dependencies = [
  "indexmap 2.14.2",
  "rgaa-brief",
  "rgaa-catalogue",
+ "rgaa-commercial",
  "rgaa-core",
  "rgaa-leviers",
  "serde",

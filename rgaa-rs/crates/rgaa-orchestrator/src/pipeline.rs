@@ -371,7 +371,7 @@ pub fn assemble_page_audit(
                 .or_insert_with(|| CriterionResult {
                     criterion_id: criterion.id.to_string(),
                     title: criterion.title.to_string(),
-                    classification: Classification::Manuel,
+                    classification: criterion.classification,
                     status: CriterionStatus::NeedsReview,
                     violations: vec![],
                     confidence: None,
@@ -2499,6 +2499,34 @@ mod routing_tests {
             }
         }
         assert!(checked > 0);
+    }
+
+    /// A human-owned criterion that the catalog does not label `Manuel`
+    /// (13.1, 13.7) keeps its catalog classification: the plan routes the
+    /// verdict, it does not re-label the criterion.
+    #[test]
+    fn human_routed_criteria_keep_their_catalog_classification() {
+        let audit = assemble_page_audit(
+            "https://example.test".to_owned(),
+            None,
+            Vec::new(),
+            &HashMap::new(),
+            0,
+            AuditType::Complet,
+        );
+        let mut checked = 0;
+        for result in &audit.pages[0].criteria {
+            if EnginePlan::primary(&result.criterion_id) != Some(PlanEngine::Human) {
+                continue;
+            }
+            let catalog = RgaaCriteria::all()
+                .iter()
+                .find(|c| c.id == result.criterion_id)
+                .expect("catalog entry");
+            assert_eq!(result.classification, catalog.classification);
+            checked += 1;
+        }
+        assert_eq!(checked, 8);
     }
 
     /// #428: a partial audit must not evaluate, count or report criteria

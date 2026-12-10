@@ -121,6 +121,8 @@ pub fn regles_par_defaut(
         s.replace('\\', "\\\\")
             .replace('"', "\\\"")
             .replace('\n', "\\n")
+            .replace('\r', "\\r")
+            .replace('\t', "\\t")
     }
     let offre_s = esc(striking.0);
     let levier_s = esc(striking.1);
@@ -128,10 +130,6 @@ pub fn regles_par_defaut(
     let levier_c = esc(cannibalisation.1);
     let offre_g = esc(gap.0);
     let levier_g = esc(gap.1);
-    // Variables used in format! below; false positive unused warning.
-    let _ = (
-        &offre_s, &levier_s, &offre_c, &levier_c, &offre_g, &levier_g,
-    );
     format!(
         "schema_version = 1\n\
          \n[[regles]]\n\
@@ -158,12 +156,6 @@ pub fn regles_par_defaut(
          levier_id = \"{levier_g}\"\n\
          origine = \"verdict_automatique\"\n\
          pourquoi_maintenant = \"Impressions prouvees sans page correspondante\"\n",
-        offre_s = striking.0,
-        levier_s = striking.1,
-        offre_c = cannibalisation.0,
-        levier_c = cannibalisation.1,
-        offre_g = gap.0,
-        levier_g = gap.1,
     )
 }
 
@@ -226,5 +218,18 @@ mod tests {
             .iter()
             .all(|r| r.controles_rgaa.is_empty() && !r.mecanismes.is_empty()));
         assert!(!toml.contains("prix"));
+    }
+
+    #[test]
+    fn regles_par_defaut_echappent_les_identifiants_du_catalogue() {
+        let toml = regles_par_defaut(
+            ("offre\"x\"\\y", "levier\nz"),
+            ("offre-c", "levier-c"),
+            ("offre-g", "levier-g"),
+        );
+        let regles = rgaa_opportunites::depuis_toml(&toml).unwrap();
+        assert_eq!(regles.regles.len(), 3);
+        assert_eq!(regles.regles[0].offre_id, "offre\"x\"\\y");
+        assert_eq!(regles.regles[0].levier_id, "levier\nz");
     }
 }

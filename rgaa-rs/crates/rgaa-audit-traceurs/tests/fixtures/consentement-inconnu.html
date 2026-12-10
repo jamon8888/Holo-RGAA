@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Bannière maison</title></head>
+<body><h1>Bannière non reconnue</h1>
+<div id="bandeau-maison">
+  <button id="ok">OK</button><button id="non">Non merci</button>
+</div>
+<script>
+  function traceur() {
+    var s = document.createElement('script');
+    s.src = 'http://www.google-analytics.com/analytics.js';
+    document.head.appendChild(s);
+  }
+  document.getElementById('ok').addEventListener('click', traceur);
+  document.getElementById('non').addEventListener('click', traceur);
+</script></body></html>

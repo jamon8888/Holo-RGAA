@@ -47,7 +47,7 @@ pub async fn page(Extension(auth): Extension<AuthContext>) -> Html<String> {
     </fieldset></form>
   </article>
   <p class="hint">La signature HMAC est produite par le service de revue sous la clé personnelle du relecteur. Elle n'est jamais exposée à l'agent ni aux outils MCP.</p>
-</main><script>document.addEventListener('keydown',e=>{{if(e.target.matches('input,textarea,select'))return;const k={{t:'tests',c:'controles',l:'livrables',d:'detail'}}[e.key.toLowerCase()];if(k)document.getElementById(k).scrollIntoView();}});</script></body></html>"##,
+</main><script>document.addEventListener('keydown',e=>{{if(e.ctrlKey||e.metaKey||e.altKey||e.target.matches('input,textarea,select'))return;const k={{t:'tests',c:'controles',l:'livrables',d:'detail'}}[e.key.toLowerCase()];if(k)document.getElementById(k).scrollIntoView();}});</script></body></html>"##,
         auth.org_id
     ))
 }
@@ -80,6 +80,8 @@ mod tests {
         ] {
             assert!(html.contains(marker), "missing {marker}");
         }
+        // Ctrl/Cmd+C, Ctrl+D... must keep their browser meaning, not jump to a queue.
+        assert!(html.contains("e.ctrlKey||e.metaKey||e.altKey"));
         assert!(!html.contains("ApprovalKey") && !html.contains("ReviewSigningKey"));
     }
 }

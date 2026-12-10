@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Consentement conforme</title></head>
+<body><h1>Site conforme</h1>
+<script>
+  function traceur() {
+    var s = document.createElement('script');
+    s.src = 'http://www.google-analytics.com/analytics.js';
+    document.head.appendChild(s);
+    document.cookie = '_ga=1; path=/';
+  }
+  setTimeout(function () {
+    var b = document.createElement('div');
+    b.id = 'didomi-notice';
+    b.innerHTML = '<button id="didomi-notice-disagree-button">Refuser</button>' +
+      '<button id="didomi-notice-agree-button">Accepter</button>';
+    document.body.appendChild(b);
+    document.getElementById('didomi-notice-agree-button').addEventListener('click', function () { traceur(); b.remove(); });
+    document.getElementById('didomi-notice-disagree-button').addEventListener('click', function () { document.cookie = 'didomi=refus; path=/'; b.remove(); });
+  }, 300);
+</script></body></html>

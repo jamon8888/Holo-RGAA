@@ -1533,6 +1533,17 @@ impl ToolServer {
             .collect()
     }
 
+    /// The registered MCP tools, minus those whose group is not enabled.
+    pub fn available_tools(&self) -> Vec<rmcp::model::Tool> {
+        Self::tool_router()
+            .list_all()
+            .into_iter()
+            .filter(|tool| {
+                group_of_tool(tool.name.as_ref()).is_none_or(|group| self.group_gate.enabled(group))
+            })
+            .collect()
+    }
+
     /// The licence decision for one call of `tool`. Consumes quota when the
     /// tool is metered and the call is admitted; a refusal consumes nothing.
     ///
@@ -2157,13 +2168,7 @@ impl ServerHandler for ToolServer {
         let supports_cache_hints = context
             .protocol_version()
             .is_some_and(|version| version >= rmcp::model::ProtocolVersion::V_2026_07_28);
-        let tools = Self::tool_router()
-            .list_all()
-            .into_iter()
-            .filter(|tool| {
-                group_of_tool(tool.name.as_ref()).is_none_or(|group| self.group_gate.enabled(group))
-            })
-            .collect();
+        let tools = self.available_tools();
         Ok(rmcp::model::ListToolsResult {
             result_type: Some(rmcp::model::ResultType::COMPLETE),
             tools,

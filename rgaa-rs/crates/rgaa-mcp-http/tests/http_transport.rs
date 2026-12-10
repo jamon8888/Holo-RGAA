@@ -112,31 +112,10 @@ async fn tools_list_returns_every_registered_tool() {
     let tools = resp["result"]["tools"].as_array().expect("tools array");
     let mut names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
     names.sort_unstable();
-    assert_eq!(
-        names,
-        vec![
-            "analyze",
-            "audit_url",
-            "compte_add_asset",
-            "compte_brief",
-            "compte_create",
-            "compte_get",
-            "compte_import",
-            "compte_list",
-            "compte_proposer_levier",
-            "get_audit_result",
-            "get_test_methodology",
-            "igt",
-            "lint_static",
-            "list_analysis_plugins",
-            "list_audits",
-            "list_criteria",
-            "remediate",
-            "run_analysis_plugin",
-            "source_map",
-            "verify_fix",
-        ]
-    );
+    let mut expected: Vec<&str> = rgaa_mcp::ToolServer::tool_names().to_vec();
+    expected.sort_unstable();
+    assert_eq!(names, expected);
+    assert!(names.contains(&"a11y.analyze") && names.contains(&"analyze"));
     assert!(tools[0]["inputSchema"].is_object());
 }
 

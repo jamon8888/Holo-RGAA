@@ -78,19 +78,68 @@ pub struct Estimation {
     pub cout_estime: f64,
 }
 
+/// Plafond quotidien Search Console par type de rapport (D15). Au-delà, un
+/// export ne peut pas être complet et le plan passe en `PartiallyCompleted`.
+pub const PLAFOND_GSC_LIGNES: usize = 50_000;
+
+/// Degré de complétude d'une collecte GSC (D15/D19). La preuve porte ce degré :
+/// le moteur ne promet jamais plus que ce que l'API a réellement renvoyé.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComplétudeCollecte {
+    /// Export complet : aucun avertissement.
+    Complete,
+    /// Troncature sous le plafond : avertissement, statut non dégradé (D19).
+    Avertissement,
+    /// Plafond des 50 000 lignes atteint : statut dégradé (D15).
+    Partielle,
+}
+
+/// Décide de l'état final et du degré de complétude après une collecte GSC.
+///
+/// `tronque` vient du connecteur ; `nombre_lignes` est le nombre de lignes
+/// réellement renvoyées. Seul le plafond API dégrade le plan (D15) ; une
+/// troncature sous le plafond ne produit qu'un avertissement (D19).
+/// Aucune horloge, aucun réseau, aucun prix.
+#[must_use]
+pub fn etat_apres_collecte(tronque: bool, nombre_lignes: usize) -> (EtatPlan, ComplétudeCollecte) {
+    if tronque && nombre_lignes >= PLAFOND_GSC_LIGNES {
+        (EtatPlan::PartiallyCompleted, ComplétudeCollecte::Partielle)
+    } else if tronque {
+        (EtatPlan::Completed, ComplétudeCollecte::Avertissement)
+    } else {
+        (EtatPlan::Completed, ComplétudeCollecte::Complete)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("research cost estimate is not representable")]
+pub struct ErreurEstimation;
+
 /// Calcule l'estimation de façon déterministe (D1 : pas de montant avant
 /// F-EVAL-3 ; le tarif est un paramètre, pas une constante du code).
-#[must_use]
-pub fn estimer(pages: u32, requetes: u32, cout_par_page: f64, lignes_par_appel: u32) -> Estimation {
+pub fn estimer(
+    pages: u32,
+    requetes: u32,
+    cout_par_page: f64,
+    lignes_par_appel: u32,
+) -> Result<Estimation, ErreurEstimation> {
     let par_appel = lignes_par_appel.max(1);
     let appels_gsc = requetes.div_ceil(par_appel);
-    let cout_estime = (f64::from(pages) * cout_par_page * 100.0).round() / 100.0;
-    Estimation {
+    let total = f64::from(pages) * cout_par_page;
+    if !total.is_finite() {
+        return Err(ErreurEstimation);
+    }
+    let cout_estime = if total.abs() <= f64::MAX / 100.0 {
+        (total * 100.0).round() / 100.0
+    } else {
+        total
+    };
+    Ok(Estimation {
         pages,
         requetes,
         appels_gsc,
         cout_estime,
-    }
+    })
 }
 
 #[cfg(test)]
@@ -119,11 +168,36 @@ mod tests {
     }
 
     #[test]
+    fn troncature_au_plafond_degrade_le_plan_sous_plafond_avertit_seulement() {
+        // D15 : le plafond API dégrade le plan.
+        assert_eq!(
+            etat_apres_collecte(true, PLAFOND_GSC_LIGNES),
+            (EtatPlan::PartiallyCompleted, ComplétudeCollecte::Partielle)
+        );
+        assert_eq!(
+            etat_apres_collecte(true, PLAFOND_GSC_LIGNES + 1),
+            (EtatPlan::PartiallyCompleted, ComplétudeCollecte::Partielle)
+        );
+        // D19 : sous le plafond, simple avertissement, statut non dégradé.
+        assert_eq!(
+            etat_apres_collecte(true, PLAFOND_GSC_LIGNES - 1),
+            (EtatPlan::Completed, ComplétudeCollecte::Avertissement)
+        );
+        // Export complet : aucun avertissement.
+        assert_eq!(
+            etat_apres_collecte(false, 100),
+            (EtatPlan::Completed, ComplétudeCollecte::Complete)
+        );
+    }
+
+    #[test]
     fn estimation_bornee_et_deterministe() {
-        let e = estimer(10, 60_000, 0.13, 25_000);
+        let e = estimer(10, 60_000, 0.13, 25_000).unwrap();
         assert_eq!(e.appels_gsc, 3);
         assert_eq!(e.cout_estime, 1.3);
-        assert_eq!(e, estimer(10, 60_000, 0.13, 25_000));
-        assert_eq!(estimer(0, 0, 0.13, 25_000).appels_gsc, 0);
+        assert_eq!(e, estimer(10, 60_000, 0.13, 25_000).unwrap());
+        assert_eq!(estimer(0, 0, 0.13, 25_000).unwrap().appels_gsc, 0);
+        assert_eq!(estimer(1, 0, 1e307, 25_000).unwrap().cout_estime, 1e307);
+        assert!(estimer(u32::MAX, u32::MAX, f64::MAX, 1).is_err());
     }
 }

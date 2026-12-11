@@ -533,14 +533,12 @@ mod tests {
         current
             .controls
             .push(control(CriterionStatus::Pass, vec![citation]));
-
         let diff = compare(&previous, &current);
         assert_eq!(diff.resolved_controls.len(), 1);
         assert_eq!(diff.resolved_controls[0].id, "deliv.spf.present");
         assert_eq!(diff.resolved_controls[0].citations.len(), 1);
-        assert!(matches!(
-            &diff.resolved_controls[0].citations[0],
-            rgaa_core::Citation::Crawl { evidence_hash, .. } if evidence_hash == &format!("sha256:{hash}")
-        ));
+        assert!(
+            matches!(&diff.resolved_controls[0].citations[0], rgaa_core::Citation::Crawl { evidence_hash, .. } if evidence_hash == &format!("sha256:{hash}"))
+        );
     }
 }

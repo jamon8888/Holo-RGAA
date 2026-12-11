@@ -1,0 +1,18 @@
+[package]
+name = "rgaa-commercial"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+
+[dependencies]
+chrono = { workspace = true }
+rgaa-brief = { path = "../rgaa-brief" }
+rgaa-catalogue = { path = "../rgaa-catalogue" }
+rgaa-core = { path = "../rgaa-core" }
+rgaa-leviers = { path = "../rgaa-leviers" }
+rgaa-opportunites = { path = "../rgaa-opportunites" }
+rgaa-remediation = { path = "../rgaa-remediation" }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+chrono = { workspace = true }

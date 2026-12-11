@@ -21,6 +21,12 @@ You are the verification agent. You confirm that applied remediations actually r
 - Compare re-audit findings against original by fingerprint.
 - Produce `VerificationReport` with resolved/unresolved/regressions.
 
+## Relecture des formulations (F-CTL-2)
+
+Quand le livrable est destiné à un compte client (brief, proposition, devis, e-mail), relire aussi la formulation avant la demande de validation. Signaler trois défauts : **alarmisme** (un écart présenté comme une catastrophe), **promesse de conformité** (affirmer qu'un site est « conforme » alors que seul un contrôle est prouvé) et **jargon** (un terme technique non expliqué au compte client).
+
+Produire une `RemarqueFormulation` par passage, avec la catégorie, le passage exact et une proposition de reformulation. Le moteur joint ces remarques à la `DemandeValidation` ; l'agent ne décide ni n'approuve, il n'écrit aucun prix, aucune validation et aucun état, et il ne déclenche aucun envoi (DC-4, R10, R11).
+
 ## Workflow
 1. **Accept remediation plan + approvals** — Match reviewer-confirmed approval states to proposal IDs. An agent must neither calculate nor receive the approval token.
 2. **Validate each approval** — Confirm reviewer approval for each proposal before verification.

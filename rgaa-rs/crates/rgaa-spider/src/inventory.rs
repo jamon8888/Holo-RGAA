@@ -41,11 +41,10 @@ impl AssetCoverage {
     /// Percentage rounded down, with an empty expectation treated as complete.
     #[must_use]
     pub fn percent(self) -> usize {
-        if self.expected == 0 {
-            100
-        } else {
-            self.matched.saturating_mul(100) / self.expected
-        }
+        self.matched
+            .saturating_mul(100)
+            .checked_div(self.expected)
+            .unwrap_or(100)
     }
 
     #[must_use]
@@ -81,7 +80,7 @@ pub fn inventory(pages: &[PageSummary]) -> AssetInventory {
         let Some(host) = page_url.host_str() else {
             continue;
         };
-        let root = registrable_host(host);
+        let root = registrable_host(&page_url);
         assets.insert(Asset {
             url: page_url.origin().ascii_serialization(),
             kind: AssetKind::Site,
@@ -101,7 +100,7 @@ pub fn inventory(pages: &[PageSummary]) -> AssetInventory {
                 continue;
             }
             if let Some(link_host) = url.host_str() {
-                if registrable_host(link_host) == root {
+                if registrable_host(&url) == root {
                     assets.insert(Asset {
                         url: link_host.to_owned(),
                         kind: AssetKind::Subdomain,
@@ -185,11 +184,16 @@ fn extract_urls(html: &str) -> Vec<String> {
         .collect()
 }
 
-fn registrable_host(host: &str) -> String {
-    let mut labels = host.rsplit('.');
-    match (labels.next(), labels.next()) {
-        (Some(tld), Some(name)) => format!("{name}.{tld}"),
-        _ => host.to_owned(),
+/// Registrable domain per the Public Suffix List (`example.co.uk`, not
+/// `co.uk`); IP literals and unlisted hosts are their own root.
+fn registrable_host(url: &Url) -> String {
+    match url.host() {
+        Some(url::Host::Domain(host)) => {
+            let host = host.trim_end_matches('.');
+            psl::domain_str(host).unwrap_or(host).to_owned()
+        }
+        Some(other) => other.to_string(),
+        None => String::new(),
     }
 }
 
@@ -228,6 +232,35 @@ mod tests {
             .iter()
             .any(|a| a.kind == AssetKind::AiAssistant));
         assert!(result.assets.iter().all(|a| a.version.is_none()));
+    }
+
+    #[test]
+    fn subdomains_follow_the_public_suffix_list() {
+        let page = |url: &str, links: &[&str]| PageSummary {
+            url: url.into(),
+            html: String::new(),
+            links: links.iter().map(|l| (*l).into()).collect(),
+            status_code: 200,
+            truncated: false,
+        };
+        let subdomains = |pages: &[PageSummary]| -> Vec<String> {
+            inventory(pages)
+                .assets
+                .into_iter()
+                .filter(|a| a.kind == AssetKind::Subdomain)
+                .map(|a| a.url)
+                .collect()
+        };
+        // Another organisation under the same public suffix is not ours.
+        let co_uk = subdomains(&[page(
+            "https://www.example.co.uk/",
+            &["https://blog.example.co.uk/", "https://other.co.uk/"],
+        )]);
+        assert!(co_uk.contains(&"blog.example.co.uk".to_owned()));
+        assert!(!co_uk.contains(&"other.co.uk".to_owned()));
+        // IP literals are never grouped by their last two octets.
+        let ip = subdomains(&[page("http://93.184.216.34/", &["http://8.8.216.34/"])]);
+        assert_eq!(ip, vec!["93.184.216.34".to_owned()]);
     }
 
     #[test]

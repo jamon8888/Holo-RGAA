@@ -38,102 +38,10 @@ pub(crate) struct LinkCheck {
 }
 
 /// Whether the link-checker user agent is disallowed from requesting `path`.
-/// Specific user-agent groups take precedence over `*`; the longest matching path rule wins.
 pub(crate) fn robots_disallows(robots_txt: &str, path: &str) -> bool {
-    // (user agents, [(path rule, allowed)])
-    type Group = (Vec<String>, Vec<(String, bool)>);
-    let mut groups: Vec<Group> = Vec::new();
-    let mut agents = Vec::new();
-    let mut rules = Vec::new();
-    for raw in robots_txt.lines() {
-        let line = raw.split('#').next().unwrap_or("").trim();
-        let Some((key, value)) = line.split_once(':') else {
-            continue;
-        };
-        let (key, value) = (key.trim().to_ascii_lowercase(), value.trim());
-        match key.as_str() {
-            "user-agent" => {
-                if !rules.is_empty() {
-                    groups.push((std::mem::take(&mut agents), std::mem::take(&mut rules)));
-                }
-                if !value.is_empty() {
-                    agents.push(value.to_ascii_lowercase());
-                }
-            }
-            "allow" | "disallow" if !agents.is_empty() && !value.is_empty() => {
-                rules.push((value.to_string(), key == "allow"));
-            }
-            _ => {}
-        }
-    }
-    if !agents.is_empty() {
-        groups.push((agents, rules));
-    }
-    let agent = "rgaa-rs-linkcheck";
-    let specificity = groups
-        .iter()
-        .flat_map(|(agents, _)| agents)
-        .filter_map(|candidate| {
-            (candidate == "*" || agent.contains(candidate.as_str()))
-                .then_some((candidate.len(), candidate))
-        })
-        .map(|(specificity, _)| specificity)
-        .max();
-    let Some(specificity) = specificity else {
-        return false;
-    };
-    let mut best: Option<(usize, bool)> = None; // (length, allowed)
-    for (agents, rules) in groups {
-        let matches = agents.iter().any(|candidate| {
-            candidate.len() == specificity
-                && (candidate == "*" || agent.contains(candidate.as_str()))
-        });
-        if !matches {
-            continue;
-        }
-        for (value, allowed) in rules {
-            if !robots_pattern_matches(&value, path) {
-                continue;
-            }
-            let length = value
-                .bytes()
-                .filter(|byte| !matches!(byte, b'*' | b'$'))
-                .count();
-            if best.is_none_or(|(best_len, was_allowed)| {
-                length > best_len || (length == best_len && allowed && !was_allowed)
-            }) {
-                best = Some((length, allowed));
-            }
-        }
-    }
-    matches!(best, Some((_, false)))
-}
-
-fn robots_pattern_matches(pattern: &str, path: &str) -> bool {
-    let (pattern, anchored) = pattern
-        .strip_suffix('$')
-        .map_or((pattern, false), |p| (p, true));
-    let mut parts = pattern.split('*');
-    // The text before the first `*` is a prefix of the path, never a substring.
-    let Some(mut rest) = path.strip_prefix(parts.next().unwrap_or("")) else {
-        return false;
-    };
-    let parts: Vec<&str> = parts.collect();
-    let Some((last, middle)) = parts.split_last() else {
-        return !anchored || rest.is_empty();
-    };
-    for part in middle {
-        let Some(index) = rest.find(part) else {
-            return false;
-        };
-        rest = &rest[index + part.len()..];
-    }
-    // `$` anchors the last part at the end: test it as a suffix, not at its first occurrence.
-    if anchored {
-        rest.ends_with(last)
-    } else {
-        rest.contains(last)
-    }
+    !rgaa_spider::RobotsTxt::lire(robots_txt)
+        .decider("rgaa-rs-linkcheck", path)
+        .autorise
 }
 
 /// Same-host http(s) links, deduplicated in first-seen order, fragment removed.
@@ -177,7 +85,10 @@ pub(crate) async fn check_links(
     };
     for link in candidates.iter().take(cap) {
         if let (Some(robots), Ok(url)) = (robots_txt, reqwest::Url::parse(link)) {
-            if robots_disallows(robots, url.path()) {
+            if robots_disallows(
+                robots,
+                &url[url::Position::BeforePath..url::Position::AfterQuery],
+            ) {
                 check.skipped_by_robots += 1;
                 continue;
             }

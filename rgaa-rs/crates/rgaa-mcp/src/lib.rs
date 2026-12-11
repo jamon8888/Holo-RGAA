@@ -1,5 +1,6 @@
 //! MCP facade for the local RGAA engine and the configured agency account API.
 
+pub mod groups;
 pub mod license;
 pub mod secrets;
 pub mod server;

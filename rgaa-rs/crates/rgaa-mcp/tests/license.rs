@@ -80,6 +80,14 @@ fn server(gate: Arc<LicenseGate>) -> ToolServer {
     .with_license(gate)
 }
 
+#[test]
+fn default_group_discovery_uses_the_license() {
+    let server = server(free_gate(false));
+    let names = server.available_tool_names();
+    assert!(names.contains(&"a11y.analyze"));
+    assert!(!names.contains(&"compte.auditer_compte_client"));
+}
+
 fn lint_request() -> rgaa_mcp::LintStaticRequest {
     serde_json::from_value(json!({
         "sources": [{"path": "a.html", "content": "<img src=x>"}]
@@ -143,7 +151,7 @@ async fn free_tier_refusal_is_the_denials_jsonrpc_error() {
     let expected = expected_denial(Feature::FullAudit).jsonrpc_error();
     assert_eq!(error.code.0, -32002);
     assert_eq!(json!(error.code.0), expected["code"]);
-    assert!(error.message.starts_with("tool `analyze`:"));
+    assert!(error.message.starts_with("tool `a11y.analyze`:"));
     assert!(error
         .message
         .ends_with(expected["message"].as_str().unwrap()));
@@ -272,7 +280,7 @@ async fn stdio_dispatch_carries_the_licence_error() {
     assert_eq!(
         analyze["error"]["message"],
         format!(
-            "tool `analyze`: {}",
+            "tool `a11y.analyze`: {}",
             expected["message"].as_str().expect("denial message")
         ),
         "{analyze}"

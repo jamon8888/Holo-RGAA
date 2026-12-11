@@ -191,6 +191,26 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all -- --check
 
+  golden-evaluation:
+    name: Golden accounts evaluation thresholds
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    defaults:
+      run:
+        working-directory: rgaa-rs
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      # rgaa-rs/.cargo/config.toml forces `-fuse-ld=mold`: without it on PATH
+      # every build script fails to link (`collect2: cannot find 'ld'`).
+      - uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler libprotobuf-dev cmake clang libssl-dev binutils
+        working-directory: .
+      - name: Replay golden accounts and enforce thresholds
+        run: cargo test -p rgaa-test-corpus --test golden_replay -- --nocapture
+
   changes:
     name: Select CI targets
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}

@@ -16,7 +16,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use rgaa_api::batch::{system_clock, BatchRunner, BatchService, InMemoryBatchStore};
-use rgaa_api::routes::{ApiKeyValidator, AuthContext, AUDIT_SCOPE};
+use rgaa_api::routes::{ApiKeyValidator, AuthContext, COMPTE_SCOPE};
 use rgaa_api::{build_app_with_api_keys, AppState};
 use rgaa_core::CrawlConfig;
 use rgaa_license::LicenseGate;
@@ -45,7 +45,7 @@ struct OrgKeys;
 #[async_trait::async_trait]
 impl ApiKeyValidator for OrgKeys {
     async fn authenticate(&self, key: &str, required_scope: &str) -> Option<AuthContext> {
-        if required_scope != AUDIT_SCOPE {
+        if required_scope != COMPTE_SCOPE {
             return None;
         }
         let org_id = match key {
@@ -56,7 +56,7 @@ impl ApiKeyValidator for OrgKeys {
         Some(AuthContext {
             org_id,
             key_id: Uuid::new_v4(),
-            scopes: vec![AUDIT_SCOPE.to_string()],
+            scopes: vec![COMPTE_SCOPE.to_string()],
         })
     }
 }

@@ -32,7 +32,24 @@ jobs:
         rgaa-rs/plugins/rgaa-consultant/skills
         rgaa-rs/plugins/acces-accessibility/skills
         rgaa-rs/plugins/rgaa-codex/skills
+        rgaa-rs/plugins/rgaa-compte/skills
+        rgaa-rs/plugins/rgaa-deliv/skills
+        rgaa-rs/plugins/rgaa-secu/skills
+        rgaa-rs/plugins/rgaa-obso/skills
+        rgaa-rs/plugins/rgaa-ia/skills
+        rgaa-rs/plugins/rgaa-moteurs-ia/skills
+        rgaa-rs/plugins/rgaa-traceurs/skills
+        rgaa-rs/plugins/rgaa-perf/skills
+        rgaa-rs/plugins/rgaa-design/skills
+        rgaa-rs/plugins/rgaa-video/skills
+        rgaa-rs/plugins/rgaa-depot/skills
       min-score: 70
       enforcement-mode: strict
       scan-mode: auto
       llm: false
+  domain-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y jq
+      - run: bash rgaa-rs/plugins/tests/domain-plugin-contract.sh

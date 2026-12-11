@@ -1,0 +1,8 @@
+{
+  "name": "rgaa-moteurs-ia",
+  "version": "0.1.0",
+  "description": "Plugin lisibilité moteurs IA sur le moteur MCP partagé.",
+  "author": { "name": "Holo RGAA", "url": "https://github.com/jamon8888/Holo-RGAA" },
+  "license": "MIT",
+  "keywords": ["moteurs-ia", "audit", "mcp"]
+}

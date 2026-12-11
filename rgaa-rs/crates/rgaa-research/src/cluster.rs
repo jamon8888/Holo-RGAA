@@ -77,6 +77,7 @@ pub fn clusteriser(observations: &[Observation], regles: &ReglesClustering) -> V
     let mut obs = observations.to_vec();
     obs.sort_by(|a, b| a.requete.cmp(&b.requete));
     let mut parent: Vec<usize> = (0..obs.len()).collect();
+    // shortcut: a very popular URL still creates many candidate pairs; add a per-URL strategy if that appears in real exports.
     let mut par_page: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (i, observation) in obs.iter().enumerate() {
         for page in &observation.pages {

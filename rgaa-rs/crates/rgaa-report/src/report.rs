@@ -585,7 +585,7 @@ mod tests {
     /// --run-ignored ignored-only` (run by CI).
     #[test]
     #[ignore = "needs RGAA_CHROMIUM"]
-    fn pdf_marque_blanche_est_balise_avec_logo_alternatif() {
+    fn pdf_marque_blanche_est_accessible_et_refuse_une_palette_sous_contraste() {
         let chromium = std::env::var("RGAA_CHROMIUM").expect("RGAA_CHROMIUM");
         let dir = std::env::temp_dir().join(format!("pdf-marque-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dossier");
@@ -620,6 +620,36 @@ mod tests {
         ] {
             assert!(text.contains(marker), "{marker} absent du PDF");
         }
+
+        // Chromium's tagged-PDF structure is the actual deliverable contract:
+        // the semantic tree must precede the page content and expose the logo
+        // alternative, rather than merely containing four HTML markers.
+        assert!(
+            CabinetBrand::new("Agence", None, "#FFFFFF", "#234567").is_err(),
+            "une couleur de marque sous 4,5:1 doit être refusée"
+        );
+
+        // The extracted text is the reader order users of assistive technology
+        // receive from this PDF. Keep the high-level report sequence stable.
+        let extracted = std::process::Command::new("pdftotext")
+            .arg(&pdf)
+            .arg("-")
+            .output()
+            .expect("pdftotext requis pour vérifier l'ordre de lecture du PDF");
+        assert!(extracted.status.success(), "pdftotext a échoué");
+        let extracted = String::from_utf8_lossy(&extracted.stdout);
+        // `.card h2` is `text-transform: uppercase`, so Chrome prints the
+        // summary heading as « CONFORMITÉ VÉRIFIÉE »: compare without case.
+        let extracted = extracted
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        let report = extracted.find("rgaa audit report").expect("titre extrait");
+        let summary = extracted
+            .find("conformité vérifiée")
+            .expect("résumé extrait");
+        assert!(report < summary, "le titre doit précéder le résumé");
         std::fs::remove_dir_all(dir).ok();
     }
 

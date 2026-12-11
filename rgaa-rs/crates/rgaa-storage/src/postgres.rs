@@ -199,25 +199,34 @@ impl Storage for PostgresStorage {
             Uuid::parse_str(&audit.audit_id).map_err(|_| StorageError::InvalidAuditId)?;
         let id = audit_uuid.to_string();
         let data = serde_json::to_value(audit)?;
+        let mut tx = self.pool.begin().await?;
         let written = sqlx::query(
             "INSERT INTO audits (id, url, data, taux_global, etat_conformite, org_id, compte_id, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW()) ON CONFLICT (id) DO NOTHING",
         )
         .bind(&id).bind(&audit.url).bind(&data).bind(audit.taux_global)
         .bind(&audit.etat_conformite).bind(org_id).bind(compte_id)
-        .execute(&self.pool).await
+        .execute(&mut *tx).await
         .map_err(|e| compte_fk_error(e, compte_id))?;
         if written.rows_affected() == 0 {
-            return match self.get_audit_for_org(org_id, &id).await? {
+            let existing: Option<(Option<Uuid>, sqlx::types::Json<Value>)> = sqlx::query_as(
+                "SELECT compte_id, data FROM audits WHERE id = $1 AND org_id = $2 FOR UPDATE",
+            )
+            .bind(&id)
+            .bind(org_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            return match existing {
                 None => Err(StorageError::NotFound(id)),
-                Some(existing) => {
-                    if serde_json::to_value(&existing)? == data {
-                        Ok(id)
-                    } else {
-                        Err(StorageError::Conflict(id))
-                    }
+                Some((stored_compte, sqlx::types::Json(stored_data)))
+                    if stored_compte == compte_id && stored_data == data =>
+                {
+                    tx.commit().await?;
+                    Ok(id)
                 }
+                Some(_) => Err(StorageError::Conflict(id)),
             };
         }
+        tx.commit().await?;
         Ok(id)
     }
 

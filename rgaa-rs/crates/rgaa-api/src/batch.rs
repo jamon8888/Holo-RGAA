@@ -257,6 +257,15 @@ impl std::error::Error for BatchStoreError {}
 // `mutate` — "cannot borrow `record` as immutable because it is also
 // borrowed as mutable", on code that is plainly sequential.
 pub trait BatchStore: Send + Sync {
+    /// Validates account ownership before quota is charged or work is queued.
+    async fn account_belongs_to_org(
+        &self,
+        org_id: Uuid,
+        compte_id: Uuid,
+    ) -> Result<bool, BatchStoreError> {
+        let _ = (org_id, compte_id);
+        Ok(true)
+    }
     async fn insert(&self, record: &BatchRecord) -> Result<(), BatchStoreError>;
     async fn load(&self, batch_id: &str) -> Result<Option<BatchRecord>, BatchStoreError>;
     async fn update(
@@ -359,15 +368,31 @@ fn store_err(e: impl std::fmt::Display) -> BatchStoreError {
 
 #[async_trait]
 impl BatchStore for PostgresBatchStore {
+    async fn account_belongs_to_org(
+        &self,
+        org_id: Uuid,
+        compte_id: Uuid,
+    ) -> Result<bool, BatchStoreError> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM comptes_clients WHERE org_id = $1 AND id = $2)",
+        )
+        .bind(org_id)
+        .bind(compte_id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(store_err)
+    }
+
     async fn insert(&self, record: &BatchRecord) -> Result<(), BatchStoreError> {
         let json = serde_json::to_value(record).map_err(store_err)?;
         sqlx::query(
-            "INSERT INTO audit_batches (batch_id, record, org_id, created_at, expires_at) \
-             VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO audit_batches (batch_id, record, org_id, compte_id, created_at, expires_at) \
+             VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(&record.batch_id)
         .bind(json)
         .bind(record.org_id)
+        .bind(record.compte_id)
         .bind(record.created_at)
         .bind(record.expires_at)
         .execute(&self.pool)
@@ -796,6 +821,20 @@ pub async fn create_batch(
     if auth.is_some() && !all_urls_allowed(&payload.urls).await {
         return bad_request("url is not an allowed audit target").into_response();
     }
+    if let Some(compte_id) = payload.compte_id {
+        match service
+            .store
+            .account_belongs_to_org(batch_org(&auth), compte_id)
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => return StatusCode::NOT_FOUND.into_response(),
+            Err(error) => {
+                tracing::error!(%error, "batch account validation failed");
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        }
+    }
     // Two identical URLs would compete for one slot: the second outcome
     // would overwrite the first and the batch could never tell them apart.
     // Refuse the whole request rather than silently dropping half the work.
@@ -1158,6 +1197,73 @@ pub fn batch_router(service: BatchService) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL database"]
+    async fn postgres_batch_store_persists_and_cascades_account_scope() {
+        let database_url =
+            std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable database");
+        let storage = rgaa_storage::PostgresStorage::new(&database_url)
+            .await
+            .expect("connect and migrate schema");
+        let repository = rgaa_storage::Repository::new(storage.pool());
+        let org = repository
+            .create_organization("batch-account-scope", "free")
+            .await
+            .expect("organization");
+        let compte_id = Uuid::new_v4();
+        let foreign_compte_id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO comptes_clients (id, org_id, nom, statut) VALUES ($1, $2, 'client', 'client')",
+        )
+        .bind(compte_id)
+        .bind(org.id)
+        .execute(storage.pool())
+        .await
+        .expect("account");
+        let batch_store = PostgresBatchStore::new(storage.pool().clone());
+        assert!(batch_store
+            .account_belongs_to_org(org.id, compte_id)
+            .await
+            .expect("validate owned account"));
+        assert!(!batch_store
+            .account_belongs_to_org(org.id, foreign_compte_id)
+            .await
+            .expect("validate unknown account"));
+
+        let mut record = record_at(Utc::now());
+        record.org_id = org.id;
+        record.compte_id = Some(compte_id);
+        batch_store
+            .insert(&record)
+            .await
+            .expect("insert account-scoped batch");
+        let stored_compte: Option<Uuid> =
+            sqlx::query_scalar("SELECT compte_id FROM audit_batches WHERE batch_id = $1")
+                .bind(&record.batch_id)
+                .fetch_one(storage.pool())
+                .await
+                .expect("stored account id");
+        assert_eq!(stored_compte, Some(compte_id));
+
+        sqlx::query("DELETE FROM comptes_clients WHERE id = $1")
+            .bind(compte_id)
+            .execute(storage.pool())
+            .await
+            .expect("delete account");
+        let remaining: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM audit_batches WHERE batch_id = $1")
+                .bind(&record.batch_id)
+                .fetch_one(storage.pool())
+                .await
+                .expect("check cascade");
+        assert_eq!(remaining, 0);
+        sqlx::query("DELETE FROM organizations WHERE id = $1")
+            .bind(org.id)
+            .execute(storage.pool())
+            .await
+            .expect("cleanup organization");
+    }
 
     #[tokio::test]
     async fn one_private_url_among_many_refuses_the_whole_batch() {

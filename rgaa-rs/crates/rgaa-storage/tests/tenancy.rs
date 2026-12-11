@@ -348,6 +348,31 @@ async fn account_scoped_writes_refuse_foreign_orgs_foreign_accounts_and_reassign
         accounts.push(id);
     }
     let (acct_a, acct_b, acct_a2) = (accounts[0], accounts[1], accounts[2]);
+
+    // Idempotent audit retries must preserve the requested account association.
+    let audit_id = uuid::Uuid::new_v4().to_string();
+    let audit = audit(&audit_id);
+    storage
+        .save_audit_for_org_and_compte(org_a.id, Some(acct_a), &audit)
+        .await
+        .expect("initial account-scoped audit");
+    storage
+        .save_audit_for_org_and_compte(org_a.id, Some(acct_a), &audit)
+        .await
+        .expect("same-account retry");
+    assert!(matches!(
+        storage
+            .save_audit_for_org_and_compte(org_a.id, None, &audit)
+            .await,
+        Err(StorageError::Conflict(_))
+    ));
+    assert!(matches!(
+        storage
+            .save_audit_for_org_and_compte(org_a.id, Some(acct_a2), &audit)
+            .await,
+        Err(StorageError::Conflict(_))
+    ));
+
     let id = format!("account-guard-{}", uuid::Uuid::new_v4());
     let payload = bundle(&id);
     storage

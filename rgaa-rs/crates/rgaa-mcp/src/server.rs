@@ -1412,7 +1412,6 @@ impl ToolServer {
             "compte_proposer_levier",
             "compte_proposer_recherche",
             "compte_demander_validation",
-            "compte_proposer_recherche",
         ]
     }
 
@@ -1467,7 +1466,6 @@ impl ToolServer {
             "compte_proposer_levier",
             "compte_proposer_recherche",
             "compte_demander_validation",
-            "compte_proposer_recherche",
         ]
     }
 
@@ -1725,11 +1723,6 @@ macro_rules! tool_router_impl {
                 #[tool(name = "compte_demander_validation", description = "Create a pending human validation request; this tool never decides, approves, signs or receives a token.")]
                 pub async fn compte_demander_validation(&self, request: rmcp::handler::server::wrapper::Parameters<CompteDemanderValidationInput>) -> Result<rmcp::handler::server::wrapper::Json<CompteDemanderValidationResponse>, ErrorData> {
                     compte_demander_validation(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
-                }
-                #[tool(name = "compte_proposer_recherche", description = "Propose an Auto Research plan from a structured site description, with a deterministic cost estimate and the finalized 28-day period. Unknown fields (price, status, validation) are rejected; this tool never approves a plan and the proposal is not persisted until the storage contract lands. A human reviewer approves it outside MCP.")]
-                pub async fn compte_proposer_recherche(&self, request: rmcp::handler::server::wrapper::Parameters<CompteProposerRechercheInput>) -> Result<rmcp::handler::server::wrapper::Json<CompteProposerRechercheResponse>, ErrorData> {
-                    self.admit("compte_proposer_recherche")?;
-                    compte_proposer_recherche(request.0).await.map(rmcp::handler::server::wrapper::Json).map_err(McpFailure::into_error_data)
                 }
                 #[tool(
                     name = "a11y.analyze",

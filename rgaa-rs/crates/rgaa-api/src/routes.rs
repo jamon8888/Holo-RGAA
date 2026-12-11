@@ -158,7 +158,7 @@ pub async fn run_audit(
         .storage
         .save_audit_for_org_and_compte(auth.org_id, payload.compte_id, &result)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(map_storage_error)?;
 
     if let Some(storage) = state
         .storage
@@ -276,6 +276,20 @@ mod tests {
 
         result.audit_type = rgaa_core::AuditType::Complementaire;
         assert!(AuditResponse::from(result).audit_notice.is_some());
+    }
+
+    #[test]
+    fn unknown_or_foreign_account_is_a_client_error_not_a_500() {
+        // `run_audit` persists through this mapping: a `compte_id` refused by
+        // the (org_id, compte_id) FK surfaces as NotFound, never a 500.
+        assert_eq!(
+            map_storage_error(StorageError::NotFound("compte".into())),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            map_storage_error(StorageError::Conflict("audit".into())),
+            StatusCode::CONFLICT
+        );
     }
 
     #[test]

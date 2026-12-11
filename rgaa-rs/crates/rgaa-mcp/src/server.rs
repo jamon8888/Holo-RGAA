@@ -1363,7 +1363,7 @@ pub struct ToolServer {
 
 impl ToolServer {
     #[cfg(not(feature = "dev-explore"))]
-    pub const fn tool_names() -> [&'static str; 47] {
+    pub const fn tool_names() -> [&'static str; 46] {
         [
             "a11y.analyze",
             "a11y.remediate",
@@ -1385,7 +1385,6 @@ impl ToolServer {
             "compte.importer_comptes_clients",
             "compte.brief_de_compte",
             "compte.proposer_levier",
-            "compte.proposer_recherche",
             "compte.cartographier_compte_client",
             "compte.auditer_compte_client",
             "compte.opportunites_compte_client",
@@ -1416,7 +1415,7 @@ impl ToolServer {
     }
 
     #[cfg(feature = "dev-explore")]
-    pub const fn tool_names() -> [&'static str; 48] {
+    pub const fn tool_names() -> [&'static str; 47] {
         [
             "explore",
             "a11y.analyze",
@@ -1439,7 +1438,6 @@ impl ToolServer {
             "compte.importer_comptes_clients",
             "compte.brief_de_compte",
             "compte.proposer_levier",
-            "compte.proposer_recherche",
             "compte.cartographier_compte_client",
             "compte.auditer_compte_client",
             "compte.opportunites_compte_client",

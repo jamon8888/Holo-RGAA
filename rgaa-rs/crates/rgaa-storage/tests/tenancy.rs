@@ -518,8 +518,9 @@ async fn account_purge_cascades_capture_dom_bundle_and_derivatives() {
     .expect("checkpoint");
     sqlx::query(
         "INSERT INTO audit_logs (id, audit_id, action, org_id, compte_id) \
-         VALUES ('purge-log', $1, 'captured', $2, $3)",
+         VALUES ($1, $2, 'captured', $3, $4)",
     )
+    .bind(format!("purge-log-{}", uuid::Uuid::new_v4()))
     .bind(&audit_id)
     .bind(org.id)
     .bind(account)
@@ -528,8 +529,9 @@ async fn account_purge_cascades_capture_dom_bundle_and_derivatives() {
     .expect("audit log");
     sqlx::query(
         "INSERT INTO audit_batches (batch_id, record, org_id, created_at, expires_at, compte_id) \
-         VALUES ('purge-batch', '{}', $1, now(), now(), $2)",
+         VALUES ($1, '{}', $2, now(), now(), $3)",
     )
+    .bind(format!("purge-batch-{}", uuid::Uuid::new_v4()))
     .bind(org.id)
     .bind(account)
     .execute(storage.pool())
@@ -567,13 +569,12 @@ async fn account_purge_cascades_capture_dom_bundle_and_derivatives() {
             .expect("survivor audit");
     assert_eq!(survivor_count, 1, "purge crossed account boundary");
 
-    sqlx::query("DELETE FROM audits WHERE org_id = $1 AND compte_id = $2")
+    // audits.org_id has no ON DELETE CASCADE (003_tenancy.sql), so the surviving audit must go first.
+    sqlx::query("DELETE FROM audits WHERE org_id = $1")
         .bind(org.id)
-        .bind(survivor)
         .execute(storage.pool())
         .await
-        .expect("cleanup survivor audit");
-
+        .expect("cleanup audits");
     sqlx::query("DELETE FROM organizations WHERE id = $1")
         .bind(org.id)
         .execute(storage.pool())

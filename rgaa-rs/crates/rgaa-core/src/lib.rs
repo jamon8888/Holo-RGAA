@@ -38,8 +38,8 @@ pub use methodologies::{
     Methodology, RgaaMethodologies, METHODOLOGIES_COMMIT, METHODOLOGIES_SHA256,
 };
 pub use non_conformity::{
-    compare_non_conformities, impact_rank, propose_impact_for_criterion, sort_non_conformities,
-    ImpactReview, NonConformity, UserImpact,
+    compare_non_conformities, impact_rank, propose_impact_for_criterion, propose_impact_for_kind,
+    sort_non_conformities, ImpactReview, NonConformity, ProposedImpactKind, UserImpact,
 };
 pub use provider::{
     endpoint_host, is_agent_publisher_endpoint, provider, LlmCoverage, LlmMode, LlmSettings,
@@ -47,7 +47,7 @@ pub use provider::{
 };
 pub use qualified_id::{QualifiedId, QualifiedIdError, KNOWN_REFERENTIALS};
 pub use registry::{Mechanism, MechanismKind, MechanismRegistry, Outcome};
-pub use review_decision::{ReviewDecision, ReviewTarget};
+pub use review_decision::{BusinessImpact, ReviewDecision, ReviewSigningKey, ReviewTarget};
 pub use test_plan::{CoverageLevel, TestRoute, TestRoutePlan};
 pub use types::{
     is_deterministic_source, is_site_level_criterion, pages_with_site_criteria,

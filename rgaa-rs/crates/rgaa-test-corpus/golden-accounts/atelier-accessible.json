@@ -8,8 +8,16 @@
       "prompt": "golden:atelier-accessible:1.1",
       "expected_verdict": "fail",
       "fixture": "1.1-image-alt-fail.html",
-      "available_evidence": ["rgaa:1.1.1"],
-      "cited_evidence": ["rgaa:1.1.1"]
+      "available_evidence": [
+        "rgaa:1.1.1"
+      ],
+      "cited_evidence": [
+        "rgaa:1.1.1"
+      ]
     }
+  ],
+  "domain": "secu",
+  "expected_opportunities": [
+    "secu.headers"
   ]
 }

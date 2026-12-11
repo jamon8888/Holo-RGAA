@@ -80,7 +80,7 @@ pub(crate) fn client_public() -> Result<reqwest::Client, CollecteError> {
         .map_err(|e| CollecteError::Client(e.to_string()))
 }
 
-fn raison(erreur: &dyn Error) -> String {
+pub(crate) fn raison(erreur: &dyn Error) -> String {
     let mut texte = erreur.to_string();
     let mut source = erreur.source();
     while let Some(cause) = source {

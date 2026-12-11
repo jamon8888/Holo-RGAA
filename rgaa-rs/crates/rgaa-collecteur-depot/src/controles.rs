@@ -1,4 +1,4 @@
-use rgaa_core::CriterionStatus;
+use rgaa_core::{propose_impact_for_kind, CriterionStatus, ProposedImpactKind, UserImpact};
 use serde::{Deserialize, Serialize};
 
 use crate::{ConstatFin, ErreurCollecte, EtatFin, Inventaire, RequeteVulnerabilites};
@@ -28,6 +28,9 @@ pub struct ResultatControle {
     pub automatisation: Automatisation,
     pub statut: CriterionStatus,
     pub motif: String,
+    /// Proposition machine uniquement ; elle ne vaut pas décision humaine.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub criticite_proposee: Option<UserImpact>,
 }
 
 /// Contrôles déclarés en données (F-REF-1).
@@ -47,24 +50,73 @@ pub(crate) fn conclure(
     fins: &[ConstatFin],
     vulnerabilites: &RequeteVulnerabilites,
 ) -> Result<Vec<ResultatControle>, ErreurCollecte> {
-    controles()?
+    let mut resultats: Vec<ResultatControle> = controles()?
         .into_iter()
         .map(|c| {
-            let (statut, motif) = match c.id.as_str() {
+            let id = c.id;
+            let (statut, motif) = match id.as_str() {
                 "depot.inventaire" => complet(inventaire),
                 "depot.fin_de_vie" => fin_de_vie(inventaire, fins),
                 "depot.vulnerabilites" => vulnerables(inventaire, vulnerabilites),
                 _ if inventaire.dependances.is_empty() => sans_objet(inventaire),
                 _ => revoir("criticité à juger par un relecteur".into()),
             };
-            Ok(ResultatControle {
-                id: c.id,
+            ResultatControle {
+                id,
                 automatisation: c.automatisation,
                 statut,
                 motif,
-            })
+                criticite_proposee: None,
+            }
         })
-        .collect()
+        .collect();
+
+    for resultat in &mut resultats {
+        resultat.criticite_proposee =
+            proposition_pour_controle(&resultat.id, &resultat.statut, inventaire, vulnerabilites);
+    }
+    let proposition_max = resultats
+        .iter()
+        .filter(|r| r.id != "depot.criticite")
+        .filter_map(|r| r.criticite_proposee)
+        .max();
+    if let Some(criticite) = resultats.iter_mut().find(|r| r.id == "depot.criticite") {
+        criticite.criticite_proposee = proposition_max;
+        if criticite.criticite_proposee.is_some() {
+            criticite.motif = "criticité proposée, à valider par un humain".into();
+        }
+    }
+    Ok(resultats)
+}
+
+fn proposition_pour_controle(
+    id: &str,
+    statut: &CriterionStatus,
+    inventaire: &Inventaire,
+    vulnerabilites: &RequeteVulnerabilites,
+) -> Option<UserImpact> {
+    if matches!(
+        statut,
+        CriterionStatus::Pass | CriterionStatus::NotApplicable
+    ) {
+        return None;
+    }
+    let kind = match id {
+        "depot.inventaire" => ProposedImpactKind::InventaireIncomplet,
+        "depot.fin_de_vie" => ProposedImpactKind::FinDeVie,
+        "depot.vulnerabilites" => match vulnerabilites {
+            RequeteVulnerabilites::Echec { vulnerabilites, .. }
+            | RequeteVulnerabilites::Faite { vulnerabilites, .. }
+                if !vulnerabilites.is_empty() =>
+            {
+                ProposedImpactKind::Vulnerabilite
+            }
+            _ => ProposedImpactKind::DonneeIndisponible,
+        },
+        _ if !inventaire.lacunes.is_empty() => ProposedImpactKind::InventaireIncomplet,
+        _ => return None,
+    };
+    Some(propose_impact_for_kind(kind))
 }
 
 type Verdict = (CriterionStatus, String);

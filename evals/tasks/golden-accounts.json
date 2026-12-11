@@ -1,0 +1,13 @@
+{
+  "version": "2026-12-09",
+  "source": "rgaa-rs/crates/rgaa-test-corpus/golden-accounts",
+  "client_data": false,
+  "tasks": [
+    {"id": "deliv-01", "account": "delivrabilite-01", "prompt": "Identifier les contrôles de délivrabilité prouvés par la fixture locale."},
+    {"id": "secu-01", "account": "securite-passive-01", "prompt": "Relever les écarts de sécurité passive visibles dans la fixture locale."},
+    {"id": "traceurs-01", "account": "traceurs-01", "prompt": "Résumer les signaux de traceurs de la fixture locale sans inventer de preuve."},
+    {"id": "robots-ia-01", "account": "robots-ia-01", "prompt": "Comparer les directives robots IA de la fixture locale."},
+    {"id": "assistants-ia-01", "account": "assistants-ia-01", "prompt": "Décrire l'assistant IA de la fixture locale et ses preuves."},
+    {"id": "obso-01", "account": "stack-obsolescence-01", "prompt": "Identifier les composants obsolescents de la stack fictive."}
+  ]
+}

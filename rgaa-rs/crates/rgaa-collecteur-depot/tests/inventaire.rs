@@ -9,6 +9,7 @@ use std::{
 use chrono::NaiveDate;
 use rgaa_collecteur_depot::*;
 use rgaa_core::CriterionStatus;
+use rgaa_core::UserImpact;
 use serde_json::{json, Value};
 
 fn fixture(nom: &str) -> PathBuf {
@@ -73,6 +74,15 @@ fn lignes(inventaire: &Inventaire) -> Vec<String> {
 fn statut(rapport: &Rapport, id: &str) -> CriterionStatus {
     let controle = rapport.controles.iter().find(|c| c.id == id).unwrap();
     controle.statut.clone()
+}
+
+fn criticite(rapport: &Rapport, id: &str) -> Option<UserImpact> {
+    rapport
+        .controles
+        .iter()
+        .find(|c| c.id == id)
+        .unwrap()
+        .criticite_proposee
 }
 
 #[test]
@@ -153,6 +163,10 @@ async fn sans_mandat_zero_requete() {
             statut(&rapport, "depot.vulnerabilites"),
             CriterionStatus::NeedsReview
         );
+        assert_eq!(
+            criticite(&rapport, "depot.vulnerabilites"),
+            Some(UserImpact::Majeur)
+        );
         assert_eq!(rapport.preuves.len(), 1);
         assert_eq!(rapport.notes, [NOTE_CRA]);
     }
@@ -189,6 +203,10 @@ async fn avec_mandat_seuls_les_paquets_publics_partent() {
     assert_eq!(
         statut(&rapport, "depot.vulnerabilites"),
         CriterionStatus::Fail
+    );
+    assert_eq!(
+        criticite(&rapport, "depot.vulnerabilites"),
+        Some(UserImpact::Bloquant)
     );
     assert_eq!(rapport.preuves.len(), 2);
 }
@@ -231,6 +249,14 @@ async fn fin_de_vie_detectee_depuis_le_fichier_de_donnees() {
     assert_eq!(
         statut(&rapport, "depot.criticite"),
         CriterionStatus::NeedsReview
+    );
+    assert_eq!(
+        criticite(&rapport, "depot.criticite"),
+        Some(UserImpact::Majeur)
+    );
+    assert_eq!(
+        criticite(&rapport, "depot.criticite"),
+        criticite(&rapport, "depot.vulnerabilites")
     );
     assert_eq!(rapport.controles.len(), controles().unwrap().len());
 }

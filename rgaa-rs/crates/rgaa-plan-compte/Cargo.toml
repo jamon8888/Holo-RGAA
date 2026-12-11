@@ -9,6 +9,7 @@ chrono = { workspace = true }
 indexmap = { workspace = true }
 rgaa-brief = { path = "../rgaa-brief" }
 rgaa-catalogue = { path = "../rgaa-catalogue" }
+rgaa-commercial = { path = "../rgaa-commercial" }
 rgaa-core = { path = "../rgaa-core" }
 rgaa-leviers = { path = "../rgaa-leviers" }
 serde = { workspace = true }

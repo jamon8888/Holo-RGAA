@@ -1,0 +1,14 @@
+{
+  "entries": [
+    {
+      "prompt_fingerprint": "rgaa-cassette-v1-228bde8c8beb842c",
+      "response": {
+        "verdict": "na",
+        "confidence": 0.9,
+        "justification": "Réponse cassette enregistrée pour une fixture locale fictive."
+      },
+      "duration_ms": 0,
+      "tokens": 0
+    }
+  ]
+}

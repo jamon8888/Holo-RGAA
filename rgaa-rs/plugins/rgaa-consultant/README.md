@@ -120,7 +120,7 @@ skill warns about photosensitive content before any replay. See `SPEC.md` and
 ## MCP Server
 
 The plugin declares `rgaa-mcp` (stdio transport), exposing **22 tools**: thirteen
-RGAA tools and eight Compte tools. Its marketplace id is `rgaa-accessibility`;
+RGAA tools and nine Compte tools. Its marketplace id is `rgaa-accessibility`;
 `rgaa-compte` and `acces-accessibility` depend on it and share this server
 process. Every accessibility skill reaches for the RGAA tools first; the `rgaa`
 CLI is a fallback for when no MCP session is available, not the primary path.
@@ -149,6 +149,7 @@ CLI is a fallback for when no MCP session is available, not the primary path.
 | `compte_proposer_levier` | `CompteProposerLevierInput -> CompteProposerLevierResponse` | Deposit a pending lever proposal next to `RGAA_COMPTE_LEVIERS`; publication is the human `rgaa leviers approve` command. |
 | `compte_proposer_recherche` | `CompteProposerRechercheInput -> CompteProposerRechercheResponse` | Propose an Auto Research plan from a structured site description with a deterministic cost estimate and finalized 28-day period; unknown price, status, and validation fields are rejected, and a human reviewer approves it outside MCP. |
 | `compte_demander_validation` | `CompteDemanderValidationInput -> CompteDemanderValidationResponse` | Open a pending request for human validation. |
+| `compte_proposer_recherche` | `CompteProposerRechercheInput -> CompteProposerRechercheResponse` | Propose an Auto Research plan with a deterministic cost estimate (`RGAA_RESEARCH_COUT_PAR_PAGE`) and the finalized 28-day period; never approves it and does not persist it yet (licence `Feature::Research`). |
 
 The Compte tools require `RGAA_COMPTE_BASE_URL` and `RGAA_COMPTE_API_KEY` to
 connect to an instance. There is deliberately no tool to create a mandate or

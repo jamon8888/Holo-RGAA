@@ -77,6 +77,30 @@ fn parcours_rejouable_sans_reseau_et_sans_prix() {
     assert!(constats.iter().all(|c| c.empreinte_preuve == "sha256:aaaa"));
     assert!(constats.iter().all(|c| c.impact_relecteur.is_none()));
 
+    // #751 : le croisement avec l'auditeur de contenu (PR #742) ajoute ses
+    // propres constats prouvés, sans réseau ni horloge, au même parcours.
+    let pages = vec![
+        rgaa_audit_contenu::Page {
+            url: "https://exemple.fr/calculateur".into(),
+            texte: "Nos actualités. Salon 2019. © 2018-2021 Exemple SA".into(),
+        },
+        rgaa_audit_contenu::Page {
+            url: "https://exemple.fr/vitesse-a".into(),
+            texte: "Une phrase suffisamment longue pour etre comparee. ".repeat(6),
+        },
+        rgaa_audit_contenu::Page {
+            url: "https://exemple.fr/vitesse-b".into(),
+            texte: "Une phrase suffisamment longue pour etre comparee. ".repeat(6),
+        },
+    ];
+    let constats_contenu = rgaa_research::constats_contenu(&pages, 2026).expect("audit");
+    assert!(constats_contenu
+        .iter()
+        .any(|c| c.mecanisme.as_deref() == Some(rgaa_research::MECANISME_OBSOLESCENCE)));
+    assert!(constats_contenu
+        .iter()
+        .any(|c| c.mecanisme.as_deref() == Some(rgaa_research::MECANISME_DOUBLONS)));
+
     let maintenant = NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
     let brief = assemble(&compte(), &passage(&lignes), None, &[], maintenant);
     let rendu = brief.to_markdown();

@@ -340,6 +340,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
+          # The report accessibility test extracts PDF text with pdftotext.
           sudo apt-get install -y protobuf-compiler libprotobuf-dev cmake clang libssl-dev binutils poppler-utils
       # OOM guard: fat-LTO release link of the lance/arrow tree can exceed
       # runner memory with default parallelism (same as release.yml's build

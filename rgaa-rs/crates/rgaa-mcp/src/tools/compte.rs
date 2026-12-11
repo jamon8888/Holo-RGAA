@@ -198,20 +198,28 @@ pub(crate) async fn compte_demander_validation(
                 "no validation request spool configured; set RGAA_COMPTE_VALIDATIONS",
             )
         })?;
+    deposer_validation(input, &path).await
+}
+
+async fn deposer_validation(
+    input: CompteDemanderValidationInput,
+    path: &str,
+) -> Result<CompteDemanderValidationResponse, McpFailure> {
+    // The id covers target and fingerprint: two targets sharing one fingerprint
+    // must not overwrite each other's pending request.
+    let key = format!("{}\0{}", input.cible, input.empreinte);
     let id = format!(
         "{}-{}",
         input.compte_id,
-        rgaa_remediation::deliverable_hash(
-            format!("{}\0{}", input.cible, input.empreinte).as_bytes(),
-        )
-        .trim_start_matches("rgaa-deliverable-v1-")
+        rgaa_remediation::deliverable_hash(key.as_bytes())
+            .trim_start_matches("rgaa-deliverable-v1-")
     );
     let request = serde_json::json!({"demande_id": id, "compte_id": input.compte_id, "cible": input.cible, "empreinte": input.empreinte, "motif": input.motif, "statut": "en_attente"});
-    tokio::fs::create_dir_all(&path)
+    tokio::fs::create_dir_all(path)
         .await
         .map_err(|_| McpFailure::execution("cannot create validation request spool"))?;
     tokio::fs::write(
-        Path::new(&path).join(format!("{id}.json")),
+        Path::new(path).join(format!("{id}.json")),
         serde_json::to_vec(&request)
             .map_err(|_| McpFailure::execution("cannot encode validation request"))?,
     )
@@ -1005,6 +1013,27 @@ mod tests {
             "consulte_le": "2026-01-02"
         }))
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn validation_requests_for_distinct_targets_do_not_overwrite_each_other() {
+        let directory = tempfile::tempdir().unwrap();
+        let chemin = directory.path().to_str().unwrap();
+        let demande = |cible: &str| CompteDemanderValidationInput {
+            compte_id: "00000000-0000-0000-0000-000000000001".into(),
+            cible: cible.into(),
+            empreinte: "sha256:aa".into(),
+            motif: format!("motif {cible}"),
+        };
+        let a = deposer_validation(demande("critere:1.1"), chemin)
+            .await
+            .unwrap();
+        let b = deposer_validation(demande("livrable:rapport"), chemin)
+            .await
+            .unwrap();
+        assert_ne!(a.demande_id, b.demande_id);
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 2);
+        assert_eq!(a.statut, "en_attente");
     }
 
     #[tokio::test]

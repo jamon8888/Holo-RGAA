@@ -181,3 +181,14 @@ fn une_offre_sans_prix_reste_soumise_au_controle_de_citabilite() {
         [Blocage::OffreNonCitable("offre-inconnue".into())]
     );
 }
+
+#[test]
+fn une_proposition_sans_opportunite_ne_laisse_pas_passer_un_prix_du_modele() {
+    let mut avec_prix = redaction();
+    avec_prix.introduction = "Notre tarif est de 999 EUR.".into();
+    assert_eq!(
+        preparer(&[], &avec_prix).expect_err("rédaction chiffrée bloquée"),
+        [Blocage::PrixHorsCatalogue("rédaction".into())]
+    );
+    assert!(preparer(&[], &redaction()).is_ok());
+}

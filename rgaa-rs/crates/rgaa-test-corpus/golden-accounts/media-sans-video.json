@@ -15,5 +15,9 @@
         "rgaa:4.7.1"
       ]
     }
+  ],
+  "domain": "ia-robots",
+  "expected_opportunities": [
+    "ia.robots"
   ]
 }

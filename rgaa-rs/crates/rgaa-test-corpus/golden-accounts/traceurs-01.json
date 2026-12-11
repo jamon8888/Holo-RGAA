@@ -1,0 +1,23 @@
+{
+  "account_id": "traceurs-01",
+  "site": "https://traceurs-01.example",
+  "domain": "traceurs",
+  "expected_opportunities": [
+    "traceurs.consentement"
+  ],
+  "cases": [
+    {
+      "case_id": "8.5-case",
+      "criterion_id": "8.5",
+      "prompt": "golden:traceurs-01:8.5",
+      "expected_verdict": "fail",
+      "fixture": "8.5-document-title-fail.html",
+      "available_evidence": [
+        "rgaa:8.5.1"
+      ],
+      "cited_evidence": [
+        "rgaa:8.5.1"
+      ]
+    }
+  ]
+}

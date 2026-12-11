@@ -403,7 +403,7 @@ async fn jsonrpc(State(state): State<AppState>, headers: HeaderMap, body: String
             return StatusCode::NO_CONTENT.into_response();
         }
         "tools/list" => {
-            let tools: Vec<Tool> = ToolServer::tool_router().list_all();
+            let tools: Vec<Tool> = state.server.available_tools();
             rpc_ok(id, json!({"tools": tools}))
         }
         "tools/call" => {
@@ -492,42 +492,42 @@ async fn call_tool(server: &ToolServer, params: CallToolRequestParams) -> Result
     let arguments = Value::Object(params.arguments.clone().unwrap_or_default());
     let name = rgaa_mcp::groups::dispatch_name(params.name.as_ref());
     let value: Value = match name {
-        "analyze" => {
+        "analyze" | "a11y.analyze" => {
             let req: rgaa_mcp::AnalyzeRequest = parse_args(name, arguments)?;
             let McpJson(resp) = server.analyze(Parameters(req)).await?;
             serde_json::to_value(resp).map_err(|e| {
                 ErrorData::internal_error(format!("serialize analyze response: {e}"), None)
             })?
         }
-        "remediate" => {
+        "remediate" | "a11y.remediate" => {
             let req: rgaa_mcp::RemediationRequest = parse_args(name, arguments)?;
             let McpJson(resp) = server.remediate(Parameters(req))?;
             serde_json::to_value(resp).map_err(|e| {
                 ErrorData::internal_error(format!("serialize remediate response: {e}"), None)
             })?
         }
-        "igt" => {
+        "igt" | "a11y.igt" => {
             let req: rgaa_mcp::GuidedTestRequest = parse_args(name, arguments)?;
             let McpJson(resp) = server.igt(Parameters(req)).await?;
             serde_json::to_value(resp).map_err(|e| {
                 ErrorData::internal_error(format!("serialize igt response: {e}"), None)
             })?
         }
-        "audit_url" => {
+        "audit_url" | "a11y.audit_url" => {
             let req: rgaa_mcp::AuditUrlInput = parse_args(name, arguments)?;
             let McpJson(resp) = server.audit_url(Parameters(req)).await?;
             serde_json::to_value(resp).map_err(|e| {
                 ErrorData::internal_error(format!("serialize audit_url response: {e}"), None)
             })?
         }
-        "get_audit_result" => {
+        "get_audit_result" | "a11y.get_audit_result" => {
             let req: rgaa_mcp::GetAuditInput = parse_args(name, arguments)?;
             let McpJson(resp) = server.get_audit_result(Parameters(req)).await?;
             serde_json::to_value(resp).map_err(|e| {
                 ErrorData::internal_error(format!("serialize get_audit_result response: {e}"), None)
             })?
         }
-        "list_audits" => {
+        "list_audits" | "a11y.list_audits" => {
             let req: rgaa_mcp::ListAuditsInput = parse_args(name, arguments)?;
             let McpJson(resp) = server.list_audits(Parameters(req)).await?;
             serde_json::to_value(resp).map_err(|e| {
@@ -537,34 +537,34 @@ async fn call_tool(server: &ToolServer, params: CallToolRequestParams) -> Result
         // A tool is only reachable over HTTP once it has an arm here: this
         // dispatch is hand-written, while `tools/list` comes from the macro
         // router, so a missing arm advertises a tool that then 404s.
-        "source_map" => {
+        "source_map" | "depot.source_map" => {
             let req: rgaa_mcp::SourceMapRequest = parse_args(name, arguments)?;
             let McpJson(resp) = server.source_map(Parameters(req)).await?;
             serde_json::to_value(resp).map_err(|e| {
                 ErrorData::internal_error(format!("serialize source_map response: {e}"), None)
             })?
         }
-        "verify_fix" => {
+        "verify_fix" | "a11y.verify_fix" => {
             let req: rgaa_mcp::VerifyFixRequest = parse_args(name, arguments)?;
             let McpJson(resp) = server.verify_fix(Parameters(req)).await?;
             serde_json::to_value(resp).map_err(|e| {
                 ErrorData::internal_error(format!("serialize verify_fix response: {e}"), None)
             })?
         }
-        "list_criteria" => {
+        "list_criteria" | "a11y.list_criteria" => {
             let McpJson(resp) = server.list_criteria()?;
             serde_json::to_value(resp).map_err(|e| {
                 ErrorData::internal_error(format!("serialize list_criteria response: {e}"), None)
             })?
         }
-        "lint_static" => {
+        "lint_static" | "a11y.lint_static" => {
             let req: rgaa_mcp::LintStaticRequest = parse_args(name, arguments)?;
             let McpJson(resp) = server.lint_static(Parameters(req))?;
             serde_json::to_value(resp).map_err(|e| {
                 ErrorData::internal_error(format!("serialize lint_static response: {e}"), None)
             })?
         }
-        "get_test_methodology" => {
+        "get_test_methodology" | "a11y.get_test_methodology" => {
             let req: rgaa_mcp::GetTestMethodologyRequest = parse_args(name, arguments)?;
             let McpJson(resp) = server.get_test_methodology(Parameters(req))?;
             serde_json::to_value(resp).map_err(|e| {
@@ -574,7 +574,7 @@ async fn call_tool(server: &ToolServer, params: CallToolRequestParams) -> Result
                 )
             })?
         }
-        "list_analysis_plugins" => {
+        "list_analysis_plugins" | "a11y.list_analysis_plugins" => {
             let McpJson(resp) = server.list_analysis_plugins()?;
             serde_json::to_value(resp).map_err(|e| {
                 ErrorData::internal_error(
@@ -583,7 +583,7 @@ async fn call_tool(server: &ToolServer, params: CallToolRequestParams) -> Result
                 )
             })?
         }
-        "run_analysis_plugin" => {
+        "run_analysis_plugin" | "a11y.run_analysis_plugin" => {
             let req: rgaa_mcp::RunAnalysisPluginInput = parse_args(name, arguments)?;
             let McpJson(resp) = server.run_analysis_plugin(Parameters(req)).await?;
             serde_json::to_value(resp).map_err(|e| {

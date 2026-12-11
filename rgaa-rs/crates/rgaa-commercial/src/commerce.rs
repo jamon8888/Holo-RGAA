@@ -12,7 +12,7 @@ use rgaa_catalogue::{Catalogue, FourchettePrix};
 use rgaa_leviers::Registre;
 use rgaa_opportunites::Opportunite;
 
-use crate::controle::{Affirmation, Blocage, ControleurSortie, OffreCitee, Sortie};
+use crate::controle::{contient_prix, Affirmation, Blocage, ControleurSortie, OffreCitee, Sortie};
 
 /// Texte rédigé par le modèle : aucun champ de prix, aucune décision.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,7 +189,7 @@ impl Commercial {
                 });
             }
         }
-        ControleurSortie::controler(
+        let mut blocages = ControleurSortie::controler(
             Sortie {
                 id: format!("proposition — {agence}"),
                 date,
@@ -198,7 +198,19 @@ impl Commercial {
             preuves,
             leviers,
             catalogue,
-        )?;
+        )
+        .err()
+        .unwrap_or_default();
+        // Sans opportunité, aucune affirmation ne porte le titre ni l'introduction,
+        // pourtant rendus : le prix du modèle doit être refusé aussi dans ce cas.
+        if opportunites.is_empty()
+            && (contient_prix(&redaction.titre) || contient_prix(&redaction.introduction))
+        {
+            blocages.push(Blocage::PrixHorsCatalogue("rédaction".to_owned()));
+        }
+        if !blocages.is_empty() {
+            return Err(blocages);
+        }
         Ok(PropositionEtDevis {
             proposition: Proposition {
                 agence: agence.to_owned(),

@@ -30,6 +30,9 @@ async fn golden_accounts_are_evaluated_by_the_agent_harness_offline() {
     {
         let path = entry.path();
         if path.extension().is_some_and(|ext| ext == "json")
+            && path
+                .file_name()
+                .is_some_and(|name| name != "catalogue.json")
             && !path.to_string_lossy().ends_with(".cassette.json")
         {
             account_paths.push(path);
@@ -38,8 +41,8 @@ async fn golden_accounts_are_evaluated_by_the_agent_harness_offline() {
     account_paths.sort();
     assert_eq!(
         account_paths.len(),
-        5,
-        "all five golden accounts are evaluated"
+        30,
+        "all thirty golden accounts are evaluated"
     );
 
     let mut totals = (0, 0, 0);
@@ -112,5 +115,5 @@ async fn golden_accounts_are_evaluated_by_the_agent_harness_offline() {
         }
     }
 
-    assert_eq!(totals, (4, 1, 0), "cassette verdict baseline changed");
+    assert_eq!(totals, (29, 1, 0), "cassette verdict baseline changed");
 }

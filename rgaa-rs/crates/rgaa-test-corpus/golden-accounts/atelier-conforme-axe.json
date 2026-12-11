@@ -15,5 +15,9 @@
         "rgaa:1.1.1"
       ]
     }
+  ],
+  "domain": "deliv",
+  "expected_opportunities": [
+    "deliv.spf"
   ]
 }

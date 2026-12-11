@@ -1,0 +1,8 @@
+# Catalogue public de la suite évalué par SkillEvaluator Tier 2.
+# Il ne contient que des skills versionnées dans ce dépôt, jamais de données client.
+version = "2026-12-09"
+plugins = [
+  "rgaa-rs/plugins/rgaa-consultant/skills",
+  "rgaa-rs/plugins/acces-accessibility/skills",
+  "rgaa-rs/plugins/rgaa-codex/skills",
+]

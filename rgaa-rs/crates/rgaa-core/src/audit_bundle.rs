@@ -55,6 +55,10 @@ pub struct ControlResult {
     pub target: String,
     #[serde(default)]
     pub details: Option<String>,
+    /// Evidence citations carried with the deterministic control verdict.
+    /// Defaults to empty for bundles written before F-REF-1.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub citations: Vec<crate::Citation>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]

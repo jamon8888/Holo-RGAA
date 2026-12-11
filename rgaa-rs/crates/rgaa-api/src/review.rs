@@ -68,12 +68,17 @@ pub async fn submit(
     if input.target_id.trim().is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let evidence_digest = input.fingerprint.filter(|v| !v.trim().is_empty());
+    // An approval binds one fingerprint (see `carry_forward`): without it the signature vouches for nothing.
+    if matches!(target, ReviewTarget::Deliverable { .. }) && evidence_digest.is_none() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     let is_control = matches!(target, ReviewTarget::Control { .. });
     let account = auth.key_id.to_string();
     let decision = ReviewDecision {
         target,
         account: Some(account.clone()),
-        evidence_digest: input.fingerprint.filter(|v| !v.trim().is_empty()),
+        evidence_digest,
         control_version: input.control_version.filter(|v| !v.trim().is_empty()),
         signature: None,
         // Documented as control-only; the page form always posts an impact.

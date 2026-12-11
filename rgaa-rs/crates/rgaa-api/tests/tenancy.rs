@@ -724,8 +724,9 @@ async fn review_impact_is_kept_only_for_control_targets() {
     let storage = Arc::new(TenantStorage::default());
     let app = app_with_storage(storage.clone());
     for kind in ["deliverable", "control"] {
-        let body =
-            format!("target_kind={kind}&target_id=t&decision=approuve&reason=ok&impact=bloquant");
+        let body = format!(
+            "target_kind={kind}&target_id=t&decision=approuve&reason=ok&impact=bloquant&fingerprint=sha256%3Aabc"
+        );
         let response = app
             .clone()
             .oneshot(
@@ -744,6 +745,32 @@ async fn review_impact_is_kept_only_for_control_targets() {
     let rows = storage.review_decisions.lock().unwrap();
     assert!(rows[0].1.business_impact.is_none());
     assert!(rows[1].1.business_impact.is_some());
+}
+
+#[tokio::test]
+async fn review_deliverable_approval_without_fingerprint_is_rejected() {
+    std::env::set_var("RGAA_REVIEW_SIGNING_KEY", "test-review-key");
+    let storage = Arc::new(TenantStorage::default());
+    let app = app_with_storage(storage.clone());
+    for fingerprint in ["", "&fingerprint=%20"] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/review/decisions")
+                    .header(header::AUTHORIZATION, "Bearer key-a")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(format!(
+                        "target_kind=deliverable&target_id=brief&decision=approuve&reason=ok{fingerprint}"
+                    )))
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+    assert!(storage.review_decisions.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

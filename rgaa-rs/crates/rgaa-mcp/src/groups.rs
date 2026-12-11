@@ -1,5 +1,8 @@
 //! Groupes de domaines exposés par le moteur MCP.
 
+use std::sync::Arc;
+
+use rgaa_license::LicenseGate;
 /// Groupes connus par le moteur. Les noms sont ceux du contrat MCP.
 pub const GROUPS: &[&str] = &[
     "a11y",
@@ -21,7 +24,24 @@ pub trait GroupGate: Send + Sync {
     fn enabled(&self, group: &str) -> bool;
 }
 
-/// Implémentation de transition : tous les groupes sont actifs.
+/// Groupe dont l'accès suit la licence installée.
+pub struct LicenseGroups {
+    license: Arc<LicenseGate>,
+}
+
+impl LicenseGroups {
+    pub fn new(license: Arc<LicenseGate>) -> Self {
+        Self { license }
+    }
+}
+
+impl GroupGate for LicenseGroups {
+    fn enabled(&self, group: &str) -> bool {
+        self.license.is_group_enabled(group)
+    }
+}
+
+/// Implémentation de test et de compatibilité : tous les groupes sont actifs.
 #[derive(Debug, Default)]
 pub struct AllGroups;
 
@@ -56,7 +76,9 @@ pub fn group_of_tool(name: &str) -> Option<&str> {
         | "compte_add_asset"
         | "compte_import"
         | "compte_brief"
-        | "compte_proposer_levier" => "compte",
+        | "compte_proposer_levier"
+        | "compte_proposer_recherche"
+        | "compte_demander_validation" => "compte",
         _ => return None,
     })
 }
@@ -82,6 +104,8 @@ mod tests {
         assert_eq!(group_of_tool("analyze"), Some("a11y"));
         assert_eq!(group_of_tool("depot.source_map"), Some("depot"));
         assert_eq!(group_of_tool("source_map"), Some("depot"));
+        assert_eq!(group_of_tool("compte_proposer_recherche"), Some("compte"));
+        assert_eq!(group_of_tool("compte_demander_validation"), Some("compte"));
         assert_eq!(group_of_tool("unknown"), None);
         assert_eq!(dispatch_name("a11y.analyze"), "analyze");
         assert_eq!(dispatch_name("analyze"), "analyze");

@@ -12,6 +12,10 @@ pub struct BaselineDiff {
     pub unchanged: Vec<Finding>,
     pub suppressed: Vec<Finding>,
     pub expired_suppressions: Vec<ExpiredSuppression>,
+    pub new_controls: Vec<rgaa_core::ControlResult>,
+    pub resolved_controls: Vec<rgaa_core::ControlResult>,
+    pub unchanged_controls: Vec<rgaa_core::ControlResult>,
+    pub control_regressions: Vec<rgaa_core::ControlResult>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,7 +111,56 @@ pub fn compare(
         }
     }
 
+    compare_controls(&previous.controls, &current.controls, &mut diff);
+
     diff
+}
+
+fn compare_controls(
+    previous: &[rgaa_core::ControlResult],
+    current: &[rgaa_core::ControlResult],
+    diff: &mut BaselineDiff,
+) {
+    let previous_by_id: HashMap<(&str, &str), &rgaa_core::ControlResult> = previous
+        .iter()
+        .map(|control| ((control.id.as_str(), control.target.as_str()), control))
+        .collect();
+    let mut current_keys = std::collections::HashSet::with_capacity(current.len());
+
+    for control in current {
+        let key = (control.id.as_str(), control.target.as_str());
+        current_keys.insert(key);
+        match previous_by_id.get(&key) {
+            Some(previous) if previous.status == control.status => {
+                diff.unchanged_controls.push(control.clone())
+            }
+            Some(previous)
+                if previous.status == CriterionStatus::Fail
+                    && control.status == CriterionStatus::Pass =>
+            {
+                diff.resolved_controls.push(control.clone())
+            }
+            // Any move to `Fail` from a non-failing status (equal statuses are
+            // handled above) is a regression, not only `Pass` -> `Fail`.
+            Some(_) if control.status == CriterionStatus::Fail => {
+                diff.control_regressions.push(control.clone())
+            }
+            Some(_) => diff.unchanged_controls.push(control.clone()),
+            None => diff.new_controls.push(control.clone()),
+        }
+    }
+
+    for control in previous {
+        let key = (control.id.as_str(), control.target.as_str());
+        if !current_keys.contains(&key)
+            && matches!(
+                control.status,
+                CriterionStatus::Fail | CriterionStatus::NeedsReview
+            )
+        {
+            diff.resolved_controls.push(control.clone());
+        }
+    }
 }
 
 /// Fingerprint a finding, delegating to the single canonical implementation.
@@ -387,5 +440,60 @@ mod tests {
         let diff = compare(&prev, &curr);
         assert_eq!(diff.expired_suppressions.len(), 1);
         assert!(diff.expired_suppressions[0].expires_at.is_some());
+    }
+
+    #[test]
+    fn control_turning_fail_from_needs_review_is_a_regression() {
+        let control = |status| rgaa_core::ControlResult {
+            id: "deliv.spf".into(),
+            status,
+            target: "example.test".into(),
+            details: None,
+        };
+        let mut previous =
+            rgaa_core::AuditBundle::new("p", "https://example.test", Default::default());
+        previous
+            .controls
+            .push(control(CriterionStatus::NeedsReview));
+        let mut current =
+            rgaa_core::AuditBundle::new("c", "https://example.test", Default::default());
+        current.controls.push(control(CriterionStatus::Fail));
+
+        let diff = compare(&previous, &current);
+        assert_eq!(diff.control_regressions.len(), 1);
+        assert!(diff.unchanged_controls.is_empty());
+    }
+
+    #[test]
+    fn compares_qualified_controls_without_breaking_legacy_bundles() {
+        let mut previous =
+            rgaa_core::AuditBundle::new("p", "https://example.test", Default::default());
+        previous.controls.push(rgaa_core::ControlResult {
+            id: "deliv.spf".into(),
+            status: CriterionStatus::Fail,
+            target: "example.test".into(),
+            details: None,
+        });
+        let mut current =
+            rgaa_core::AuditBundle::new("c", "https://example.test", Default::default());
+        current.controls.push(rgaa_core::ControlResult {
+            id: "deliv.spf".into(),
+            status: CriterionStatus::Pass,
+            target: "example.test".into(),
+            details: Some("deterministic".into()),
+        });
+
+        let diff = compare(&previous, &current);
+        assert_eq!(diff.resolved_controls.len(), 1);
+        assert!(diff.new_controls.is_empty());
+
+        let legacy = serde_json::to_value(rgaa_core::AuditBundle::new(
+            "legacy",
+            "https://example.test",
+            Default::default(),
+        ))
+        .unwrap();
+        assert!(!legacy.as_object().unwrap().contains_key("controls"));
+        let _: rgaa_core::AuditBundle = serde_json::from_value(legacy).unwrap();
     }
 }

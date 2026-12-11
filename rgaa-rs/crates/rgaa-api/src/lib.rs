@@ -4,6 +4,7 @@ pub mod compte;
 pub mod montees;
 pub mod opportunite;
 pub mod research;
+pub mod research_webhook;
 pub mod routes;
 pub mod usage;
 pub mod webhook;

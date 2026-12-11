@@ -7,10 +7,12 @@
 //! hors bande (R10, #573) — ce crate interdit la transition vers `Approved`.
 
 mod cluster;
+mod contenu;
 mod plan;
 mod regles;
 
 pub use cluster::{clusteriser, Cible, Cluster, Observation, ReglesClustering};
+pub use contenu::{constats_contenu, MECANISME_DOUBLONS, MECANISME_OBSOLESCENCE};
 pub use plan::{estimer, ErreurTransition, Estimation, EtatPlan, PlanRecherche};
 pub use regles::{
     detecter, regles_par_defaut, LigneGsc, Seuils, MECANISME_CANNIBALISATION, MECANISME_GAP,

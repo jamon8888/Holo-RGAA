@@ -87,6 +87,13 @@ pub fn cout_par_page() -> Result<f64, String> {
         })
 }
 
+/// Journalise l'erreur SQL côté serveur et ne renvoie au client qu'un message
+/// générique : le texte sqlx expose noms de tables, contraintes et valeurs.
+fn erreur_interne(operation: &'static str, erreur: impl std::fmt::Display) -> (StatusCode, String) {
+    tracing::error!(operation, error = %erreur, "research API operation failed");
+    (StatusCode::INTERNAL_SERVER_ERROR, "erreur interne".into())
+}
+
 fn estimation(pages: u32, cout_par_page: f64) -> f64 {
     (f64::from(pages) * cout_par_page * 100.0).round() / 100.0
 }
@@ -129,7 +136,7 @@ fn valider(demande: &CreateResearchPlan) -> Result<(), (StatusCode, String)> {
 
 /// Crée un plan en `pending_approval`, borné au tenant. Le compte doit
 /// appartenir à l'organisation : la jointure garantit la frontière tenant.
-#[tracing::instrument(skip(state, auth), fields(org_id = %auth.org_id))]
+#[tracing::instrument(skip(state, auth, demande), fields(org_id = %auth.org_id))]
 pub async fn create_plan(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthContext>,
@@ -167,7 +174,7 @@ pub async fn create_plan(
             StatusCode::NOT_FOUND,
             "compte inconnu pour cette organisation".into(),
         ),
-        autre => (StatusCode::INTERNAL_SERVER_ERROR, autre.to_string()),
+        autre => erreur_interne("create_plan", autre),
     })?;
 
     Ok((StatusCode::CREATED, Json(plan)))
@@ -190,7 +197,7 @@ pub async fn get_plan(
     .bind(plan_id)
     .fetch_optional(state.storage.pool())
     .await
-    .map_err(|erreur| (StatusCode::INTERNAL_SERVER_ERROR, erreur.to_string()))?
+    .map_err(|erreur| erreur_interne("research", erreur))?
     .ok_or((StatusCode::NOT_FOUND, "plan inconnu".into()))?;
 
     Ok(Json(plan))
@@ -248,7 +255,7 @@ pub async fn list_plans(
             .await
         }
     }
-    .map_err(|erreur| (StatusCode::INTERNAL_SERVER_ERROR, erreur.to_string()))?;
+    .map_err(|erreur| erreur_interne("research", erreur))?;
 
     Ok(Json(plans))
 }
@@ -310,6 +317,16 @@ mod tests {
                 StatusCode::UNPROCESSABLE_ENTITY
             );
         }
+    }
+
+    #[test]
+    fn erreur_interne_ne_divulgue_pas_le_detail_sql() {
+        let (statut, message) = erreur_interne(
+            "test",
+            "duplicate key value violates constraint research_plans_pkey",
+        );
+        assert_eq!(statut, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(!message.contains("research_plans"));
     }
 
     #[test]

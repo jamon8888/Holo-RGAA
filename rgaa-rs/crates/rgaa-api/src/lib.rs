@@ -273,9 +273,7 @@ pub fn build_app_with_api_keys(
     // back to braces without bumping axum first.
     let protected_routes = Router::new()
         .route("/review", get(review::page))
-
         .route("/review/decisions", post(review::submit))
-
         .route(
             "/v1/audits",
             get(routes::list_audit_results).post(routes::create_audit_result),

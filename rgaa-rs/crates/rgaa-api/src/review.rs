@@ -3,7 +3,6 @@
 //! The page is deliberately served by the instance API. MCP has no route to
 //! this module and receives neither a signing key nor a decision writer.
 
-
 use axum::{
     extract::{Extension, Form, State},
     http::StatusCode,
@@ -115,7 +114,6 @@ fn review_key(key_id: Uuid) -> Option<ReviewSigningKey> {
         .map(ReviewSigningKey::new)
 }
 
-
 /// Renders the review surface for an authenticated personal account.
 pub async fn page(Extension(auth): Extension<AuthContext>) -> Html<String> {
     Html(format!(
@@ -161,7 +159,6 @@ pub async fn page(Extension(auth): Extension<AuthContext>) -> Html<String> {
   <p class="hint">La signature HMAC est produite par le service de revue sous la clé personnelle du relecteur. Elle n'est jamais exposée à l'agent ni aux outils MCP.</p>
 
 </main><script>document.addEventListener('keydown',e=>{{if(e.ctrlKey||e.metaKey||e.altKey||e.target.matches('input,textarea,select'))return;const k={{t:'tests',c:'controles',l:'livrables',d:'detail'}}[e.key.toLowerCase()];if(k)document.getElementById(k).scrollIntoView();}});</script></body></html>"##,
-
         auth.org_id
     ))
 }
@@ -194,7 +191,6 @@ mod tests {
         ] {
             assert!(html.contains(marker), "missing {marker}");
         }
-
 
         assert!(html.contains("e.ctrlKey||e.metaKey||e.altKey"));
         assert!(!html.contains("ApprovalKey") && !html.contains("ReviewSigningKey"));

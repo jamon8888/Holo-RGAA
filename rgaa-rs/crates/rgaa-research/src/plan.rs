@@ -84,7 +84,6 @@ pub struct ErreurEstimation;
 
 /// Calcule l'estimation de façon déterministe (D1 : pas de montant avant
 /// F-EVAL-3 ; le tarif est un paramètre, pas une constante du code).
-#[must_use]
 pub fn estimer(
     pages: u32,
     requetes: u32,

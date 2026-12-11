@@ -1,7 +1,8 @@
 use rgaa_test_corpus::{
-    run_golden_account, EvaluationCase, EvaluationManifest, ExpectedVerdict, GoldenReport,
-    TestCorpus, GOLDEN_CATALOG_PRICE_THRESHOLD_PERCENT, GOLDEN_CITED_EVIDENCE_THRESHOLD_PERCENT,
-    GOLDEN_FALSE_VERDICTS_THRESHOLD, GOLDEN_RECALL_MIN_ACCOUNTS, GOLDEN_RECALL_THRESHOLD_PERCENT,
+    run_golden_account, EvaluationCase, EvaluationManifest, ExpectedVerdict, GoldenMetrics,
+    GoldenReport, TestCorpus, GOLDEN_CATALOG_PRICE_THRESHOLD_PERCENT,
+    GOLDEN_CITED_EVIDENCE_THRESHOLD_PERCENT, GOLDEN_FALSE_VERDICTS_THRESHOLD,
+    GOLDEN_RECALL_MIN_ACCOUNTS, GOLDEN_RECALL_THRESHOLD_PERCENT,
 };
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -169,6 +170,25 @@ async fn golden_metrics_publish_recall_false_verdicts_confidence_and_cost() {
     assert_eq!(GOLDEN_FALSE_VERDICTS_THRESHOLD, 0);
 }
 
+#[test]
+fn quality_gate_is_enforced_once_enough_accounts_exist() {
+    let metrics = |recall_percent, false_verdicts| GoldenMetrics {
+        total_cases: 100,
+        recall_percent,
+        false_verdicts,
+        recall_ci95: (0.0, 100.0),
+        evidence_percent: 100,
+        catalog_price_percent: 100,
+        cost_ms_per_account: 0,
+    };
+    let n = GOLDEN_RECALL_MIN_ACCOUNTS;
+    assert!(metrics(100, 0).passes_quality_gate(n));
+    assert!(metrics(GOLDEN_RECALL_THRESHOLD_PERCENT, 0).passes_quality_gate(n));
+    assert!(!metrics(GOLDEN_RECALL_THRESHOLD_PERCENT - 1, 0).passes_quality_gate(n));
+    assert!(!metrics(100, 1).passes_quality_gate(n));
+    assert!(metrics(0, 5).passes_quality_gate(n - 1));
+}
+
 #[tokio::test]
 async fn replaying_the_same_account_and_capture_is_identical() {
     const ACCOUNT: &str = include_str!("../golden-accounts/titre-document-conforme.json");
@@ -203,9 +223,11 @@ fn blocking_thresholds_and_human_corrections_are_explicit() {
     };
     assert_eq!(manifest.human_correction_count(), 1);
 
-    let corrections: EvaluationManifest =
-        serde_json::from_str(include_str!("../evaluation-corrections.json"))
-            .expect("human corrections are evaluation cases");
+    let corrections = EvaluationManifest::from_json(
+        include_str!("../evaluation-corrections.json"),
+        &criteria_dir(),
+    )
+    .expect("human corrections are valid evaluation cases");
     assert_eq!(corrections.human_correction_count(), 1);
     println!(
         "human_correction_cases={}",

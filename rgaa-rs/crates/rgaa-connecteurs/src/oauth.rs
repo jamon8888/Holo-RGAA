@@ -2,15 +2,15 @@
 //! consentement par compte client et par connecteur.
 
 use crate::{
-    Catalogue, Connecteur, DemandeRecherche, Erreur, JetonAcces, MagasinJetons, RapportRecherche,
-    RapportRechercheComplet, SearchConsole, LIGNES_PAR_JOUR_MAX,
+    Catalogue, Connecteur, DemandeRecherche, Erreur, JetonAcces, LigneRecherche, MagasinJetons,
+    RapportRecherche, RapportRechercheComplet, SearchConsole, LIGNES_PAR_JOUR_MAX,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chrono::NaiveDate;
 use rgaa_local_store::ErreurJeton;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 use url::Url;
 use uuid::Uuid;
 
@@ -220,7 +220,7 @@ impl Connecteurs {
     /// Lit un rapport Search Console **complet**, page par page, et joint la
     /// preuve de ce que l'API a renvoyé (F-AR-2, décisions D14/D15/D18).
     ///
-    /// La pagination s'arrête sur une page partielle, une page vide, la borne
+    /// La pagination s'arrête sur une page vide, la borne
     /// `max_lignes` ou le plafond API de 50 000 lignes/jour/type. Le même jeton
     /// sert à toutes les pages d'un export.
     ///
@@ -238,23 +238,21 @@ impl Connecteurs {
         // Valider avant tout appel réseau : une demande invalide ne consomme
         // ni jeton ni quota.
         SearchConsole::appel(api, demande)?;
-        let acces = self.jeton_acces(&accord.rafraichissement).await?;
+        let mut acces = self.jeton_acces(&accord.rafraichissement).await?;
         tracing::info!(%compte, connecteur = SearchConsole::ID, "lecture sous mandat");
 
         let mut lignes = Vec::new();
         let mut brutes = Vec::new();
         let mut debut = demande.start_row as usize;
+        let mut lues = 0usize;
         let mut appels = 0usize;
         let mut tronque = false;
+        let mut cles_lues = HashSet::new();
+        let mut derniere_ligne: Option<LigneRecherche> = None;
 
         loop {
-            // Ne jamais demander plus que ce qui reste permis : ni au-delà de
-            // `max_lignes`, ni au-delà du plafond Google par jour et par type.
-            // `debut` est l'offset absolu de la prochaine requête (mis à jour à chaque itération).
-            let lignes_locales = lignes.len();
-            let offset_absolu = debut;
-            let reste_max = (demande.max_lignes as usize).saturating_sub(lignes_locales);
-            let reste_google = (LIGNES_PAR_JOUR_MAX as usize).saturating_sub(offset_absolu);
+            let reste_max = (demande.max_lignes as usize).saturating_sub(lues);
+            let reste_google = (LIGNES_PAR_JOUR_MAX as usize).saturating_sub(lues);
             let demandees = (demande.row_limit as usize)
                 .min(reste_max)
                 .min(reste_google);
@@ -267,29 +265,53 @@ impl Connecteurs {
                 ..demande.page(debut as u32)
             };
             let (url, corps) = SearchConsole::appel(api, &page_demande)?;
-            let valeur = self.lire_json(url, &corps, &acces).await?;
+            let valeur = match self.lire_json(url.clone(), &corps, &acces).await {
+                Ok(valeur) => valeur,
+                Err(Erreur::Http(401)) => {
+                    acces = self.jeton_acces(&accord.rafraichissement).await?;
+                    self.lire_json(url, &corps, &acces).await?
+                }
+                Err(erreur) => return Err(erreur),
+            };
             appels += 1;
             let page: RapportRecherche =
                 serde_json::from_value(valeur.clone()).map_err(|_| Erreur::Reponse)?;
             let lignes_brutes = valeur
                 .get("rows")
+                .or_else(|| valeur.get("lignes"))
                 .and_then(serde_json::Value::as_array)
                 .cloned()
                 .unwrap_or_default();
             let recues = page.lignes.len();
-            brutes.extend(lignes_brutes);
-            lignes.extend(page.lignes);
-
-            if recues < demandees {
-                break; // dernière page : partielle ou vide, l'export est complet
+            if recues > demandees || lignes_brutes.len() != recues {
+                return Err(Erreur::Reponse);
             }
-            debut += recues;
-            // Borne locale ou plafond Google atteint avec une page pleine :
-            // d'autres lignes peuvent exister, l'export est déclaré tronqué.
-            let offset_absolu = debut;
-            if lignes.len() >= demande.max_lignes as usize
-                || offset_absolu >= LIGNES_PAR_JOUR_MAX as usize
-            {
+            if recues == 0 {
+                break;
+            }
+            if derniere_ligne.as_ref().is_some_and(|derniere| {
+                page.lignes
+                    .first()
+                    .is_some_and(|premiere| derniere.clicks == premiere.clicks)
+            }) {
+                // Search Console does not promise a stable order for tied clicks across offsets.
+                tronque = true;
+            }
+            derniere_ligne = page.lignes.last().cloned();
+            for (brute, ligne) in lignes_brutes.into_iter().zip(page.lignes) {
+                if !cles_lues.insert(ligne.cles.clone()) {
+                    tronque = true;
+                    continue;
+                }
+                brutes.push(brute);
+                lignes.push(ligne);
+            }
+            lues += recues;
+            debut = debut
+                .checked_add(recues)
+                .filter(|offset| *offset <= u32::MAX as usize)
+                .ok_or(Erreur::Demande("offset de pagination débordé"))?;
+            if lues >= demande.max_lignes as usize || lues >= LIGNES_PAR_JOUR_MAX as usize {
                 tronque = true;
                 break;
             }

@@ -9008,6 +9008,7 @@ name = "rgaa-research"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "rgaa-audit-contenu",
  "rgaa-brief",
  "rgaa-opportunites",
  "schemars 1.2.3",

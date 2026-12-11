@@ -3,6 +3,9 @@ pub mod batch;
 pub mod compte;
 pub mod montees;
 pub mod opportunite;
+pub mod research;
+pub mod research_webhook;
+pub mod review;
 pub mod routes;
 pub mod usage;
 pub mod webhook;
@@ -145,15 +148,28 @@ pub fn classify_route(method: &Method, path: &str) -> Classification {
     let batches = path == "/v1/batches" || path.starts_with("/v1/batches/");
     let comptes = path == "/v1/comptes" || path.starts_with("/v1/comptes/");
     let memoire = path == "/v1/agence/memoire";
+
+    // A review page view or decision is not an audit: it must not burn quota.
+    let review = path == "/review" || path.starts_with("/review/");
+
+    let research = path.starts_with("/v1/research/");
+
     match path {
         "/v1/audit-bundles" if method == Method::POST => {
             Classification::Metered(Feature::FullAudit, 1)
         }
         "/v1/audits" if method == Method::POST => Classification::Metered(Feature::FullAudit, 1),
+        // Auto Research (D16) : metered par appel de création, lecture en
+        // accès. Sans Feature::Research, la création est refusée (D12 : le
+        // palier gratuit n'ouvre pas le domaine).
+        "/v1/research/plans" if method == Method::POST => {
+            Classification::Metered(Feature::Research, 1)
+        }
+        _ if research => Classification::Access(Feature::Research),
         _ if audits => Classification::Access(Feature::FullAudit),
         _ if bundles => Classification::Access(Feature::FullAudit),
         _ if comptes => Classification::Access(Feature::FullAudit),
-        _ if memoire => Classification::Access(Feature::FullAudit),
+        _ if memoire || review => Classification::Access(Feature::FullAudit),
         "/v1/findings" => Classification::Access(Feature::FullAudit),
         "/v1/policy/evaluate" => Classification::Metered(Feature::Remediation, 1),
         _ if batches => Classification::Access(Feature::Batch),
@@ -269,6 +285,8 @@ pub fn build_app_with_api_keys(
     // the wrong reason, since every id returned 404. Do not "modernise" these
     // back to braces without bumping axum first.
     let protected_routes = Router::new()
+        .route("/review", get(review::page))
+        .route("/review/decisions", post(review::submit))
         .route(
             "/v1/audits",
             get(routes::list_audit_results).post(routes::create_audit_result),
@@ -325,7 +343,26 @@ pub fn build_app_with_api_keys(
             enforce,
         ))
         .route_layer(middleware::from_fn_with_state(
-            compte_auth,
+            compte_auth.clone(),
+            routes::auth_middleware,
+        ));
+
+    // Auto Research (#749, F-AR-1) : plans de recherche, même porte de
+    // licence (`Feature::Research`, D16) et même contexte de tenant que
+    // `/v1/comptes`. La création part en `pending_approval` : l'API crée et
+    // lit, elle n'approuve jamais (R10/D7).
+    let research_routes = Router::new()
+        .route(
+            "/v1/research/plans",
+            post(research::create_plan).get(research::list_plans),
+        )
+        .route("/v1/research/plans/:id", get(research::get_plan))
+        .route_layer(middleware::from_fn_with_state(
+            license_layer.clone(),
+            enforce,
+        ))
+        .route_layer(middleware::from_fn_with_state(
+            compte_auth.clone(),
             routes::auth_middleware,
         ));
 
@@ -393,6 +430,7 @@ pub fn build_app_with_api_keys(
         .merge(public_routes)
         .merge(protected_routes)
         .merge(compte_routes)
+        .merge(research_routes)
         .merge(legacy_routes)
         .merge(admin_routes)
         // `with_state` before merging the batch routes, not after: those

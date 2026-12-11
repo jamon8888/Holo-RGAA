@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use rgaa_core::{AuditBundle, AuditResult};
+use rgaa_core::{AuditBundle, AuditResult, ReviewDecision};
 use serde_json::Value;
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use sqlx::Executor;
@@ -145,6 +145,28 @@ impl Storage for PostgresStorage {
         audit_id: &str,
     ) -> Result<Option<AuditBundle>, StorageError> {
         self.get_bundle_for_org(legacy_org_id(), audit_id).await
+    }
+
+    async fn save_review_decision(
+        &self,
+        org_id: Uuid,
+        decision: &ReviewDecision,
+    ) -> Result<Uuid, StorageError> {
+        let id = Uuid::new_v4();
+        let data = serde_json::to_value(decision)?;
+        sqlx::query(
+            "INSERT INTO review_decisions (id, org_id, account, evidence_digest, control_version, signature, decision, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())",
+        )
+        .bind(id)
+        .bind(org_id)
+        .bind(decision.account.as_deref())
+        .bind(decision.evidence_digest.as_deref())
+        .bind(decision.control_version.as_deref())
+        .bind(decision.signature.as_deref())
+        .bind(data)
+        .execute(&self.pool)
+        .await?;
+        Ok(id)
     }
 
     async fn save_audit_for_org(

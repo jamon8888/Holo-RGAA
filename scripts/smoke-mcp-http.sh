@@ -231,16 +231,15 @@ echo
 echo "== tools/call for every registered tool =="
 failures=0
 id=100
+# Filter kept in a variable: bash 3.2 (macOS) mis-parses quotes inside $(...) in this loop.
+call_filter='{jsonrpc:"2.0",id:$i,method:"tools/call",params:{name:$n,arguments:{}}}'
 while IFS= read -r tool; do
     [ -n "$tool" ] || continue
     id=$((id + 1))
-    req="$(jq -cn --arg n "$tool" --argjson i "$id" \
-        '{jsonrpc:"2.0",id:$i,method:"tools/call",params:{name:$n,arguments:{}}}')"
+    req="$(jq -cn --arg n "$tool" --argjson i "$id" "$call_filter")"
     body="$(rpc "$req")"
     classify "$tool" "$body" || failures=$((failures + 1))
-done <<EOF
-$live_tools
-EOF
+done < <(printf '%s\n' "$live_tools")
 
 echo
 if [ "$failures" -ne 0 ]; then

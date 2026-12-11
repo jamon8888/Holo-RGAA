@@ -44,6 +44,19 @@ pub struct PageAudit {
     pub duration_ms: u64,
 }
 
+/// Verdict déterministe d'un contrôle métier qualifié (par ex. `deliv.spf`).
+/// Le champ est optionnel dans les bundles afin de conserver la compatibilité
+/// avec les passages produits avant l'introduction des contrôles.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ControlResult {
+    pub id: String,
+    pub status: CriterionStatus,
+    #[serde(default)]
+    pub target: String,
+    #[serde(default)]
+    pub details: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct AuditSummary {
     pub total_pages: usize,
@@ -80,6 +93,8 @@ pub struct AuditBundle {
     /// Defaults to empty so bundles persisted before this field existed still load.
     #[serde(default)]
     pub site_criteria: Vec<CriterionResult>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub controls: Vec<ControlResult>,
     pub findings: Vec<Finding>,
     /// Non-conformités, several per criterion and per page (Ara
     /// `NotCompliantItem`). Empty on bundles that predate the field.
@@ -100,6 +115,7 @@ impl AuditBundle {
             config,
             pages: Vec::new(),
             site_criteria: Vec::new(),
+            controls: Vec::new(),
             findings: Vec::new(),
             non_conformities: Vec::new(),
             checkpoints: Vec::new(),
@@ -354,6 +370,7 @@ impl TryFrom<AuditResult> for AuditBundle {
             },
             pages: page_audits,
             site_criteria: result.site_criteria,
+            controls: Vec::new(),
             findings,
             non_conformities: Vec::new(),
             checkpoints: Vec::new(),

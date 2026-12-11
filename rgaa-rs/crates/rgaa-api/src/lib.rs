@@ -5,6 +5,7 @@ pub mod montees;
 pub mod opportunite;
 pub mod review;
 pub mod routes;
+pub mod usage;
 pub mod webhook;
 
 use axum::{

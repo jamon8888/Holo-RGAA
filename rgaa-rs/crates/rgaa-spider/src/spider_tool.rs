@@ -8,7 +8,8 @@ use spider::website::Website;
 use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
 
-const HTML_TRUNCATE_LEN: usize = 50_000;
+// Keep the complete HTML needed by the raw-vs-rendered comparison (F-MES-4).
+const HTML_TRUNCATE_LEN: usize = 256 * 1024;
 /// Broadcast channel capacity for `Website::subscribe` — increased to handle
 /// faster producers without lagging. Use larger buffer for concurrent crawls.
 const SUBSCRIBE_CAPACITY: usize = 64;
@@ -273,6 +274,14 @@ mod tests {
         let input = "café";
         let (kept, truncated) = truncate_utf8(input, HTML_TRUNCATE_LEN);
         assert_eq!(kept, input);
+        assert!(!truncated);
+    }
+
+    #[test]
+    fn two_hundred_kilobyte_page_is_kept_for_raw_vs_rendered_comparison() {
+        let input = "a".repeat(200 * 1024);
+        let (kept, truncated) = truncate_utf8(&input, HTML_TRUNCATE_LEN);
+        assert_eq!(kept.len(), input.len());
         assert!(!truncated);
     }
 

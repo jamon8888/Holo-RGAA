@@ -1,5 +1,12 @@
 use rgaa_test_corpus::{run_golden_account, ExpectedVerdict, TestCorpus};
+use serde::Deserialize;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+
+#[derive(Deserialize)]
+struct GoldenCatalogue {
+    opportunity_ids: Vec<String>,
+}
 
 fn criteria_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("criteria")
@@ -22,6 +29,9 @@ async fn every_golden_account_replays_offline_and_meets_blocking_invariants() {
     {
         let path = entry.path();
         if path.extension().is_some_and(|ext| ext == "json")
+            && path
+                .file_name()
+                .is_some_and(|name| name != "catalogue.json")
             && !path.to_string_lossy().ends_with(".cassette.json")
         {
             accounts.push(path);
@@ -30,11 +40,20 @@ async fn every_golden_account_replays_offline_and_meets_blocking_invariants() {
     accounts.sort();
     assert_eq!(
         accounts.len(),
-        5,
-        "all five positive golden accounts must replay"
+        30,
+        "all thirty positive golden accounts must replay"
     );
 
     let corpus_path = criteria_dir();
+    let catalogue: GoldenCatalogue =
+        serde_json::from_str(include_str!("../golden-accounts/catalogue.json"))
+            .expect("golden opportunity catalogue is valid");
+    let catalogue_ids: HashSet<&str> = catalogue
+        .opportunity_ids
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let mut domains = HashSet::new();
     let corpus = tokio::task::spawn_blocking(move || TestCorpus::load(&corpus_path))
         .await
         .expect("criteria fixture loader did not panic")
@@ -59,6 +78,18 @@ async fn every_golden_account_replays_offline_and_meets_blocking_invariants() {
             .await
             .unwrap_or_else(|error| panic!("{}: {error}", account_path.display()));
 
+        let account_data: rgaa_test_corpus::GoldenAccount =
+            serde_json::from_str(&account).expect("golden account is valid");
+        domains.insert(account_data.domain);
+        assert!(
+            account_data
+                .expected_opportunities
+                .iter()
+                .all(|id| catalogue_ids.contains(id.as_str())),
+            "{} references an opportunity outside the catalogue",
+            account_data.account_id
+        );
+
         assert!(
             !report.results.is_empty(),
             "{} has no cases",
@@ -80,6 +111,7 @@ async fn every_golden_account_replays_offline_and_meets_blocking_invariants() {
             assert!(!result.fixture_html.trim().is_empty(), "{}", result.case_id);
         }
     }
+    assert_eq!(domains.len(), 6, "all six account domains must be covered");
 }
 
 #[tokio::test]

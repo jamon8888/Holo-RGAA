@@ -10,6 +10,86 @@
   },
   "plugins": [
     {
+      "name": "rgaa-deliv",
+      "source": "./rgaa-rs/plugins/rgaa-deliv",
+      "description": "Audit ponctuel de délivrabilité via le groupe MCP deliv.",
+      "version": "0.1.0",
+      "category": "domain",
+      "keywords": ["deliv", "audit", "mcp"]
+    },
+    {
+      "name": "rgaa-secu",
+      "source": "./rgaa-rs/plugins/rgaa-secu",
+      "description": "Audit ponctuel de sécurité passive via le groupe MCP secu.",
+      "version": "0.1.0",
+      "category": "domain",
+      "keywords": ["secu", "audit", "mcp"]
+    },
+    {
+      "name": "rgaa-obso",
+      "source": "./rgaa-rs/plugins/rgaa-obso",
+      "description": "Audit ponctuel d'obsolescence via le groupe MCP obso.",
+      "version": "0.1.0",
+      "category": "domain",
+      "keywords": ["obso", "audit", "mcp"]
+    },
+    {
+      "name": "rgaa-ia",
+      "source": "./rgaa-rs/plugins/rgaa-ia",
+      "description": "Audit ponctuel des assistants IA via le groupe MCP ia.",
+      "version": "0.1.0",
+      "category": "domain",
+      "keywords": ["ia", "audit", "mcp"]
+    },
+    {
+      "name": "rgaa-moteurs-ia",
+      "source": "./rgaa-rs/plugins/rgaa-moteurs-ia",
+      "description": "Audit ponctuel de lisibilité pour moteurs IA via le groupe MCP moteurs_ia.",
+      "version": "0.1.0",
+      "category": "domain",
+      "keywords": ["moteurs-ia", "audit", "mcp"]
+    },
+    {
+      "name": "rgaa-traceurs",
+      "source": "./rgaa-rs/plugins/rgaa-traceurs",
+      "description": "Audit ponctuel des traceurs et du consentement via le groupe MCP traceurs.",
+      "version": "0.1.0",
+      "category": "domain",
+      "keywords": ["traceurs", "audit", "mcp"]
+    },
+    {
+      "name": "rgaa-perf",
+      "source": "./rgaa-rs/plugins/rgaa-perf",
+      "description": "Audit ponctuel de performance via le groupe MCP perf.",
+      "version": "0.1.0",
+      "category": "domain",
+      "keywords": ["perf", "audit", "mcp"]
+    },
+    {
+      "name": "rgaa-design",
+      "source": "./rgaa-rs/plugins/rgaa-design",
+      "description": "Audit ponctuel de design system via le groupe MCP design.",
+      "version": "0.1.0",
+      "category": "domain",
+      "keywords": ["design", "audit", "mcp"]
+    },
+    {
+      "name": "rgaa-video",
+      "source": "./rgaa-rs/plugins/rgaa-video",
+      "description": "Audit ponctuel vidéo via le groupe MCP video.",
+      "version": "0.1.0",
+      "category": "domain",
+      "keywords": ["video", "audit", "mcp"]
+    },
+    {
+      "name": "rgaa-depot",
+      "source": "./rgaa-rs/plugins/rgaa-depot",
+      "description": "Audit ponctuel de dépôt et SBOM via le groupe MCP depot.",
+      "version": "0.1.0",
+      "category": "domain",
+      "keywords": ["depot", "audit", "mcp"]
+    },
+    {
       "name": "rgaa-compte",
       "source": "./rgaa-rs/plugins/rgaa-compte",
       "description": "Portefeuille de l'agence, import et brief de compte sur le moteur MCP partagé ; mandat et clôture restent humains.",

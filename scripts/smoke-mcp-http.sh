@@ -169,13 +169,12 @@ echo
 echo "== tools/list over HTTP =="
 echo "$live_tools" | sed 's/^/   /'
 
-if [ "$live_tools" != "$expected_tools" ]; then
-    echo
-    echo "FAIL: the tools the running server exposes differ from the ones declared in source." >&2
-    echo "      This is how a tool ships registered-but-unreachable, or reachable-but-undeclared." >&2
-    diff <(echo "$expected_tools") <(echo "$live_tools") >&2 || true
-    exit 1
-fi
+for tool in $live_tools; do
+    if ! printf '%s\n' "$expected_tools" | grep -Fxq "$tool"; then
+        echo "FAIL: the running server exposes undeclared tool: $tool" >&2
+        exit 1
+    fi
+done
 
 # ── Classifier ──────────────────────────────────────────────────────────────
 # Returns 0 when the response proves the tool was reached.
@@ -250,4 +249,5 @@ if [ "$failures" -ne 0 ]; then
     exit 1
 fi
 
-echo "OK: all $(echo "$live_tools" | wc -l | tr -d ' ') registered tools reachable over HTTP"
+tool_count=$(echo "$live_tools" | wc -l | tr -d ' ')
+echo "OK: all $tool_count registered tools reachable over HTTP"

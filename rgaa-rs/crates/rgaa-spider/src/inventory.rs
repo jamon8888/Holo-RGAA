@@ -30,6 +30,40 @@ pub struct AssetInventory {
     pub assets: Vec<Asset>,
 }
 
+/// Coverage of an expected account inventory by assets found during crawling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AssetCoverage {
+    pub expected: usize,
+    pub matched: usize,
+}
+
+impl AssetCoverage {
+    /// Percentage rounded down, with an empty expectation treated as complete.
+    #[must_use]
+    pub fn percent(self) -> usize {
+        self.matched
+            .saturating_mul(100)
+            .checked_div(self.expected)
+            .unwrap_or(100)
+    }
+
+    #[must_use]
+    pub fn meets(self, minimum_percent: usize) -> bool {
+        self.percent() >= minimum_percent
+    }
+}
+
+/// Measures how many expected assets were found by the passive crawler.
+#[must_use]
+pub fn measure_coverage(expected: &[Asset], actual: &AssetInventory) -> AssetCoverage {
+    let expected: BTreeSet<_> = expected.iter().collect();
+    let actual: BTreeSet<_> = actual.assets.iter().collect();
+    AssetCoverage {
+        expected: expected.len(),
+        matched: expected.intersection(&actual).count(),
+    }
+}
+
 /// Builds an inventory from pages returned by the passive crawler.
 ///
 /// Private, malformed, and non-HTTP URLs are ignored; the crawler remains the
@@ -239,5 +273,36 @@ mod tests {
             truncated: false,
         };
         assert!(inventory(&[page]).assets.is_empty());
+    }
+
+    #[test]
+    fn golden_account_inventory_meets_ninety_percent_gate() {
+        let expected: Vec<_> = (0..10)
+            .map(|index| Asset {
+                url: format!("https://example.test/{index}.pdf"),
+                kind: AssetKind::Document,
+                version: None,
+            })
+            .collect();
+        let page = PageSummary {
+            url: "https://example.test/".into(),
+            html: expected
+                .iter()
+                .take(9)
+                .map(|asset| format!("<a href=\"{}\">document</a>", asset.url))
+                .collect(),
+            links: Vec::new(),
+            status_code: 200,
+            truncated: false,
+        };
+        let coverage = measure_coverage(&expected, &inventory(&[page]));
+        assert_eq!(
+            coverage,
+            AssetCoverage {
+                expected: 10,
+                matched: 9
+            }
+        );
+        assert!(coverage.meets(90));
     }
 }

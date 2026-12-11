@@ -70,6 +70,8 @@ Le serveur enregistre actuellement ces 22 outils :
 | `compte_proposer_levier` | Dépose une proposition de levier (ajout, modification, retrait) en attente de revue humaine ; ne modifie jamais le registre publié (`CompteProposerLevierInput -> CompteProposerLevierResponse`). |
 | `compte_proposer_recherche` | Propose un plan Auto Research avec une estimation de coût déterministe et une période de 28 jours ; la proposition n’est pas persistée et nécessite l’approbation d’un relecteur humain. |
 | `compte_demander_validation` | Crée une demande de validation humaine en attente (`CompteDemanderValidationInput -> CompteDemanderValidationResponse`). |
+| `compte_proposer_recherche` | Propose un plan Auto Research avec une estimation de coût déterministe (`RGAA_RESEARCH_COUT_PAR_PAGE`) et la période finalisée à 28 jours ; ne l'approuve jamais et ne le persiste pas encore (`CompteProposerRechercheInput -> CompteProposerRechercheResponse`, licence `Feature::Research`). |
+| `compte_proposer_recherche` | Propose un plan Auto Research avec une estimation de coût déterministe (`RGAA_RESEARCH_COUT_PAR_PAGE`) et la période 28 jours finalisée à J-3 ; n'approuve jamais et ne persiste pas encore (licence `Feature::Research`) (`CompteProposerRechercheInput -> CompteProposerRechercheResponse`). |
 
 Les outils Compte requièrent une instance configurée avec `RGAA_COMPTE_BASE_URL`
 et `RGAA_COMPTE_API_KEY`. Aucun outil ne crée de mandat ni ne met fin au suivi :

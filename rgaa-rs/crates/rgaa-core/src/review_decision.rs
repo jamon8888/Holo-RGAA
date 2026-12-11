@@ -122,8 +122,12 @@ impl ReviewDecision {
         let mut mac = Hmac::<Sha256>::new_from_slice(&key.0).expect("HMAC accepts any key length");
         mac.update(b"rgaa-review-v1\0");
         mac.update(&self.signing_payload());
-        let expected = hex(mac.finalize().into_bytes());
-        bool::from(expected.as_bytes().ct_eq(signature.as_bytes()))
+        // `sign` stores the MAC hex-encoded: compare the same encoding.
+        bool::from(
+            hex(mac.finalize().into_bytes())
+                .as_bytes()
+                .ct_eq(signature.as_bytes()),
+        )
     }
     /// Reads an existing event as a decision on an RGAA criterion, with no
     /// fingerprint and no version: it can never be carried forward.

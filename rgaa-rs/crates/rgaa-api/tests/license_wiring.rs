@@ -589,7 +589,7 @@ async fn quota_refusal_is_429_not_503_under_the_resilience_stack() {
 #[test]
 fn every_v1_route_has_the_agreed_classification() {
     use Classification::{Access, Metered};
-    use Feature::{Batch, FullAudit, Remediation};
+    use Feature::{Batch, FullAudit, Remediation, Research};
     let cases = [
         (Method::POST, "/v1/audit-bundles", Metered(FullAudit, 1)),
         (Method::POST, "/v1/audits", Metered(FullAudit, 1)),
@@ -603,6 +603,11 @@ fn every_v1_route_has_the_agreed_classification() {
         (Method::POST, "/v1/batches", Access(Batch)),
         (Method::GET, "/v1/batches/b-1", Access(Batch)),
         (Method::GET, "/v1/batches/b-1/results", Access(Batch)),
+        (Method::GET, "/review", Access(FullAudit)),
+        (Method::POST, "/review/decisions", Access(FullAudit)),
+        (Method::POST, "/v1/research/plans", Metered(Research, 1)),
+        (Method::GET, "/v1/research/plans", Access(Research)),
+        (Method::GET, "/v1/research/plans/p-1", Access(Research)),
         // Unlisted routes fail closed.
         (Method::POST, "/v1/something-new", Metered(FullAudit, 1)),
         (Method::GET, "/v1/audit-bundlesX", Metered(FullAudit, 1)),

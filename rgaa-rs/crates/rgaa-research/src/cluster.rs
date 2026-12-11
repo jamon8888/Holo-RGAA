@@ -47,7 +47,7 @@ pub struct Cluster {
     pub requete_principale: String,
     pub requetes: Vec<String>,
     pub pages_communes: Vec<String>,
-    pub impressions: u64,
+    pub impressions: u128,
     pub cible: Cible,
 }
 
@@ -77,9 +77,21 @@ pub fn clusteriser(observations: &[Observation], regles: &ReglesClustering) -> V
     let mut obs = observations.to_vec();
     obs.sort_by(|a, b| a.requete.cmp(&b.requete));
     let mut parent: Vec<usize> = (0..obs.len()).collect();
-
+    // shortcut: a very popular URL still creates many candidate pairs; add a per-URL strategy if that appears in real exports.
+    let mut par_page: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (i, observation) in obs.iter().enumerate() {
+        for page in &observation.pages {
+            par_page.entry(page).or_default().push(i);
+        }
+    }
     for i in 0..obs.len() {
-        for j in (i + 1)..obs.len() {
+        let mut candidats = BTreeSet::new();
+        for page in &obs[i].pages {
+            if let Some(indices) = par_page.get(page.as_str()) {
+                candidats.extend(indices.iter().copied().filter(|&j| j > i));
+            }
+        }
+        for j in candidats {
             let communs = obs[i].pages.intersection(&obs[j].pages).count();
             let union = obs[i].pages.union(&obs[j].pages).count();
             let jaccard = if union == 0 {
@@ -136,7 +148,10 @@ pub fn clusteriser(observations: &[Observation], regles: &ReglesClustering) -> V
                 requete_principale: obs[principal].requete.clone(),
                 requetes: indices.iter().map(|i| obs[*i].requete.clone()).collect(),
                 pages_communes: pages_communes.into_iter().collect(),
-                impressions: indices.iter().map(|i| obs[*i].impressions).sum(),
+                impressions: indices
+                    .iter()
+                    .map(|i| u128::from(obs[*i].impressions))
+                    .sum(),
                 cible,
             }
         })
@@ -159,6 +174,17 @@ mod tests {
             pages: pages.iter().map(|p| (*p).into()).collect(),
             impressions,
         }
+    }
+
+    #[test]
+    fn observations_sans_url_commune_ne_comparent_pas_toutes_les_paires() {
+        let observations: Vec<_> = (0..50_000)
+            .map(|i| obs(&format!("q{i}"), &[&format!("https://example.test/{i}")], 1))
+            .collect();
+        assert_eq!(
+            clusteriser(&observations, &ReglesClustering::default()).len(),
+            50_000
+        );
     }
 
     #[test]

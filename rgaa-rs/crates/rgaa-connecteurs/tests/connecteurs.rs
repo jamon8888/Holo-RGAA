@@ -36,6 +36,10 @@ struct Faux {
     panne_revocation: bool,
     sans_donnee: bool,
     pagination: Option<Pagination>,
+    lignes_alias: bool,
+    refus_401_recherche: usize,
+    dupliquer_premiere_ligne_page: bool,
+    depasser_page: bool,
 }
 
 type Partage = Arc<Mutex<Faux>>;
@@ -85,9 +89,13 @@ async fn revocation(State(faux): State<Partage>, requete: Request) -> StatusCode
     }
 }
 
-async fn recherche(State(faux): State<Partage>, requete: Request) -> Json<Value> {
+async fn recherche(State(faux): State<Partage>, requete: Request) -> (StatusCode, Json<Value>) {
     let corps = noter(&faux, requete).await;
-    let faux = faux.lock().unwrap();
+    let mut faux = faux.lock().unwrap();
+    if faux.refus_401_recherche > 0 {
+        faux.refus_401_recherche -= 1;
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "expired"})));
+    }
     if let Some(pagination) = faux.pagination {
         // Serveur déterministe : les lignes portent leur rang absolu, ce qui
         // permet de vérifier le décalage `startRow` page après page.
@@ -95,27 +103,46 @@ async fn recherche(State(faux): State<Partage>, requete: Request) -> Json<Value>
         let debut = demande["startRow"].as_u64().unwrap_or(0) as usize;
         let limite = demande["rowLimit"].as_u64().unwrap_or(1_000) as usize;
         let total = pagination.pages * pagination.par_page;
-        let nombre = total.saturating_sub(debut).min(limite);
+        let nombre = total
+            .saturating_sub(debut)
+            .min(limite + usize::from(faux.depasser_page));
         let lignes = (0..nombre)
             .map(|i| {
-                let rang = debut + i;
+                let rang = if faux.dupliquer_premiere_ligne_page && debut > 0 && i == 0 {
+                    debut - 1
+                } else {
+                    debut + i
+                };
                 json!({
                     "keys": [format!("requete-{rang}")],
-                    "clicks": 1.0,
+                    "clicks": 1_000_000.0 - rang as f64,
                     "impressions": 100.0 + rang as f64,
                     "ctr": 0.01,
                     "position": 5.0,
                 })
             })
             .collect::<Vec<_>>();
-        return Json(json!({"rows": lignes}));
+        return (
+            StatusCode::OK,
+            Json(if faux.lignes_alias {
+                json!({"lignes": lignes})
+            } else {
+                json!({"rows": lignes})
+            }),
+        );
     }
     if faux.sans_donnee {
-        return Json(json!({"responseAggregationType": "auto"}));
+        return (
+            StatusCode::OK,
+            Json(json!({"responseAggregationType": "auto"})),
+        );
     }
-    Json(json!({"rows": [
-        {"keys": ["audit rgaa"], "clicks": 12.0, "impressions": 340.0, "ctr": 0.035, "position": 4.2}
-    ]}))
+    (
+        StatusCode::OK,
+        Json(json!({"rows": [
+            {"keys": ["audit rgaa"], "clicks": 12.0, "impressions": 340.0, "ctr": 0.035, "position": 4.2}
+        ]})),
+    )
 }
 
 async fn rapport_ga4(
@@ -622,20 +649,109 @@ async fn pagination_search_console_jusqu_a_la_page_vide_et_preuve_deterministe()
 }
 
 #[tokio::test]
-async fn borne_de_securite_60k_lignes_tronque_a_50k_et_deux_appels() {
+async fn pagination_reessaie_401_et_lit_alias_lignes() {
+    let banc_trop_grande = banc().await;
+    let compte = Uuid::new_v4();
+    autoriser(&banc_trop_grande, compte, "search-console").await;
+    {
+        let mut faux = banc_trop_grande.faux.lock().unwrap();
+        faux.pagination = Some(Pagination {
+            pages: 1,
+            par_page: 2,
+        });
+        faux.lignes_alias = true;
+        faux.refus_401_recherche = 1;
+    }
+    let demande = DemandeRecherche {
+        row_limit: 2,
+        ..demande_recherche()
+    };
+    let rapport = banc_trop_grande
+        .connecteurs
+        .interroger_recherche(compte, &demande)
+        .await
+        .unwrap();
+    assert_eq!(rapport.nombre_lignes, 2);
+    assert_eq!(rapport.nombre_appels, 2); // 401, reprise, puis page vide
+    assert!(!rapport.tronque);
+}
+
+#[tokio::test]
+async fn demande_recherche_invalide_ne_fait_aucun_appel_reseau() {
+    let banc = banc().await;
+    let compte = Uuid::new_v4();
+    autoriser(&banc, compte, "search-console").await;
+    let avant = banc.faux.lock().unwrap().recus.len();
+    let demande = DemandeRecherche {
+        row_limit: 0,
+        ..demande_recherche()
+    };
+    assert!(banc
+        .connecteurs
+        .interroger_recherche(compte, &demande)
+        .await
+        .is_err());
+    assert_eq!(banc.faux.lock().unwrap().recus.len(), avant);
+}
+
+#[tokio::test]
+async fn pagination_signale_les_doublons_et_refuse_une_page_trop_grande() {
+    let banc_doublon = banc().await;
+    let compte = Uuid::new_v4();
+    autoriser(&banc_doublon, compte, "search-console").await;
+    {
+        let mut faux = banc_doublon.faux.lock().unwrap();
+        faux.pagination = Some(Pagination {
+            pages: 2,
+            par_page: 2,
+        });
+        faux.dupliquer_premiere_ligne_page = true;
+    }
+    let demande = DemandeRecherche {
+        row_limit: 2,
+        ..demande_recherche()
+    };
+    let rapport = banc_doublon
+        .connecteurs
+        .interroger_recherche(compte, &demande)
+        .await
+        .unwrap();
+    assert_eq!(rapport.nombre_lignes, 3);
+    assert!(rapport.tronque);
+
+    let banc_trop_grande = banc().await;
+    let compte = Uuid::new_v4();
+    autoriser(&banc_trop_grande, compte, "search-console").await;
+    {
+        let mut faux = banc_trop_grande.faux.lock().unwrap();
+        faux.pagination = Some(Pagination {
+            pages: 2,
+            par_page: 2,
+        });
+        faux.depasser_page = true;
+    }
+    assert!(banc_trop_grande
+        .connecteurs
+        .interroger_recherche(compte, &demande)
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn borne_de_securite_60k_lignes_tronque_a_50k_en_trois_appels() {
     // Pré-condition : le test d'acceptation demande 60 000 lignes simulées,
     // mais le plafond API (50 000) et le page size (25 000) font que l'export
-    // est tronqué à 50 000 en exactement 2 appels (pas 3).
+    // est tronqué à 50 000 en trois appels (20k + 20k + 10k).
     let banc = banc().await;
     let compte = Uuid::new_v4();
     autoriser(&banc, compte, "search-console").await;
     banc.faux.lock().unwrap().pagination = Some(Pagination {
         pages: 100,
-        par_page: 25_000,
+        par_page: 20_000,
     });
 
     let demande = DemandeRecherche {
-        row_limit: 25_000,
+        row_limit: 20_000,
         max_lignes: 50_000,
         ..demande_recherche()
     };
@@ -646,8 +762,31 @@ async fn borne_de_securite_60k_lignes_tronque_a_50k_et_deux_appels() {
         .unwrap();
 
     assert_eq!(rapport.nombre_lignes, 50_000);
-    assert_eq!(rapport.nombre_appels, 2); // 25k + 25k = 50k, puis troncature
+    assert_eq!(rapport.nombre_appels, 3);
     assert!(rapport.tronque);
+    let requetes: Vec<Value> = banc
+        .faux
+        .lock()
+        .unwrap()
+        .recus
+        .iter()
+        .filter_map(|(_, _, corps)| serde_json::from_str(corps).ok())
+        .filter(|corps: &Value| corps.get("startRow").is_some())
+        .collect();
+    assert_eq!(
+        requetes
+            .iter()
+            .filter_map(|r| r["startRow"].as_u64())
+            .collect::<Vec<_>>(),
+        [0, 20_000, 40_000]
+    );
+    assert_eq!(
+        requetes
+            .iter()
+            .filter_map(|r| r["rowLimit"].as_u64())
+            .collect::<Vec<_>>(),
+        [20_000, 20_000, 10_000]
+    );
 }
 
 #[tokio::test]
@@ -718,7 +857,7 @@ async fn plafond_google_atteint_marque_l_export_tronque() {
     });
 
     let demande = DemandeRecherche {
-        row_limit: 5,
+        row_limit: 25_000,
         start_row: LIGNES_PAR_JOUR_MAX - 3,
         ..demande_recherche()
     };
@@ -727,8 +866,8 @@ async fn plafond_google_atteint_marque_l_export_tronque() {
         .interroger_recherche(compte, &demande)
         .await
         .unwrap();
-    assert_eq!(rapport.nombre_lignes, 3);
-    assert_eq!(rapport.nombre_appels, 1);
+    assert_eq!(rapport.nombre_lignes, LIGNES_PAR_JOUR_MAX as usize);
+    assert_eq!(rapport.nombre_appels, 2);
     assert!(rapport.tronque);
 }
 

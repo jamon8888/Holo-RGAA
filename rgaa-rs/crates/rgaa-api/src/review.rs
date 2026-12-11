@@ -68,15 +68,21 @@ pub async fn submit(
     if input.target_id.trim().is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let evidence_digest = input.fingerprint.filter(|v| !v.trim().is_empty());
+    // An approval binds one fingerprint (see `carry_forward`): without it the signature vouches for nothing.
+    if matches!(target, ReviewTarget::Deliverable { .. }) && evidence_digest.is_none() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let is_control = matches!(target, ReviewTarget::Control { .. });
     let account = auth.key_id.to_string();
     let decision = ReviewDecision {
         target,
         account: Some(account.clone()),
-        evidence_digest: input.fingerprint.filter(|v| !v.trim().is_empty()),
+        evidence_digest,
         control_version: input.control_version.filter(|v| !v.trim().is_empty()),
         signature: None,
-        // L'impact métier ne vaut que pour un contrôle ; le formulaire l'envoie toujours.
-        business_impact: input.impact.filter(|_| input.target_kind == "control"),
+        // Documented as control-only; the page form always posts an impact.
+        business_impact: input.impact.filter(|_| is_control),
         carried_from: None,
         event: ReviewEvent {
             status: decision_status,
@@ -102,7 +108,6 @@ pub async fn submit(
 
 fn review_key(key_id: Uuid) -> Option<ReviewSigningKey> {
     std::env::var(format!("RGAA_REVIEW_SIGNING_KEY_{key_id}"))
-        .or_else(|_| std::env::var("RGAA_REVIEW_SIGNING_KEY"))
         .ok()
         .filter(|key| !key.is_empty())
         .map(ReviewSigningKey::new)
@@ -140,8 +145,11 @@ pub async fn page(Extension(auth): Extension<AuthContext>) -> Html<String> {
   </div>
   <article id="detail" class="detail" aria-labelledby="detail-title"><h2 id="detail-title">Détail de la cible sélectionnée</h2>
     <p><strong>Preuve</strong> : capture DOM et mesure associée</p><p>Empreinte : <code>sha256:exemple-a-remplacer</code></p><p>Report : revue le 2026-12-09</p>
-    <form method="post" action="/review/decisions"><fieldset><legend>Décision du relecteur</legend>
+    <p class="hint">Démonstration : la cible et l’empreinte ne sont pas reliées à un livrable réel. La soumission est désactivée.</p>
+    <form><fieldset disabled><legend>Décision du relecteur</legend>
+
       <input type="hidden" name="target_kind" value="deliverable"><input type="hidden" name="target_id" value="rapport-client-2026-12">
+
       <label for="decision">Statut</label><select id="decision" name="decision"><option value="conforme">Conforme</option><option value="non_conforme">Non conforme</option><option value="non_applicable">Non applicable</option><option value="approuve">Approuvé</option><option value="refuse">Refusé</option></select>
       <label for="impact">Impact métier (contrôles)</label><select id="impact" name="impact"><option value="mineur">Mineur</option><option value="majeur">Majeur</option><option value="bloquant">Bloquant</option></select>
       <label for="reason">Motif <span class="hint">(obligatoire pour un refus)</span></label><textarea id="reason" name="reason" required aria-describedby="reason-error"></textarea><p id="reason-error" role="alert" aria-live="assertive"></p>
@@ -149,7 +157,8 @@ pub async fn page(Extension(auth): Extension<AuthContext>) -> Html<String> {
     </fieldset></form>
   </article>
   <p class="hint">La signature HMAC est produite par le service de revue sous la clé personnelle du relecteur. Elle n'est jamais exposée à l'agent ni aux outils MCP.</p>
-</main><script>document.addEventListener('keydown',e=>{{if(e.target.matches('input,textarea,select'))return;const k={{t:'tests',c:'controles',l:'livrables',d:'detail'}}[e.key.toLowerCase()];if(k)document.getElementById(k).scrollIntoView();}});</script></body></html>"##,
+
+</main><script>document.addEventListener('keydown',e=>{{if(e.ctrlKey||e.metaKey||e.altKey||e.target.matches('input,textarea,select'))return;const k={{t:'tests',c:'controles',l:'livrables',d:'detail'}}[e.key.toLowerCase()];if(k)document.getElementById(k).scrollIntoView();}});</script></body></html>"##,
         auth.org_id
     ))
 }
@@ -179,9 +188,13 @@ mod tests {
             "Empreinte",
             "role=\"alert\"",
             "quatre yeux agence : désactivé",
+            "soumission est désactivée",
+            "<fieldset disabled>",
         ] {
             assert!(html.contains(marker), "missing {marker}");
         }
+
+        assert!(html.contains("e.ctrlKey||e.metaKey||e.altKey"));
         assert!(!html.contains("ApprovalKey") && !html.contains("ReviewSigningKey"));
     }
 }

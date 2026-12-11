@@ -1,0 +1,8 @@
+{
+  "name": "rgaa-traceurs",
+  "version": "0.1.0",
+  "description": "Plugin traceurs et consentement sur le moteur MCP partagé.",
+  "author": { "name": "Holo RGAA", "url": "https://github.com/jamon8888/Holo-RGAA" },
+  "license": "MIT",
+  "keywords": ["traceurs", "audit", "mcp"]
+}

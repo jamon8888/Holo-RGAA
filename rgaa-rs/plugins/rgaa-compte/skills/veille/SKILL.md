@@ -1,9 +1,11 @@
 ---
 name: veille
-description: Rechercher une évolution réglementaire et déposer une proposition de levier à relire.
+description: Rassembler les changements et propositions de veille d'un compte, rechercher une évolution réglementaire et déposer une proposition de levier à relire.
 ---
 
 # Veille réglementaire
+
+Lire les écarts et les propositions exposés par le moteur.
 
 Pour chaque évolution retenue, consulter la source officielle et conserver son URL et la date de consultation.
 Présenter séparément le texte source, le levier concerné et l'impact proposé.

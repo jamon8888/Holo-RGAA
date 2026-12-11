@@ -3,6 +3,7 @@
 //! The page is deliberately served by the instance API. MCP has no route to
 //! this module and receives neither a signing key nor a decision writer.
 
+
 use axum::{
     extract::{Extension, Form, State},
     http::StatusCode,
@@ -114,6 +115,7 @@ fn review_key(key_id: Uuid) -> Option<ReviewSigningKey> {
         .map(ReviewSigningKey::new)
 }
 
+
 /// Renders the review surface for an authenticated personal account.
 pub async fn page(Extension(auth): Extension<AuthContext>) -> Html<String> {
     Html(format!(
@@ -147,7 +149,9 @@ pub async fn page(Extension(auth): Extension<AuthContext>) -> Html<String> {
   <article id="detail" class="detail" aria-labelledby="detail-title"><h2 id="detail-title">Détail de la cible sélectionnée</h2>
     <p><strong>Preuve</strong> : capture DOM et mesure associée</p><p>Empreinte : <code>sha256:exemple-a-remplacer</code></p><p>Report : revue le 2026-12-09</p>
     <form method="post" action="/review/decisions"><fieldset><legend>Décision du relecteur</legend>
+
       <input type="hidden" name="target_kind" value="deliverable"><input type="hidden" name="target_id" value="rapport-client-2026-12">
+
       <label for="decision">Statut</label><select id="decision" name="decision"><option value="conforme">Conforme</option><option value="non_conforme">Non conforme</option><option value="non_applicable">Non applicable</option><option value="approuve">Approuvé</option><option value="refuse">Refusé</option></select>
       <label for="impact">Impact métier (contrôles)</label><select id="impact" name="impact"><option value="mineur">Mineur</option><option value="majeur">Majeur</option><option value="bloquant">Bloquant</option></select>
       <label for="reason">Motif <span class="hint">(obligatoire pour un refus)</span></label><textarea id="reason" name="reason" required aria-describedby="reason-error"></textarea><p id="reason-error" role="alert" aria-live="assertive"></p>
@@ -155,7 +159,9 @@ pub async fn page(Extension(auth): Extension<AuthContext>) -> Html<String> {
     </fieldset></form>
   </article>
   <p class="hint">La signature HMAC est produite par le service de revue sous la clé personnelle du relecteur. Elle n'est jamais exposée à l'agent ni aux outils MCP.</p>
-</main><script>document.addEventListener('keydown',e=>{{if(e.target.matches('input,textarea,select'))return;const k={{t:'tests',c:'controles',l:'livrables',d:'detail'}}[e.key.toLowerCase()];if(k)document.getElementById(k).scrollIntoView();}});</script></body></html>"##,
+
+</main><script>document.addEventListener('keydown',e=>{{if(e.ctrlKey||e.metaKey||e.altKey||e.target.matches('input,textarea,select'))return;const k={{t:'tests',c:'controles',l:'livrables',d:'detail'}}[e.key.toLowerCase()];if(k)document.getElementById(k).scrollIntoView();}});</script></body></html>"##,
+
         auth.org_id
     ))
 }
@@ -188,6 +194,9 @@ mod tests {
         ] {
             assert!(html.contains(marker), "missing {marker}");
         }
+
+
+        assert!(html.contains("e.ctrlKey||e.metaKey||e.altKey"));
         assert!(!html.contains("ApprovalKey") && !html.contains("ReviewSigningKey"));
     }
 }

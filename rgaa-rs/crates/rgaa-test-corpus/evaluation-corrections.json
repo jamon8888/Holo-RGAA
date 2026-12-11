@@ -1,0 +1,17 @@
+{
+  "version": "human-corrections-2026-12-09-v1",
+  "cases": [
+    {
+      "case_id": "correction-atelier-accessible-1.1",
+      "criterion_id": "1.1",
+      "test_key": "1",
+      "expected_verdict": "fail",
+      "fixture": "1.1-image-alt-fail.html",
+      "rationale": "La sortie modèle pass a été corrigée par la revue humaine.",
+      "evidence": {
+        "kind": "human_review",
+        "note": "Correction conservée comme cas d'évaluation au rejeu suivant."
+      }
+    }
+  ]
+}

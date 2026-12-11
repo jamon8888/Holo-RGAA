@@ -108,7 +108,6 @@ pub async fn submit(
 
 fn review_key(key_id: Uuid) -> Option<ReviewSigningKey> {
     std::env::var(format!("RGAA_REVIEW_SIGNING_KEY_{key_id}"))
-        .or_else(|_| std::env::var("RGAA_REVIEW_SIGNING_KEY"))
         .ok()
         .filter(|key| !key.is_empty())
         .map(ReviewSigningKey::new)
@@ -146,7 +145,8 @@ pub async fn page(Extension(auth): Extension<AuthContext>) -> Html<String> {
   </div>
   <article id="detail" class="detail" aria-labelledby="detail-title"><h2 id="detail-title">Détail de la cible sélectionnée</h2>
     <p><strong>Preuve</strong> : capture DOM et mesure associée</p><p>Empreinte : <code>sha256:exemple-a-remplacer</code></p><p>Report : revue le 2026-12-09</p>
-    <form method="post" action="/review/decisions"><fieldset><legend>Décision du relecteur</legend>
+    <p class="hint">Démonstration : la cible et l’empreinte ne sont pas reliées à un livrable réel. La soumission est désactivée.</p>
+    <form><fieldset disabled><legend>Décision du relecteur</legend>
 
       <input type="hidden" name="target_kind" value="deliverable"><input type="hidden" name="target_id" value="rapport-client-2026-12">
 
@@ -188,6 +188,8 @@ mod tests {
             "Empreinte",
             "role=\"alert\"",
             "quatre yeux agence : désactivé",
+            "la soumission est désactivée",
+            "<fieldset disabled>",
         ] {
             assert!(html.contains(marker), "missing {marker}");
         }

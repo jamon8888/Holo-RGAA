@@ -28,6 +28,8 @@ use rgaa_storage::{AuditSummary, Storage, StorageError};
 
 const ORG_A: Uuid = Uuid::from_u128(1);
 const ORG_B: Uuid = Uuid::from_u128(2);
+const REVIEW_KEY_ID: Uuid = Uuid::from_u128(10);
+const REVIEW_SIGNING_KEY_ENV: &str = "RGAA_REVIEW_SIGNING_KEY_00000000-0000-0000-0000-00000000000a";
 const TENANT_AUDIT_ID: &str = "00000000-0000-0000-0000-000000000622";
 
 #[derive(Default)]
@@ -195,7 +197,7 @@ impl ApiKeyValidator for OrgKeys {
         match (key, required_scope) {
             ("key-a", AUDIT_SCOPE) => Some(AuthContext {
                 org_id: ORG_A,
-                key_id: Uuid::new_v4(),
+                key_id: REVIEW_KEY_ID,
                 scopes: vec![AUDIT_SCOPE.to_string()],
             }),
             ("key-b", AUDIT_SCOPE) => Some(AuthContext {
@@ -691,7 +693,7 @@ async fn review_submission_requires_authentication() {
 
 #[tokio::test]
 async fn review_submission_is_signed_and_persisted_without_four_eyes() {
-    std::env::set_var("RGAA_REVIEW_SIGNING_KEY", "test-review-key");
+    std::env::set_var(REVIEW_SIGNING_KEY_ENV, "test-review-key");
     let storage = Arc::new(TenantStorage::default());
     let app = app_with_storage(storage.clone());
     let response = app
@@ -720,7 +722,7 @@ async fn review_submission_is_signed_and_persisted_without_four_eyes() {
 
 #[tokio::test]
 async fn review_impact_is_kept_only_for_control_targets() {
-    std::env::set_var("RGAA_REVIEW_SIGNING_KEY", "test-review-key");
+    std::env::set_var(REVIEW_SIGNING_KEY_ENV, "test-review-key");
     let storage = Arc::new(TenantStorage::default());
     let app = app_with_storage(storage.clone());
     for kind in ["deliverable", "control"] {
@@ -749,7 +751,7 @@ async fn review_impact_is_kept_only_for_control_targets() {
 
 #[tokio::test]
 async fn review_deliverable_approval_without_fingerprint_is_rejected() {
-    std::env::set_var("RGAA_REVIEW_SIGNING_KEY", "test-review-key");
+    std::env::set_var(REVIEW_SIGNING_KEY_ENV, "test-review-key");
     let storage = Arc::new(TenantStorage::default());
     let app = app_with_storage(storage.clone());
     for fingerprint in ["", "&fingerprint=%20"] {

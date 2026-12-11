@@ -329,7 +329,8 @@ fn proposer_recherche(
         input.requetes,
         cout_par_page,
         LIGNES_PAR_PAGE_MAX,
-    );
+    )
+    .map_err(|_| invalide("research cost estimate is not representable"))?;
     Ok(CompteProposerRechercheResponse {
         plan_id: plan.id,
         etat: plan.etat,

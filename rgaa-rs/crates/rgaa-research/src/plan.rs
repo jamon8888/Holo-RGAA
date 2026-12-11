@@ -78,19 +78,36 @@ pub struct Estimation {
     pub cout_estime: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("research cost estimate is not representable")]
+pub struct ErreurEstimation;
+
 /// Calcule l'estimation de façon déterministe (D1 : pas de montant avant
 /// F-EVAL-3 ; le tarif est un paramètre, pas une constante du code).
 #[must_use]
-pub fn estimer(pages: u32, requetes: u32, cout_par_page: f64, lignes_par_appel: u32) -> Estimation {
+pub fn estimer(
+    pages: u32,
+    requetes: u32,
+    cout_par_page: f64,
+    lignes_par_appel: u32,
+) -> Result<Estimation, ErreurEstimation> {
     let par_appel = lignes_par_appel.max(1);
     let appels_gsc = requetes.div_ceil(par_appel);
-    let cout_estime = (f64::from(pages) * cout_par_page * 100.0).round() / 100.0;
-    Estimation {
+    let total = f64::from(pages) * cout_par_page;
+    if !total.is_finite() {
+        return Err(ErreurEstimation);
+    }
+    let cout_estime = if total.abs() <= f64::MAX / 100.0 {
+        (total * 100.0).round() / 100.0
+    } else {
+        total
+    };
+    Ok(Estimation {
         pages,
         requetes,
         appels_gsc,
         cout_estime,
-    }
+    })
 }
 
 #[cfg(test)]
@@ -120,10 +137,12 @@ mod tests {
 
     #[test]
     fn estimation_bornee_et_deterministe() {
-        let e = estimer(10, 60_000, 0.13, 25_000);
+        let e = estimer(10, 60_000, 0.13, 25_000).unwrap();
         assert_eq!(e.appels_gsc, 3);
         assert_eq!(e.cout_estime, 1.3);
-        assert_eq!(e, estimer(10, 60_000, 0.13, 25_000));
-        assert_eq!(estimer(0, 0, 0.13, 25_000).appels_gsc, 0);
+        assert_eq!(e, estimer(10, 60_000, 0.13, 25_000).unwrap());
+        assert_eq!(estimer(0, 0, 0.13, 25_000).unwrap().appels_gsc, 0);
+        assert_eq!(estimer(1, 0, 1e307, 25_000).unwrap().cout_estime, 1e307);
+        assert!(estimer(u32::MAX, u32::MAX, f64::MAX, 1).is_err());
     }
 }

@@ -351,24 +351,24 @@ async fn account_scoped_writes_refuse_foreign_orgs_foreign_accounts_and_reassign
 
     // Idempotent audit retries must preserve the requested account association.
     let audit_id = uuid::Uuid::new_v4().to_string();
-    let audit = audit(&audit_id);
+    let account_audit = audit(&audit_id);
     storage
-        .save_audit_for_org_and_compte(org_a.id, Some(acct_a), &audit)
+        .save_audit_for_org_and_compte(org_a.id, Some(acct_a), &account_audit)
         .await
         .expect("initial account-scoped audit");
     storage
-        .save_audit_for_org_and_compte(org_a.id, Some(acct_a), &audit)
+        .save_audit_for_org_and_compte(org_a.id, Some(acct_a), &account_audit)
         .await
         .expect("same-account retry");
     assert!(matches!(
         storage
-            .save_audit_for_org_and_compte(org_a.id, None, &audit)
+            .save_audit_for_org_and_compte(org_a.id, None, &account_audit)
             .await,
         Err(StorageError::Conflict(_))
     ));
     assert!(matches!(
         storage
-            .save_audit_for_org_and_compte(org_a.id, Some(acct_a2), &audit)
+            .save_audit_for_org_and_compte(org_a.id, Some(acct_a2), &account_audit)
             .await,
         Err(StorageError::Conflict(_))
     ));

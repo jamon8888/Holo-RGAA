@@ -1,10 +1,11 @@
 //! F-COM-3 : e-mail d'accompagnement d'un livrable approuvé (R10).
 //!
 //! Ce module produit le brouillon et le point d'entrée d'envoi. Il n'envoie
-//! aucun octet et ne porte aucune approbation : la porte [`PorteApprobation`]
-//! sera fournie par F-CTL-3 quand elle sera livrée. Un outil exposé à un agent
-//! ne peut donc ni approuver ni déclencher l'envoi.
+//! aucun octet et ne porte aucune approbation : la décision signée de F-CTL-3
+//! est fournie par le relecteur. Un outil exposé à un agent ne peut donc ni
+//! approuver ni déclencher l'envoi.
 
+use rgaa_core::{CriterionStatus, ReviewDecision, ReviewSigningKey, ReviewTarget};
 use rgaa_remediation::deliverable_hash;
 use thiserror::Error;
 
@@ -76,21 +77,6 @@ impl BrouillonEmail {
     }
 }
 
-/// Refus de la porte d'approbation ; le motif détaillé reste côté socle commun.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ErreurApprobation {
-    NonApprouve,
-}
-
-/// Porte fournie par F-CTL-3 (socle commun), jamais par un outil d'agent.
-///
-/// L'implémentation doit vérifier une signature sur les octets transmis, sans
-/// les modifier ni les remplacer par une empreinte fournie par l'appelant.
-pub trait PorteApprobation {
-    /// Vérifie que l'approbation couvre exactement ces octets pour ce livrable.
-    fn ensure_approved(&self, livrable_id: &str, octets: &[u8]) -> Result<(), ErreurApprobation>;
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ErreurEnvoi {
     #[error("envoi refusé : aucune approbation valide pour ces octets")]
@@ -116,12 +102,22 @@ pub struct DemandeEnvoi {
 #[must_use = "une demande refusée ne peut pas être transmise"]
 pub fn envoyer_si_approuve(
     brouillon: &BrouillonEmail,
-    porte: &impl PorteApprobation,
+    decision: &ReviewDecision,
+    key: &ReviewSigningKey,
 ) -> Result<DemandeEnvoi, ErreurEnvoi> {
     let octets = brouillon.octets();
-    porte
-        .ensure_approved(&brouillon.piece_jointe_id, &octets)
-        .map_err(|_| ErreurEnvoi::NonApprouve)?;
+    let cible = matches!(
+        &decision.target,
+        ReviewTarget::Deliverable { deliverable_id } if deliverable_id == &brouillon.piece_jointe_id
+    );
+    // Une décision signée « non conforme » est un refus, pas une approbation.
+    if !cible
+        || decision.event.status != CriterionStatus::Pass
+        || decision.evidence_digest.as_deref() != Some(deliverable_hash(&octets).as_str())
+        || !decision.verify_signature(key)
+    {
+        return Err(ErreurEnvoi::NonApprouve);
+    }
     Ok(DemandeEnvoi {
         destinataire: brouillon.destinataire.clone(),
         objet: brouillon.objet.clone(),

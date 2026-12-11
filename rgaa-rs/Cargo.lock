@@ -8650,6 +8650,7 @@ dependencies = [
  "chrono",
  "rgaa-brief",
  "rgaa-catalogue",
+ "rgaa-core",
  "rgaa-leviers",
  "rgaa-opportunites",
  "rgaa-remediation",

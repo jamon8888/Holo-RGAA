@@ -201,8 +201,10 @@ pub(crate) async fn compte_demander_validation(
     let id = format!(
         "{}-{}",
         input.compte_id,
-        rgaa_remediation::deliverable_hash(input.empreinte.as_bytes())
-            .trim_start_matches("rgaa-deliverable-v1-")
+        rgaa_remediation::deliverable_hash(
+            format!("{}\0{}", input.cible, input.empreinte).as_bytes(),
+        )
+        .trim_start_matches("rgaa-deliverable-v1-")
     );
     let request = serde_json::json!({"demande_id": id, "compte_id": input.compte_id, "cible": input.cible, "empreinte": input.empreinte, "motif": input.motif, "statut": "en_attente"});
     tokio::fs::create_dir_all(&path)

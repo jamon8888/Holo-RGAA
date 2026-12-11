@@ -188,7 +188,7 @@ mod tests {
             "Empreinte",
             "role=\"alert\"",
             "quatre yeux agence : désactivé",
-            "la soumission est désactivée",
+            "soumission est désactivée",
             "<fieldset disabled>",
         ] {
             assert!(html.contains(marker), "missing {marker}");

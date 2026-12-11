@@ -36,6 +36,8 @@ const TENANT_AUDIT_ID: &str = "00000000-0000-0000-0000-000000000622";
 struct TenantStorage {
     bundles: Mutex<HashMap<(Uuid, String), AuditBundle>>,
     audits: Mutex<HashMap<(Uuid, String), AuditResult>>,
+    audit_accounts: Mutex<HashMap<(Uuid, String), Option<Uuid>>>,
+    account_owners: Mutex<HashMap<Uuid, Uuid>>,
     review_decisions: Mutex<Vec<(Uuid, ReviewDecision)>>,
 }
 
@@ -100,6 +102,30 @@ impl Storage for TenantStorage {
             }
         }
     }
+    async fn save_audit_for_org_and_compte(
+        &self,
+        org_id: Uuid,
+        compte_id: Option<Uuid>,
+        audit: &AuditResult,
+    ) -> Result<String, StorageError> {
+        if let Some(compte_id) = compte_id {
+            if self
+                .account_owners
+                .lock()
+                .unwrap()
+                .get(&compte_id)
+                .is_some_and(|owner| *owner != org_id)
+            {
+                return Err(StorageError::NotFound(compte_id.to_string()));
+            }
+        }
+        let id = self.save_audit_for_org(org_id, audit).await?;
+        self.audit_accounts
+            .lock()
+            .unwrap()
+            .insert((org_id, id.clone()), compte_id);
+        Ok(id)
+    }
     async fn get_audit_for_org(
         &self,
         org_id: Uuid,
@@ -161,6 +187,30 @@ impl Storage for TenantStorage {
             .lock()
             .unwrap()
             .insert((org_id, bundle.audit_id.clone()), bundle.clone());
+        Ok(())
+    }
+    async fn put_bundle_for_org_and_compte(
+        &self,
+        org_id: Uuid,
+        compte_id: Option<Uuid>,
+        bundle: &AuditBundle,
+    ) -> Result<(), StorageError> {
+        if let Some(compte_id) = compte_id {
+            if self
+                .account_owners
+                .lock()
+                .unwrap()
+                .get(&compte_id)
+                .is_some_and(|owner| *owner != org_id)
+            {
+                return Err(StorageError::NotFound(compte_id.to_string()));
+            }
+        }
+        self.put_bundle_for_org(org_id, bundle).await?;
+        self.audit_accounts
+            .lock()
+            .unwrap()
+            .insert((org_id, bundle.audit_id.clone()), compte_id);
         Ok(())
     }
     async fn get_bundle_for_org(
@@ -232,6 +282,7 @@ impl BatchRunner for IdleRunner {
     async fn run(
         &self,
         _org_id: uuid::Uuid,
+        _compte_id: Option<uuid::Uuid>,
         _urls: Vec<String>,
         _config: CrawlConfig,
         _on_url: rgaa_orchestrator::BatchObserver,
@@ -1014,6 +1065,57 @@ async fn cross_org_bundle_read_and_delete_are_not_found() {
         .status(),
         StatusCode::NO_CONTENT
     );
+}
+
+#[tokio::test]
+async fn bundle_writes_propagate_optional_account_and_reject_foreign_account() {
+    let storage = Arc::new(TenantStorage::default());
+    let account_a = Uuid::new_v4();
+    let account_b = Uuid::new_v4();
+    storage
+        .account_owners
+        .lock()
+        .unwrap()
+        .extend([(account_a, ORG_A), (account_b, ORG_B)]);
+    let app = app_with_storage(storage.clone());
+
+    let scoped = send(
+        &app,
+        Method::POST,
+        "/v1/audit-bundles",
+        Some("key-a"),
+        Some(json!({ "compte_id": account_a, "bundle": AuditBundle::new("scoped", "https://example.test", AuditConfig::default()) })),
+    )
+    .await;
+    assert_eq!(scoped.status(), StatusCode::OK);
+    assert_eq!(
+        storage.audit_accounts.lock().unwrap()[&(ORG_A, "scoped".into())],
+        Some(account_a)
+    );
+
+    let unscoped = send(
+        &app,
+        Method::POST,
+        "/v1/audit-bundles",
+        Some("key-a"),
+        Some(bundle_body("unscoped")),
+    )
+    .await;
+    assert_eq!(unscoped.status(), StatusCode::OK);
+    assert_eq!(
+        storage.audit_accounts.lock().unwrap()[&(ORG_A, "unscoped".into())],
+        None
+    );
+
+    let foreign = send(
+        &app,
+        Method::POST,
+        "/v1/audit-bundles",
+        Some("key-a"),
+        Some(json!({ "compte_id": account_b, "bundle": AuditBundle::new("foreign", "https://example.test", AuditConfig::default()) })),
+    )
+    .await;
+    assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

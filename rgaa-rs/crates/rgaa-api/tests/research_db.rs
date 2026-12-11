@@ -29,6 +29,7 @@ impl BatchRunner for IdleRunner {
     async fn run(
         &self,
         _org_id: Uuid,
+        _compte_id: Option<Uuid>,
         _urls: Vec<String>,
         _config: CrawlConfig,
         _on_url: BatchObserver,

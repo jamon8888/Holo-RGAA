@@ -76,6 +76,8 @@ pub fn admin_auth(validator: Arc<dyn ApiKeyValidator>) -> AuthState {
 #[derive(Deserialize)]
 pub struct AuditRequest {
     pub url: String,
+    #[serde(default)]
+    pub compte_id: Option<Uuid>,
     /// Scope of the audit; absent means the full 106-criterion audit.
     #[serde(default)]
     pub audit_type: AuditType,
@@ -154,9 +156,9 @@ pub async fn run_audit(
     // organization so no intermediate page result enters the legacy tenant.
     state
         .storage
-        .save_audit_for_org(auth.org_id, &result)
+        .save_audit_for_org_and_compte(auth.org_id, payload.compte_id, &result)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(map_storage_error)?;
 
     if let Some(storage) = state
         .storage
@@ -277,6 +279,20 @@ mod tests {
     }
 
     #[test]
+    fn unknown_or_foreign_account_is_a_client_error_not_a_500() {
+        // `run_audit` persists through this mapping: a `compte_id` refused by
+        // the (org_id, compte_id) FK surfaces as NotFound, never a 500.
+        assert_eq!(
+            map_storage_error(StorageError::NotFound("compte".into())),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            map_storage_error(StorageError::Conflict("audit".into())),
+            StatusCode::CONFLICT
+        );
+    }
+
+    #[test]
     fn audit_request_accepts_explicit_scope_and_defaults_to_complet() {
         let rapide: AuditRequest =
             serde_json::from_str(r#"{"url":"https://example.test","audit_type":"rapide"}"#)
@@ -298,6 +314,8 @@ mod tests {
 #[derive(Deserialize)]
 pub struct CreateBundleRequest {
     pub bundle: AuditBundle,
+    #[serde(default)]
+    pub compte_id: Option<Uuid>,
 }
 
 #[derive(Serialize)]
@@ -597,7 +615,7 @@ pub async fn create_audit_bundle(
     validate_bundle(&payload.bundle)?;
     state
         .storage
-        .put_bundle_for_org(auth.org_id, &payload.bundle)
+        .put_bundle_for_org_and_compte(auth.org_id, payload.compte_id, &payload.bundle)
         .await
         .map_err(map_storage_error)?;
 

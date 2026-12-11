@@ -60,6 +60,7 @@ impl BatchRunner for ScriptedRunner {
     async fn run(
         &self,
         _org_id: uuid::Uuid,
+        _compte_id: Option<uuid::Uuid>,
         urls: Vec<String>,
         _config: CrawlConfig,
         on_url: rgaa_orchestrator::BatchObserver,
@@ -221,6 +222,7 @@ impl BatchRunner for GatedRunner {
     async fn run(
         &self,
         _org_id: uuid::Uuid,
+        _compte_id: Option<uuid::Uuid>,
         _urls: Vec<String>,
         _config: CrawlConfig,
         _on_url: rgaa_orchestrator::BatchObserver,
@@ -612,4 +614,99 @@ async fn the_global_gate_keeps_two_batches_from_fanning_out_together() {
     assert_eq!(peak.load(Ordering::SeqCst), 1);
     assert_eq!(active.load(Ordering::SeqCst), 1);
     tx.send(()).await.expect("release second");
+}
+
+/// Accepts exactly one account id; everything else is "not in your org".
+struct OneAccountStore {
+    inner: InMemoryBatchStore,
+    owned: uuid::Uuid,
+}
+
+#[async_trait::async_trait]
+impl BatchStore for OneAccountStore {
+    async fn account_belongs_to_org(
+        &self,
+        _org_id: uuid::Uuid,
+        compte_id: uuid::Uuid,
+    ) -> Result<bool, BatchStoreError> {
+        Ok(compte_id == self.owned)
+    }
+
+    async fn insert(&self, record: &BatchRecord) -> Result<(), BatchStoreError> {
+        self.inner.insert(record).await
+    }
+
+    async fn load(&self, batch_id: &str) -> Result<Option<BatchRecord>, BatchStoreError> {
+        self.inner.load(batch_id).await
+    }
+
+    async fn update(
+        &self,
+        batch_id: &str,
+        mutate: &(dyn for<'r> Fn(&'r mut BatchRecord) + Send + Sync),
+    ) -> Result<(), BatchStoreError> {
+        self.inner.update(batch_id, mutate).await
+    }
+
+    async fn list_active(&self) -> Result<Vec<BatchRecord>, BatchStoreError> {
+        self.inner.list_active().await
+    }
+
+    async fn purge_expired(&self, now: chrono::DateTime<Utc>) -> Result<u64, BatchStoreError> {
+        self.inner.purge_expired(now).await
+    }
+}
+
+/// Reports the account id each run was given.
+struct AccountEchoRunner(tokio::sync::mpsc::UnboundedSender<Option<uuid::Uuid>>);
+
+#[async_trait::async_trait]
+impl BatchRunner for AccountEchoRunner {
+    async fn run(
+        &self,
+        _org_id: uuid::Uuid,
+        compte_id: Option<uuid::Uuid>,
+        _urls: Vec<String>,
+        _config: CrawlConfig,
+        _on_url: rgaa_orchestrator::BatchObserver,
+    ) -> Result<(), String> {
+        let _ = self.0.send(compte_id);
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn batch_refuses_an_account_outside_the_org_and_forwards_an_owned_one() {
+    let owned = uuid::Uuid::new_v4();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let service = BatchService::new(
+        Arc::new(OneAccountStore {
+            inner: InMemoryBatchStore::new(),
+            owned,
+        }),
+        Arc::new(AccountEchoRunner(tx)),
+        TestClock::new().as_clock(),
+        Arc::new(LicenseGate::unrestricted()),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, batch_router(service)).await;
+    });
+    let post = |compte_id: uuid::Uuid| {
+        reqwest::Client::new()
+            .post(format!("http://{addr}/v1/batches"))
+            .json(&json!({ "urls": ["https://a.test"], "compte_id": compte_id }))
+            .send()
+    };
+
+    let foreign = post(uuid::Uuid::new_v4()).await.expect("foreign");
+    assert_eq!(foreign.status(), 404);
+    assert!(rx.try_recv().is_err(), "no run for a refused account");
+
+    let accepted = post(owned).await.expect("owned");
+    assert_eq!(accepted.status(), 202);
+    assert_eq!(rx.recv().await, Some(Some(owned)));
 }

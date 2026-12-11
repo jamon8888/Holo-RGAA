@@ -1155,11 +1155,23 @@ impl Orchestrator {
         config: &CrawlConfig,
         observer: BatchObserver,
     ) -> Result<(), String> {
+        self.run_batch_observed_for_org_and_compte(org_id, None, urls, config, observer)
+            .await
+    }
+
+    pub async fn run_batch_observed_for_org_and_compte(
+        &self,
+        org_id: uuid::Uuid,
+        compte_id: Option<uuid::Uuid>,
+        urls: &[String],
+        config: &CrawlConfig,
+        observer: BatchObserver,
+    ) -> Result<(), String> {
         if self.storage.is_none() {
             return Err("tenant-scoped batch requires storage".to_string());
         }
         let (_, failures, _) = self
-            .run_batch_observed_scoped(urls, config, observer, Some(org_id))
+            .run_batch_observed_scoped(urls, config, observer, Some((org_id, compte_id)))
             .await?;
         if failures.is_empty() {
             Ok(())
@@ -1173,7 +1185,7 @@ impl Orchestrator {
         urls: &[String],
         config: &CrawlConfig,
         observer: BatchObserver,
-        org_id: Option<uuid::Uuid>,
+        org_id: Option<(uuid::Uuid, Option<uuid::Uuid>)>,
     ) -> Result<
         (
             HashMap<String, AuditResult>,
@@ -1231,9 +1243,10 @@ impl Orchestrator {
 
                     let save = match (&audit_outcome, &storage) {
                         (Ok(audit), Some(storage)) => Some(match org_id {
-                            Some(org_id) => {
-                                storage.save_audit_for_org(org_id, audit).await.map(|_| ())
-                            }
+                            Some((org_id, compte_id)) => storage
+                                .save_audit_for_org_and_compte(org_id, compte_id, audit)
+                                .await
+                                .map(|_| ()),
                             None => storage.save_audit(audit).await.map(|_| ()),
                         }),
                         _ => None,

@@ -8,7 +8,7 @@ pub use repository::{
 };
 
 use async_trait::async_trait;
-use rgaa_core::{AuditBundle, AuditResult};
+use rgaa_core::{AuditBundle, AuditResult, ReviewDecision};
 use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -39,6 +39,8 @@ pub enum StorageError {
     Conflict(String),
     #[error("audit_id is required")]
     InvalidAuditId,
+    #[error("review decisions are not supported by this storage")]
+    UnsupportedReviewDecisions,
 }
 
 #[async_trait]
@@ -63,6 +65,14 @@ pub trait Storage: Send + Sync {
         &self,
         audit_id: &str,
     ) -> Result<Option<AuditBundle>, StorageError>;
+    async fn save_review_decision(
+        &self,
+        org_id: Uuid,
+        decision: &ReviewDecision,
+    ) -> Result<Uuid, StorageError> {
+        let _ = (org_id, decision);
+        Err(StorageError::UnsupportedReviewDecisions)
+    }
 
     /// Saves the audit under `org_id` without ever overwriting an existing
     /// row. Saving the same id with the same content again succeeds.

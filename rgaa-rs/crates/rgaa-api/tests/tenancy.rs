@@ -20,6 +20,7 @@ use rgaa_api::routes::{
     admin_auth, audit_auth, ApiKeyValidator, AuthContext, ADMIN_SCOPE, AUDIT_SCOPE, COMPTE_SCOPE,
 };
 use rgaa_api::{build_app_with_api_keys, AppState};
+use rgaa_core::ReviewDecision;
 use rgaa_core::{AuditBundle, AuditConfig, AuditResult, CrawlConfig};
 use rgaa_license::LicenseGate;
 use rgaa_orchestrator::Orchestrator;
@@ -27,12 +28,15 @@ use rgaa_storage::{AuditSummary, Storage, StorageError};
 
 const ORG_A: Uuid = Uuid::from_u128(1);
 const ORG_B: Uuid = Uuid::from_u128(2);
+const REVIEW_KEY_ID: Uuid = Uuid::from_u128(10);
+const REVIEW_SIGNING_KEY_ENV: &str = "RGAA_REVIEW_SIGNING_KEY_00000000-0000-0000-0000-00000000000a";
 const TENANT_AUDIT_ID: &str = "00000000-0000-0000-0000-000000000622";
 
 #[derive(Default)]
 struct TenantStorage {
     bundles: Mutex<HashMap<(Uuid, String), AuditBundle>>,
     audits: Mutex<HashMap<(Uuid, String), AuditResult>>,
+    review_decisions: Mutex<Vec<(Uuid, ReviewDecision)>>,
 }
 
 #[async_trait::async_trait]
@@ -171,6 +175,18 @@ impl Storage for TenantStorage {
             .get(&(org_id, audit_id.to_string()))
             .cloned())
     }
+
+    async fn save_review_decision(
+        &self,
+        org_id: Uuid,
+        decision: &ReviewDecision,
+    ) -> Result<Uuid, StorageError> {
+        self.review_decisions
+            .lock()
+            .unwrap()
+            .push((org_id, decision.clone()));
+        Ok(Uuid::new_v4())
+    }
 }
 
 struct OrgKeys;
@@ -181,7 +197,7 @@ impl ApiKeyValidator for OrgKeys {
         match (key, required_scope) {
             ("key-a", AUDIT_SCOPE) => Some(AuthContext {
                 org_id: ORG_A,
-                key_id: Uuid::new_v4(),
+                key_id: REVIEW_KEY_ID,
                 scopes: vec![AUDIT_SCOPE.to_string()],
             }),
             ("key-b", AUDIT_SCOPE) => Some(AuthContext {
@@ -655,6 +671,118 @@ async fn send(
     }
     .expect("request");
     app.clone().oneshot(req).await.expect("response")
+}
+
+#[tokio::test]
+async fn review_submission_requires_authentication() {
+    let response = app()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/review/decisions")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "target_kind=deliverable&target_id=brief&decision=approuve&reason=ok",
+                ))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn review_submission_is_signed_and_persisted_without_four_eyes() {
+    std::env::set_var(REVIEW_SIGNING_KEY_ENV, "test-review-key");
+    let storage = Arc::new(TenantStorage::default());
+    let app = app_with_storage(storage.clone());
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/review/decisions")
+                .header(header::AUTHORIZATION, "Bearer key-a")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("target_kind=deliverable&target_id=brief&decision=approuve&reason=ok&fingerprint=sha256%3Aabc"))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let rows = storage.review_decisions.lock().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].1.signature.is_some());
+    assert!(rows[0]
+        .1
+        .verify_signature(&rgaa_core::ReviewSigningKey::new("test-review-key")));
+    assert!(!serde_json::to_string(&rows[0].1)
+        .unwrap()
+        .contains("test-review-key"));
+}
+
+#[tokio::test]
+async fn review_impact_is_kept_only_for_control_targets() {
+    std::env::set_var(REVIEW_SIGNING_KEY_ENV, "test-review-key");
+    let storage = Arc::new(TenantStorage::default());
+    let app = app_with_storage(storage.clone());
+    for kind in ["deliverable", "control"] {
+        let body = format!(
+            "target_kind={kind}&target_id=t&decision=approuve&reason=ok&impact=bloquant&fingerprint=sha256%3Aabc"
+        );
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/review/decisions")
+                    .header(header::AUTHORIZATION, "Bearer key-a")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(body))
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::CREATED);
+    }
+    let rows = storage.review_decisions.lock().unwrap();
+    assert!(rows[0].1.business_impact.is_none());
+    assert!(rows[1].1.business_impact.is_some());
+}
+
+#[tokio::test]
+async fn review_deliverable_approval_without_fingerprint_is_rejected() {
+    std::env::set_var(REVIEW_SIGNING_KEY_ENV, "test-review-key");
+    let storage = Arc::new(TenantStorage::default());
+    let app = app_with_storage(storage.clone());
+    for fingerprint in ["", "&fingerprint=%20"] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/review/decisions")
+                    .header(header::AUTHORIZATION, "Bearer key-a")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(format!(
+                        "target_kind=deliverable&target_id=brief&decision=approuve&reason=ok{fingerprint}"
+                    )))
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+    assert!(storage.review_decisions.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn review_page_defaults_to_four_eyes_disabled() {
+    let response = send(&app(), Method::GET, "/review", Some("key-a"), None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    assert!(String::from_utf8_lossy(&body).contains("quatre yeux agence : désactivé"));
 }
 
 fn bundle_body(id: &str) -> Value {

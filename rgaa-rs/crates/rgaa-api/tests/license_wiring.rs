@@ -603,6 +603,8 @@ fn every_v1_route_has_the_agreed_classification() {
         (Method::POST, "/v1/batches", Access(Batch)),
         (Method::GET, "/v1/batches/b-1", Access(Batch)),
         (Method::GET, "/v1/batches/b-1/results", Access(Batch)),
+        (Method::GET, "/review", Access(FullAudit)),
+        (Method::POST, "/review/decisions", Access(FullAudit)),
         (Method::POST, "/v1/research/plans", Metered(Research, 1)),
         (Method::GET, "/v1/research/plans", Access(Research)),
         (Method::GET, "/v1/research/plans/p-1", Access(Research)),

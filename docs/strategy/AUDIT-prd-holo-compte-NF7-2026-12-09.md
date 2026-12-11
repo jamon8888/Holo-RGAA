@@ -34,7 +34,6 @@ tourné localement, faute de Chromium ; il reste à câbler dans la CI sur `/rev
 référence historique et ne doit pas être utilisée comme page produit. Le rendu
 testé est désormais `/review`.
 
-Le branchement persistant des décisions signées et des approbations au stockage
-reste à terminer : cette route rend le formulaire et protège la page, mais ne
-doit pas être annoncée comme une écriture de décision tant que le handler de
-soumission, la vérification HMAC et l'audit navigateur CI ne sont pas câblés.
+La soumission persistante des décisions signées est disponible via
+`POST /review/decisions`, avec signature HMAC côté API. Le parcours Chromium
+reste à câbler dans la CI sur `/review`.

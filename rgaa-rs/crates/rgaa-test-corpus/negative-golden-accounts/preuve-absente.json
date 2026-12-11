@@ -1,6 +1,8 @@
 {
   "account_id": "preuve-absente",
   "site": "https://preuve-absente.example",
+  "domain": "secu",
+  "expected_opportunities": ["secu.headers"],
   "cases": [
     {
       "case_id": "citation-indisponible",

@@ -1,0 +1,23 @@
+{
+  "account_id": "securite-passive-01",
+  "site": "https://securite-passive-01.example",
+  "domain": "secu",
+  "expected_opportunities": [
+    "secu.headers"
+  ],
+  "cases": [
+    {
+      "case_id": "1.1-case",
+      "criterion_id": "1.1",
+      "prompt": "golden:securite-passive-01:1.1",
+      "expected_verdict": "fail",
+      "fixture": "1.1-image-alt-fail.html",
+      "available_evidence": [
+        "rgaa:1.1.1"
+      ],
+      "cited_evidence": [
+        "rgaa:1.1.1"
+      ]
+    }
+  ]
+}

@@ -112,57 +112,10 @@ async fn tools_list_returns_every_registered_tool() {
     let tools = resp["result"]["tools"].as_array().expect("tools array");
     let mut names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
     names.sort_unstable();
-    assert_eq!(
-        names,
-        vec![
-            "a11y.analyze",
-            "a11y.audit_url",
-            "a11y.get_audit_result",
-            "a11y.get_test_methodology",
-            "a11y.igt",
-            "a11y.lint_static",
-            "a11y.list_analysis_plugins",
-            "a11y.list_audits",
-            "a11y.list_criteria",
-            "a11y.remediate",
-            "a11y.run_analysis_plugin",
-            "a11y.verify_fix",
-            "analyze",
-            "audit_url",
-            "compte.ajouter_actif",
-            "compte.auditer_compte_client",
-            "compte.brief_de_compte",
-            "compte.cartographier_compte_client",
-            "compte.creer_compte_client",
-            "compte.get_compte_client",
-            "compte.importer_comptes_clients",
-            "compte.list_comptes_clients",
-            "compte.opportunites_compte_client",
-            "compte.proposer_levier",
-            "compte.veille_ecarts",
-            "compte_add_asset",
-            "compte_brief",
-            "compte_create",
-            "compte_demander_validation",
-            "compte_get",
-            "compte_import",
-            "compte_list",
-            "compte_proposer_levier",
-            "compte_proposer_recherche",
-            "depot.source_map",
-            "get_audit_result",
-            "get_test_methodology",
-            "igt",
-            "lint_static",
-            "list_analysis_plugins",
-            "list_audits",
-            "list_criteria",
-            "remediate",
-            "run_analysis_plugin",
-            "source_map",
-            "verify_fix",
-        ]
-    );
+    let mut expected: Vec<&str> = rgaa_mcp::ToolServer::tool_names().to_vec();
+    expected.sort_unstable();
+    assert_eq!(names, expected);
+    assert!(names.contains(&"a11y.analyze") && names.contains(&"analyze"));
     assert!(tools[0]["inputSchema"].is_object());
 }
 

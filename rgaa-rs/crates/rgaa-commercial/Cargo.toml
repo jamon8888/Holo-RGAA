@@ -8,6 +8,7 @@ rust-version.workspace = true
 chrono = { workspace = true }
 rgaa-brief = { path = "../rgaa-brief" }
 rgaa-catalogue = { path = "../rgaa-catalogue" }
+rgaa-core = { path = "../rgaa-core" }
 rgaa-leviers = { path = "../rgaa-leviers" }
 rgaa-opportunites = { path = "../rgaa-opportunites" }
 rgaa-remediation = { path = "../rgaa-remediation" }

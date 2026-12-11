@@ -1,0 +1,23 @@
+{
+  "account_id": "robots-ia-01",
+  "site": "https://robots-ia-01.example",
+  "domain": "ia-robots",
+  "expected_opportunities": [
+    "ia.robots"
+  ],
+  "cases": [
+    {
+      "case_id": "4.7-case",
+      "criterion_id": "4.7",
+      "prompt": "golden:robots-ia-01:4.7",
+      "expected_verdict": "not_applicable",
+      "fixture": "4.7-no-video-na.html",
+      "available_evidence": [
+        "rgaa:4.7.1"
+      ],
+      "cited_evidence": [
+        "rgaa:4.7.1"
+      ]
+    }
+  ]
+}

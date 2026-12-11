@@ -638,9 +638,16 @@ mod tests {
             .expect("pdftotext requis pour vérifier l'ordre de lecture du PDF");
         assert!(extracted.status.success(), "pdftotext a échoué");
         let extracted = String::from_utf8_lossy(&extracted.stdout);
-        let report = extracted.find("RGAA Audit Report").expect("titre extrait");
+        // `.card h2` is `text-transform: uppercase`, so Chrome prints the
+        // summary heading as « CONFORMITÉ VÉRIFIÉE »: compare without case.
+        let extracted = extracted
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        let report = extracted.find("rgaa audit report").expect("titre extrait");
         let summary = extracted
-            .find("Conformité vérifiée")
+            .find("conformité vérifiée")
             .expect("résumé extrait");
         assert!(report < summary, "le titre doit précéder le résumé");
         std::fs::remove_dir_all(dir).ok();

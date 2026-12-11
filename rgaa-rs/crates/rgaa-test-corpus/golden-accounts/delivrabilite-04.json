@@ -1,0 +1,23 @@
+{
+  "account_id": "delivrabilite-04",
+  "site": "https://delivrabilite-04.example",
+  "domain": "deliv",
+  "expected_opportunities": [
+    "deliv.spf"
+  ],
+  "cases": [
+    {
+      "case_id": "8.5-case",
+      "criterion_id": "8.5",
+      "prompt": "golden:delivrabilite-04:8.5",
+      "expected_verdict": "pass",
+      "fixture": "8.5-document-title-pass.html",
+      "available_evidence": [
+        "rgaa:8.5.1"
+      ],
+      "cited_evidence": [
+        "rgaa:8.5.1"
+      ]
+    }
+  ]
+}

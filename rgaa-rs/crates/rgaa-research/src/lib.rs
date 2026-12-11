@@ -13,7 +13,10 @@ mod regles;
 
 pub use cluster::{clusteriser, Cible, Cluster, Observation, ReglesClustering};
 pub use contenu::{constats_contenu, MECANISME_DOUBLONS, MECANISME_OBSOLESCENCE};
-pub use plan::{estimer, ErreurTransition, Estimation, EtatPlan, PlanRecherche};
+pub use plan::{
+    estimer, etat_apres_collecte, ComplétudeCollecte, ErreurTransition, Estimation, EtatPlan,
+    PlanRecherche, PLAFOND_GSC_LIGNES,
+};
 pub use regles::{
     detecter, regles_par_defaut, LigneGsc, Seuils, MECANISME_CANNIBALISATION, MECANISME_GAP,
     MECANISME_STRIKING,

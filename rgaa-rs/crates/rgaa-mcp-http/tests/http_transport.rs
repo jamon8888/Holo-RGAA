@@ -181,6 +181,46 @@ async fn compte_tool_is_dispatched_over_http_and_rejects_unknown_input() {
 }
 
 #[tokio::test]
+async fn recherche_tool_rejects_agent_supplied_price_status_and_validation_over_http() {
+    let (addr, _h) = spawn(Duration::ZERO).await;
+    let base = serde_json::json!({
+        "compte_id": "00000000-0000-0000-0000-000000000001",
+        "description": "site vitrine",
+        "marche": "FR",
+        "langue": "fr",
+        "pages": 10,
+        "requetes": 100,
+    });
+    // #753/D11 : aucun champ prix, statut ou validation fourni par l'agent
+    // n'est accepté, y compris sur le transport HTTP (pas seulement au DTO).
+    for (champ, valeur) in [
+        ("prix", serde_json::json!(1)),
+        ("cout_par_page", serde_json::json!(0.5)),
+        ("statut", serde_json::json!("approved")),
+        ("validation", serde_json::json!(true)),
+        ("approuve", serde_json::json!(true)),
+    ] {
+        let mut arguments = base.clone();
+        arguments
+            .as_object_mut()
+            .expect("objet")
+            .insert(champ.into(), valeur);
+        let resp = rpc(
+            addr,
+            serde_json::json!({
+                "jsonrpc":"2.0","id":9,"method":"tools/call",
+                "params":{"name":"compte_proposer_recherche","arguments":arguments}
+            }),
+        )
+        .await;
+        assert!(
+            resp["error"].is_object(),
+            "le champ {champ} doit être refusé sur le fil : {resp}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn validation_request_reaches_the_http_handler() {
     let (addr, _h) = spawn(Duration::ZERO).await;
     let response = rpc(addr, serde_json::json!({

@@ -263,6 +263,61 @@ pub fn research_router() -> Router<AppState> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn demande() -> CreateResearchPlan {
+        CreateResearchPlan {
+            compte_id: Uuid::nil(),
+            description: "site vitrine".into(),
+            marche: "FR".into(),
+            langue: "fr".into(),
+            concurrents: vec![],
+            seeds: vec![],
+            pages: 10,
+            requetes: 100,
+        }
+    }
+
+    #[test]
+    fn valider_accepte_une_demande_correcte() {
+        assert!(valider(&demande()).is_ok());
+    }
+
+    #[test]
+    fn valider_refuse_les_valeurs_hors_bornes() {
+        let mut vide = demande();
+        vide.description = "   ".into();
+        let mut sans_marche = demande();
+        sans_marche.marche = " ".into();
+        let mut zero_page = demande();
+        zero_page.pages = 0;
+        let mut trop_de_pages = demande();
+        trop_de_pages.pages = MAX_PAGES + 1;
+        let mut zero_requete = demande();
+        zero_requete.requetes = 0;
+        let mut trop_de_seeds = demande();
+        trop_de_seeds.seeds = vec!["s".into(); MAX_SEEDS + 1];
+        for invalide in [
+            vide,
+            sans_marche,
+            zero_page,
+            trop_de_pages,
+            zero_requete,
+            trop_de_seeds,
+        ] {
+            assert_eq!(
+                valider(&invalide).unwrap_err().0,
+                StatusCode::UNPROCESSABLE_ENTITY
+            );
+        }
+    }
+
+    #[test]
+    fn estimation_arrondit_au_centime() {
+        assert_eq!(estimation(3, 0.015), 0.05);
+        assert_eq!(estimation(100, 0.5), 50.0);
+    }
+
     const MIGRATION: &str = include_str!("../../rgaa-storage/migrations/016_research.sql");
 
     /// Sans base de données dans la CI unitaire, on vérifie au moins que chaque

@@ -200,7 +200,8 @@ mod tests {
         assert_eq!(clusters[0].cible, Cible::Consolidation);
     }
 
-    #[test]    fn seuil_configurable_sans_surprise() {
+    #[test]
+    fn seuil_configurable_sans_surprise() {
         let observations = vec![obs("a", &["/1", "/2"], 10), obs("b", &["/1", "/3"], 9)];
         assert_eq!(
             clusteriser(&observations, &ReglesClustering::default()).len(),

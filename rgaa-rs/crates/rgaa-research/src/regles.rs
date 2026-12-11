@@ -230,5 +230,6 @@ mod tests {
         let regles = rgaa_opportunites::depuis_toml(&toml).unwrap();
         assert_eq!(regles.regles.len(), 3);
         assert_eq!(regles.regles[0].offre_id, "offre\"x\"\\y");
-        assert_eq!(regles.regles[0].levier_id, "levier\nz");    }
+        assert_eq!(regles.regles[0].levier_id, "levier\nz");
+    }
 }

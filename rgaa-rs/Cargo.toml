@@ -53,6 +53,9 @@ members = [
     "crates/rgaa-audit-design-system",
     "crates/rgaa-connecteurs",
     "crates/rgaa-research",
+    "crates/rgaa-benchmark",
+    "crates/rgaa-skill-evaluator",
+    "crates/rgaa-analysis-research",
 ]
 
 [workspace.package]
@@ -86,6 +89,8 @@ spider = { version = "2.53", default-features = false, features = ["sync", "reqw
 reqwest = { version = "0.12", features = ["json", "rustls-tls"] }
 dotenvy = "0.15"
 toml = "0.8"
+url = { version = "2.5", features = ["serde"] }
+uuid = { version = "1.0", features = ["v4", "serde", "fast-rng"] }
 
 [profile.dev]
 debug = 0

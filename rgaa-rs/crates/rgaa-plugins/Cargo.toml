@@ -18,6 +18,7 @@ plugin-media = ["rgaa-analysis/plugin-media", "dep:rgaa-analysis-media"]
 plugin-motion = ["rgaa-analysis/plugin-motion", "dep:rgaa-analysis-motion"]
 plugin-layout = ["dep:rgaa-analysis-layout", "rgaa-analysis-layout/plugin-layout", "rgaa-analysis/plugin-layout"]
 plugin-text = ["rgaa-analysis/plugin-text", "dep:rgaa-analysis-text"]
+plugin-research = ["dep:rgaa-analysis-research", "rgaa-analysis-research/plugin-research", "rgaa-analysis/plugin-research"]
 plugins-all = [
     "plugin-echo",
     "plugin-contrast",
@@ -28,6 +29,7 @@ plugins-all = [
     "plugin-lang",
     "plugin-layout",
     "plugin-text",
+    "plugin-research",
 ]
 
 [dependencies]
@@ -40,3 +42,4 @@ rgaa-analysis-images = { path = "../rgaa-analysis-images", default-features = fa
 rgaa-analysis-media = { path = "../rgaa-analysis-media", optional = true }
 rgaa-analysis-motion = { path = "../rgaa-analysis-motion", optional = true }
 rgaa-analysis-layout = { path = "../rgaa-analysis-layout", default-features = false, optional = true }
+rgaa-analysis-research = { path = "../rgaa-analysis-research", optional = true }

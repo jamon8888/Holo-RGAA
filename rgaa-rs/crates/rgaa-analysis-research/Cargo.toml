@@ -1,0 +1,29 @@
+[package]
+name = "rgaa-analysis-research"
+description = "Auto Research analysis plugin — clusters GSC queries, detects SEO opportunities, integrates content audit"
+license = "MIT"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+
+[features]
+default = []
+plugin-research = []
+
+[dependencies]
+rgaa-analysis = { path = "../rgaa-analysis", default-features = false }
+rgaa-research = { path = "../rgaa-research" }
+rgaa-opportunites = { path = "../rgaa-opportunites" }
+rgaa-audit-lisibilite-ia = { path = "../rgaa-audit-lisibilite-ia" }
+rgaa-audit-contenu = { path = "../rgaa-audit-contenu" }
+rgaa-core = { path = "../rgaa-core" }
+rgaa-collecteur-domaine = { path = "../rgaa-collecteur-domaine" }
+rgaa-leviers = { path = "../rgaa-leviers" }
+schemars = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"

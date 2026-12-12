@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use scraper::node::Node;
 use scraper::{Html, Selector};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -105,7 +106,20 @@ fn first_text(document: &Html, selector: &str) -> Option<String> {
 }
 
 fn descendant_text(element: &scraper::ElementRef<'_>) -> String {
-    element.text().collect::<Vec<_>>().join(" ")
+    element
+        .descendants()
+        .filter_map(|node| match node.value() {
+            Node::Text(text)
+                if !node.ancestors().any(|ancestor| {
+                    matches!(ancestor.value(), Node::Element(element) if matches!(element.name(), "script" | "style" | "noscript" | "template"))
+                }) =>
+            {
+                Some(text.text.as_ref())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn normalize_text(value: &str) -> String {
@@ -285,6 +299,14 @@ mod tests {
             }]
         );
         assert_eq!(page.main_text.as_deref(), Some("Titre un deux"));
+    }
+
+    #[test]
+    fn exclut_les_sous_arbres_non_visibles_du_contenu_brut() {
+        let page = extract_page_content(
+            "<main><p>contenu réel</p><script>faux contenu</script><style>faux style</style><noscript>faux noscript</noscript><template>faux modèle</template></main>",
+        );
+        assert_eq!(page.main_text.as_deref(), Some("contenu réel"));
     }
 
     #[test]

@@ -1875,19 +1875,10 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                                 url::Url::parse(&sitemap_url).ok()?.join(location).ok()
                             })
                             .map(|url| url.to_string());
-                        let mut bytes = Vec::new();
                         let mut response = response;
-                        let mut complete = true;
-                        if response.status().is_success() {
-                            while let Ok(Some(chunk)) = response.chunk().await {
-                                let remaining = 2 * 1024 * 1024usize - bytes.len();
-                                bytes.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
-                                if chunk.len() > remaining {
-                                    complete = false;
-                                    break;
-                                }
-                            }
-                        }
+                        let should_read = response.status().is_success();
+                        let (bytes, mut complete, read_error) =
+                            read_sitemap_body(&mut response, should_read).await;
                         let mut links = Vec::new();
                         if status == 200 {
                             let mut reader = quick_xml::Reader::from_reader(bytes.as_slice());
@@ -1916,7 +1907,7 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                             subject_url: sitemap_url.clone(),
                             source: "sitemap.xml".into(),
                             state: if status == 200 && complete { "observed" } else { "needs_review" }.into(),
-                            detail: serde_json::json!({ "start_url": sitemap_url, "final_url": if (200..300).contains(&status) { Some(sitemap_url.clone()) } else { redirect_target.clone() }, "http_status": status, "redirect_chain": redirect_target.into_iter().collect::<Vec<_>>(), "candidate_count": links.len(), "complete": complete && status == 200 }),
+                            detail: serde_json::json!({ "start_url": sitemap_url, "final_url": if (200..300).contains(&status) { Some(sitemap_url.clone()) } else { redirect_target.clone() }, "http_status": status, "redirect_chain": redirect_target.into_iter().collect::<Vec<_>>(), "candidate_count": links.len(), "complete": complete && status == 200, "read_error": read_error }),
                             observed_at: observed_at.clone(), complete: complete && status == 200,
                             evidence_sha256: None,
                         });
@@ -2026,6 +2017,36 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
         }
     }
     observations
+}
+
+async fn read_sitemap_body(
+    response: &mut reqwest::Response,
+    should_read: bool,
+) -> (Vec<u8>, bool, Option<String>) {
+    let mut bytes = Vec::new();
+    let mut complete = true;
+    let mut read_error = None;
+    if should_read {
+        loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) => {
+                    let remaining = 2 * 1024 * 1024usize - bytes.len();
+                    bytes.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+                    if chunk.len() > remaining {
+                        complete = false;
+                        break;
+                    }
+                }
+                Ok(None) => break,
+                Err(error) => {
+                    complete = false;
+                    read_error = Some(error.to_string());
+                    break;
+                }
+            }
+        }
+    }
+    (bytes, complete, read_error)
 }
 
 fn spider_status_observation(page: &rgaa_spider::PageSummary) -> DomainObservation {
@@ -2890,6 +2911,44 @@ fn select_holo_candidates(
 #[cfg(test)]
 mod routing_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn sitemap_body_read_error_is_incomplete() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind test listener");
+        let address = listener.local_addr().expect("listener address");
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept request");
+            let mut request = [0; 1024];
+            let _ = socket.read(&mut request).await;
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n<urlset><url><loc>https://example.test/</loc></url></urlset>",
+                )
+                .await
+                .expect("write truncated response");
+        });
+
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("build test client");
+        let mut response = client
+            .get(format!("http://{address}/sitemap.xml"))
+            .send()
+            .await
+            .expect("receive response headers");
+        let (body, complete, read_error) = read_sitemap_body(&mut response, true).await;
+
+        assert!(!body.is_empty());
+        assert!(!complete);
+        assert!(read_error.is_some());
+        server.await.expect("finish test server");
+    }
 
     /// `RGAA_LLM_COVERAGE=exhaustive`: every criterion of the scope reaches the
     /// model, including those an engine already settled — the estimate is a

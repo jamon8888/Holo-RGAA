@@ -266,3 +266,66 @@ fn collect_types(value: &Value, output: &mut Vec<String>, seen: &mut HashSet<Str
         _ => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extrait_et_normalise_le_html_brut() {
+        let page = extract_page_content(
+            "<title> Cafe&#x301;  &amp; thé </title><main><h1> Titre </h1><p>un   deux</p></main>",
+        );
+        assert_eq!(page.title.as_deref(), Some("Café & thé"));
+        assert_eq!(
+            page.headings,
+            [Heading {
+                level: 1,
+                text: "Titre".into()
+            }]
+        );
+        assert_eq!(page.main_text.as_deref(), Some("Titre un deux"));
+    }
+
+    #[test]
+    fn compare_champs_brut_rendu_et_capture_incomplete() {
+        let raw = PageContent {
+            title: Some("Même".into()),
+            headings: vec![],
+            main_text: Some("Brut".into()),
+        };
+        let rendered = PageContent {
+            title: Some("Même".into()),
+            headings: vec![Heading {
+                level: 1,
+                text: "JS".into(),
+            }],
+            main_text: Some("Rendu".into()),
+        };
+        let comparison = compare_page_content(Some(raw), true, Some(rendered));
+        assert_eq!(comparison.fields[0].state, HtmlFieldState::Identique);
+        assert_eq!(comparison.fields[1].state, HtmlFieldState::RenduSeulement);
+        assert_eq!(comparison.fields[2].state, HtmlFieldState::Different);
+        assert!(comparison.needs_review && comparison.raw_truncated);
+
+        let missing = compare_page_content(None, false, None);
+        assert!(missing.needs_review);
+        assert!(missing
+            .fields
+            .iter()
+            .all(|field| field.state == HtmlFieldState::AbsentDesDeux));
+    }
+
+    #[test]
+    fn parse_json_ld_recursif_et_conserve_erreurs_par_bloc() {
+        let summary = extract_json_ld_bodies(&[
+            r#"{"@graph":[{"@type":"Organization"},{"@type":["WebSite","Organization"]}]}"#.into(),
+            "{malformed".into(),
+        ]);
+        assert_eq!(summary.valid_blocks, 1);
+        assert_eq!(summary.types, ["Organization", "WebSite"]);
+        assert!(summary.blocks[0].valid);
+        assert!(!summary.blocks[1].valid);
+        assert!(summary.blocks[1].parse_error.is_some());
+    }
+}

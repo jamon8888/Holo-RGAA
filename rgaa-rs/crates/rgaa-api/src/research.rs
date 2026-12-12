@@ -8,7 +8,8 @@
 //! `rgaa-research::EtatPlan`.
 
 use axum::{
-    extract::{Extension, Path, Query, State},
+    body::Bytes,
+    extract::{DefaultBodyLimit, Extension, Path, Query, State},
     http::StatusCode,
     routing::{get, post},
     Json, Router,
@@ -17,6 +18,71 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{routes::AuthContext, AppState};
+
+const MAX_GSC_IMPORT_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Debug, Serialize)]
+pub struct ImportGscResponse {
+    pub source: rgaa_research::SourceGsc,
+    pub empreinte_sha256: String,
+    pub nombre_lignes: usize,
+    pub complet: bool,
+    /// Lignes sérialisées sans la requête brute; seul son hash est exposé.
+    pub lignes: Vec<rgaa_research::LigneGsc>,
+    /// Absent pour un export tronqué: aucune conclusion partielle n'est publiée.
+    pub constats: Option<Vec<ConstatGscResponse>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ConstatGscResponse {
+    pub controle_rgaa: Option<String>,
+    pub mecanisme: Option<String>,
+    pub actif: String,
+    pub empreinte_preuve: String,
+}
+
+/// Importe un JSON GSC versionné sans conserver son contenu ni ses requêtes.
+pub async fn import_gsc(
+    Extension(_auth): Extension<AuthContext>,
+    body: Bytes,
+) -> Result<Json<ImportGscResponse>, (StatusCode, String)> {
+    let export = rgaa_research::importer_json(&body).map_err(|_| {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "export Search Console invalide".into(),
+        )
+    })?;
+    Ok(Json(import_gsc_response(export)))
+}
+
+fn import_gsc_response(export: rgaa_research::ExportGsc) -> ImportGscResponse {
+    let source = export.source();
+    let empreinte_sha256 = export.empreinte_sha256().to_owned();
+    let nombre_lignes = export.nombre_lignes();
+    let complet = export.complet();
+    let constats = export
+        .constats(&rgaa_research::Seuils::default())
+        .map(|constats| {
+            constats
+                .into_iter()
+                .map(|constat| ConstatGscResponse {
+                    controle_rgaa: constat.controle_rgaa,
+                    mecanisme: constat.mecanisme,
+                    actif: constat.actif,
+                    empreinte_preuve: constat.empreinte_preuve,
+                })
+                .collect()
+        });
+    let lignes = export.into_lignes();
+    ImportGscResponse {
+        source,
+        empreinte_sha256,
+        nombre_lignes,
+        complet,
+        lignes,
+        constats,
+    }
+}
 
 /// Colonnes lues, alignées sur `016_research.sql` : `requetes` est exposée
 /// sous `requetes_ciblees` et `estimation_cout` (NUMERIC) en `float8`, que
@@ -266,11 +332,16 @@ pub fn research_router() -> Router<AppState> {
     Router::new()
         .route("/v1/research/plans", post(create_plan).get(list_plans))
         .route("/v1/research/plans/:id", get(get_plan))
+        .route(
+            "/v1/research/search-console/import",
+            post(import_gsc).layer(DefaultBodyLimit::max(MAX_GSC_IMPORT_BYTES)),
+        )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::Digest;
 
     fn demande() -> CreateResearchPlan {
         CreateResearchPlan {
@@ -368,5 +439,58 @@ mod tests {
             );
         }
         assert!(colonnes!().contains("estimation_cout::float8"));
+    }
+
+    fn export_gsc_json(tronque: bool) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({
+            "version": 1,
+            "dimensions": ["query"],
+            "rapport": {
+                "lignes": [{
+                    "cles": ["requete privee"],
+                    "clicks": 0.0,
+                    "impressions": 120.0,
+                    "ctr": 0.0,
+                    "position": 2.0
+                }],
+                "preuve_sha256": "source-fingerprint",
+                "nombre_lignes": 1,
+                "nombre_appels": 1,
+                "tronque": tronque
+            }
+        }))
+        .expect("fixture JSON sérialisable")
+    }
+
+    #[test]
+    fn import_gsc_response_pseudonymise_et_hash_le_fichier() {
+        let bytes = export_gsc_json(false);
+        let export = rgaa_research::importer_json(&bytes).expect("export valide");
+        let response = serde_json::to_value(import_gsc_response(export)).expect("réponse JSON");
+        let serialized = response.to_string();
+
+        assert!(!serialized.contains("requete privee"));
+        assert_eq!(
+            response["empreinte_sha256"],
+            format!("{:x}", sha2::Sha256::digest(&bytes))
+        );
+        assert_eq!(
+            response["lignes"][0]["requete_sha256"]
+                .as_str()
+                .unwrap()
+                .len(),
+            64
+        );
+        assert_eq!(response["complet"], true);
+        assert!(response["constats"].is_array());
+    }
+
+    #[test]
+    fn import_gsc_tronque_ne_publie_aucun_constat() {
+        let export = rgaa_research::importer_json(&export_gsc_json(true)).expect("export valide");
+        let response = serde_json::to_value(import_gsc_response(export)).expect("réponse JSON");
+
+        assert_eq!(response["complet"], false);
+        assert!(response["constats"].is_null());
     }
 }

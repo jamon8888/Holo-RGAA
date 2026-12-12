@@ -14,6 +14,7 @@ dotenvy = { workspace = true }
 rgaa-core = { path = "../rgaa-core" }
 rgaa-catalogue = { path = "../rgaa-catalogue" }
 rgaa-opportunites = { path = "../rgaa-opportunites" }
+rgaa-research = { path = "../rgaa-research" }
 rgaa-collecteur-domaine = { path = "../rgaa-collecteur-domaine" }
 indexmap = { workspace = true }
 # `reqwest-egress` est un alias de `reqwest` 0.13 (voir lockfile) : version alignée sur celle

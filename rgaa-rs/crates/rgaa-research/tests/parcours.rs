@@ -4,43 +4,36 @@
 
 use chrono::NaiveDate;
 use rgaa_brief::{assemble, Compte, Passage};
-use rgaa_research::{clusteriser, detecter, LigneGsc, Observation, ReglesClustering, Seuils};
+use rgaa_research::{ExportGsc, ReglesClustering, Seuils};
 use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet};
 
-fn export_gsc() -> Vec<LigneGsc> {
-    serde_json::from_value(json!([
-        {"requete": "calculateur audio", "page": "/calculateur", "impressions": 4200, "position": 7.2, "preuve_sha256": "aaaa"},
-        {"requete": "duree ecoute livre", "page": "/calculateur", "impressions": 1800, "position": 11.0, "preuve_sha256": "aaaa"},
-        {"requete": "vitesse narration", "page": "/vitesse", "impressions": 900, "position": 10.5, "preuve_sha256": "aaaa"},
-        {"requete": "vitesse narration", "page": "/guide-vitesse", "impressions": 400, "position": 12.0, "preuve_sha256": "aaaa"},
-        {"requete": "livre audio gratuit", "page": null, "impressions": 1500, "position": 24.0, "preuve_sha256": "aaaa"}
-    ]))
-    .unwrap()
-}
-
-fn observations(lignes: &[LigneGsc]) -> Vec<Observation> {
-    let mut par_requete: BTreeMap<String, Observation> = BTreeMap::new();
-    for ligne in lignes {
-        let entre = par_requete
-            .entry(ligne.requete.clone())
-            .or_insert_with(|| Observation {
-                requete: ligne.requete.clone(),
-                pages: BTreeSet::new(),
-                impressions: 0,
-            });
-        if let Some(page) = ligne.page.as_deref().filter(|p| !p.is_empty()) {
-            entre.pages.insert(page.into());
+fn export_gsc() -> ExportGsc {
+    let bytes = serde_json::to_vec(&json!({
+        "version": 1,
+        "dimensions": ["query", "page"],
+        "rapport": {
+            "lignes": [
+                {"cles": ["calculateur audio", "/calculateur"], "clicks": 0.0, "impressions": 4200.0, "ctr": 0.0, "position": 7.2},
+                {"cles": ["duree ecoute livre", "/calculateur"], "clicks": 0.0, "impressions": 1800.0, "ctr": 0.0, "position": 11.0},
+                {"cles": ["vitesse narration", "/vitesse"], "clicks": 0.0, "impressions": 900.0, "ctr": 0.0, "position": 10.5},
+                {"cles": ["vitesse narration", "/guide-vitesse"], "clicks": 0.0, "impressions": 400.0, "ctr": 0.0, "position": 12.0},
+                {"cles": ["livre audio gratuit", ""], "clicks": 0.0, "impressions": 1500.0, "ctr": 0.0, "position": 24.0}
+            ],
+            "preuve_sha256": "aaaa",
+            "nombre_lignes": 5,
+            "nombre_appels": 1,
+            "tronque": false
         }
-        entre.impressions = entre.impressions.max(ligne.impressions);
-    }
-    par_requete.into_values().collect()
+    })).unwrap();
+    rgaa_research::importer_json(&bytes).unwrap()
 }
 
-fn passage(lignes: &[LigneGsc]) -> Passage {
+fn passage(export: &ExportGsc) -> Passage {
     Passage {
         date: NaiveDate::from_ymd_opt(2026, 12, 9).unwrap(),
-        constats: detecter(lignes, &Seuils::default())
+        constats: export
+            .constats(&Seuils::default())
+            .unwrap()
             .iter()
             .map(|constat| rgaa_brief::Constat {
                 actif: constat.actif.clone(),
@@ -63,8 +56,8 @@ fn compte() -> Compte {
 
 #[test]
 fn parcours_rejouable_sans_reseau_et_sans_prix() {
-    let lignes = export_gsc();
-    let clusters = clusteriser(&observations(&lignes), &ReglesClustering::default());
+    let export = export_gsc();
+    let clusters = export.clusters(&ReglesClustering::default()).unwrap();
     assert_eq!(clusters.len(), 3);
     assert!(clusters
         .iter()
@@ -73,8 +66,10 @@ fn parcours_rejouable_sans_reseau_et_sans_prix() {
         .iter()
         .any(|c| c.cible == rgaa_research::Cible::NouvellePage));
 
-    let constats = detecter(&lignes, &Seuils::default());
-    assert!(constats.iter().all(|c| c.empreinte_preuve == "sha256:aaaa"));
+    let constats = export.constats(&Seuils::default()).unwrap();
+    assert!(constats
+        .iter()
+        .all(|c| c.empreinte_preuve == format!("sha256:{}", export.empreinte_sha256())));
     assert!(constats.iter().all(|c| c.impact_relecteur.is_none()));
 
     // #751 : le croisement avec l'auditeur de contenu (PR #742) ajoute ses
@@ -102,19 +97,20 @@ fn parcours_rejouable_sans_reseau_et_sans_prix() {
         .any(|c| c.mecanisme.as_deref() == Some(rgaa_research::MECANISME_DOUBLONS)));
 
     let maintenant = NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
-    let brief = assemble(&compte(), &passage(&lignes), None, &[], maintenant);
+    let brief = assemble(&compte(), &passage(&export), None, &[], maintenant);
     let rendu = brief.to_markdown();
-    assert!(rendu.contains("sha256:aaaa"));
+    assert!(rendu.contains(&format!("sha256:{}", export.empreinte_sha256())));
+    assert!(!rendu.contains("calculateur audio"));
     assert!(rendu.contains("seo:"));
 
     // Deux passages identiques produisent exactement le même livrable.
     assert_eq!(
         clusters,
-        clusteriser(&observations(&lignes), &ReglesClustering::default())
+        export.clusters(&ReglesClustering::default()).unwrap()
     );
-    assert_eq!(constats, detecter(&lignes, &Seuils::default()));
+    assert_eq!(constats, export.constats(&Seuils::default()).unwrap());
     assert_eq!(
         rendu,
-        assemble(&compte(), &passage(&lignes), None, &[], maintenant).to_markdown()
+        assemble(&compte(), &passage(&export), None, &[], maintenant).to_markdown()
     );
 }

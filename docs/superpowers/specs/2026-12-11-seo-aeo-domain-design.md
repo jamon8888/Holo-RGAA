@@ -2,7 +2,7 @@
 
 ## Statut
 
-Spécification prête pour exécution; la carte Wayfinder a fermé le périmètre et l'ordre des tranches. Les fonctions décrites ne sont pas encore livrées: #835, #836 et #837 restent ouvertes sous le parent #626.
+La PR #839 porte l'implémentation #835–#837 mais reste non fusionnée. Le travail local #827 ajoute l'import JSON via l'API de recherche (8 Mio max, authentifié/licencié) et l'adaptateur du rapport OAuth existant; il reste à raccorder les preuves SEO/robots complètes pour confirmer les gaps. Rien n'est déclaré livré sur `master`.
 
 ## Overview
 
@@ -95,6 +95,11 @@ Lire uniquement `<origine>/llms.txt` via le collecteur HTTP public, avec redirec
 - [ ] Fixtures JSON-LD couvrent objet racine, tableau, `@graph` imbriqué, plusieurs blocs, JSON valide sans `@type` et JSON malformé; types dédupliqués dans l'ordre de première apparition, avec erreurs associées à l'index du bloc.
 - [ ] Fixtures `llms.txt` couvrent 200, absent, redirection sûre, erreur réseau, corps décodé de exactement 262 144 octets et corps d'au moins 262 145 octets. Le flux compte les octets après décodage HTTP, rapporte la taille exacte sous le cap, ou une borne basse `decoded_size_bytes_at_least=262145` avec `retained_bytes=262144` et le hash du préfixe au-dessus, puis signale `needs_review` sans suivre les liens.
 - [ ] Toute URL externe réutilise les garde-fous d'egress; aucune fixture n'accède au réseau public.
+- [ ] L'import JSON Search Console versionné vérifie la structure, calcule l'empreinte SHA-256 exacte du fichier et pseudonymise les requêtes avant toute sortie sérialisée.
+- [ ] `POST /v1/research/search-console/import` applique les contrôles recherche existants, limite le corps à 8 Mio, retourne uniquement des requêtes hachées et refuse le format invalide sans exposer les données d'entrée.
+- [ ] Les constats et clusters d'un export complet gardent les mêmes résultats entre OAuth et import JSON; l'analyse sémantique peut utiliser les requêtes en mémoire, mais les rapports ne contiennent que leurs empreintes.
+- [ ] Un export tronqué ou invalide ne produit aucun constat confirmé; il reste incomplet/à revue.
+- [ ] #827 ne confirme un gap qu'avec preuve GSC complète, état SEO de la page candidate et autorisation du robot cible; les preuves absentes ou ambiguës restent à revue.
 - [ ] La sortie ne contient ni score AEO ni classement d'assistants et explique les constats par des preuves traçables.
 
 ## Implementation order
@@ -102,14 +107,14 @@ Lire uniquement `<origine>/llms.txt` via le collecteur HTTP public, avec redirec
 1. Intégrer robots IA, vérificateur sitemap et observations de statut/redirection dans le domaine `seo` ([#835](https://github.com/hacienda-1/Holo-RGAA/issues/835), sous le parent #626).
 2. Ajouter le diff HTML brut/rendu et l'extraction JSON-LD ([#836](https://github.com/hacienda-1/Holo-RGAA/issues/836)).
 3. Ajouter la lecture bornée et read-only de `llms.txt` ([#837](https://github.com/hacienda-1/Holo-RGAA/issues/837)).
-4. Relier le domaine SEO à #827 seulement après disponibilité des preuves requises **et** de l'export GSC haché attendu par #827. Les observations AEO seules ne débloquent pas #827.
+4. Intégrer #827 aux preuves du domaine SEO, en réutilisant l'OAuth Search Console existant et l'import JSON hors ligne; un gap n'est confirmé qu'après vérification de la page candidate et de l'accès du robot. Les preuves absentes/incomplètes restent à revue.
 
 ## Out of scope
 
 - Le score de visibilité IA exclu par le PRD.
-- Les recommandations GSC, l'export GSC haché, et les règles d'opportunité de #827; cet export reste une dépendance distincte de la disponibilité du domaine SEO.
+- Générer ou modifier `llms.txt`, valider sémantiquement Schema.org, ou contourner `robots.txt`.
 
 ## Alignement distant vérifié
 
-Le corps de #626 a été réaligné le 2026-12-12 sur la comparaison exacte, champ par champ, sans seuil agrégé; la modification a été appliquée via `gh` après le 403 de l'intégration GitHub. Les issues #836 et #837 ont aussi été mises à jour avec les règles détaillées HTML/JSON-LD et le cap de 256 KiB décodés. Les trois issues d'exécution restent ouvertes et leurs critères ne sont pas livrés; les changements locaux ou du worktree SERP ne sont pas comptés comme livrés.
+Le corps de #626 a été réaligné le 2026-12-12 sur la comparaison exacte, champ par champ, sans seuil agrégé. Les issues #836 et #837 portent les règles HTML/JSON-LD et le cap `llms.txt`. PR #839 à `b2e7e7a1` contient #835–#837; les contrôles CI sont verts et aucun fil de revue GitHub n'est ouvert, mais la PR n'est pas fusionnée. #827 et l'import JSON hors ligne sont encore en cours.
 - L'évaluation de conformité réglementaire d'une page par un modèle de langage.

@@ -10,12 +10,12 @@ Un domaine `seo` intégrable au cycle d'audit qui expose des preuves techniques 
 ## Notes
 
 - Domaine: famille Visibilité, exigence F-VISD-4. Le terme AEO désigne ici la lisibilité mesurable d'un site pour les moteurs de réponse, pas sa position dans leurs réponses.
-- Snapshot applicatif audité: `master` @ `430801a93355c2ea9277cd544462526d5504c592`; le `master` actuel @ `e59a6c7b` n'ajoute que la correction du script smoke MCP (#838). Les changements de l'API/pipeline propagent `compte_id` pour DC-12 (#785), et le spider retrouve son helper de couverture d'inventaire (#785); ils n'intègrent toujours pas robots IA, sitemap ou observations SEO au cycle. Les règles/collectes `robots.txt` sont livrées (#746), mais ne sont pas appelées par le pipeline de production; le helper sitemap est testé, mais sans appelant de production. Le journal réseau Obscura est livré (#616), mais n'est pas encore intégré aux résultats d'audit; les identifiants qualifiés tranche 1 sont livrés (#615).
-- Briques existantes à réutiliser: `rgaa-audit-lisibilite-ia`, `rgaa-collecteur-domaine`, `rgaa-spider`, et le helper de liens du sitemap dans `rgaa-orchestrator/src/sitemap_links.rs`; leur branchement au cycle reste à faire.
-- Backlog: #626 reste l'issue parent ouverte. #827 est une tranche de recherche aval et attend les preuves du domaine SEO **et** la disponibilité séparée de l'export GSC haché; ses autres dépendances (#746 et #742) sont fusionnées. Les observations AEO seules ne débloquent pas #827.
+- Snapshot `master` vérifié: `e59a6c7b` (#838); il n'inclut pas encore la tranche SEO/AEO. PR #839 branche robots IA, sitemap, HTML brut/rendu, JSON-LD et `llms.txt` au résultat d'audit, mais reste non fusionnée. Le travail local de #827 ajoute l'import JSON Search Console authentifié; l'adaptateur réutilise le rapport du connecteur OAuth.
+- Briques utilisées: `rgaa-audit-lisibilite-ia`, `rgaa-collecteur-domaine`, `rgaa-spider` et le helper sitemap de `rgaa-orchestrator/src/sitemap_links.rs`; PR #839 les branche au cycle d'audit. L'import GSC est exposé par `POST /v1/research/search-console/import`, avec les mêmes contrôles d'accès de recherche et une limite de corps.
+- Backlog: #626 reste l'issue parent ouverte. #827 consomme les observations SEO **et** l'export GSC haché. L'import et le pseudonymat des requêtes sont implémentés localement; la confirmation d'un gap reste conditionnée aux preuves complètes de page, statut et robot autorisé. Les autres dépendances (#746 et #742) sont fusionnées.
 - Vérification GitHub du 2026-12-12 : #626, #827 et #835–#837 sont ouvertes; les cases d'acceptation de #835–#837 restent décochées. Le corps de #626 a été aligné le 2026-12-12 sur la comparaison exacte champ par champ sans seuil agrégé. La mise à jour a réussi via `gh` après le refus 403 de l'intégration GitHub. Les issues #836 et #837 ont également reçu les contrats détaillés de leur spec locale.
 - État revérifié dans Orca le 2026-12-12: le worktree `SERP` est toujours sur `jamon8888/SERP` à `df50ba0a9fceef3efd8c91466f10e394328eef60`, avec des modifications locales non commitées dans Core, API/recherche, stockages, connecteurs, opportunités, rapport et plugins; trois crates non suivis sont présents (`rgaa-analysis-research`, `rgaa-benchmark`, `rgaa-skill-evaluator`). L'agent OpenCode de revue PRD est encore actif. Aucun de ces changements n'est compté comme livré sur `master` ni comme livraison AEO.
-- #626 reste ouverte; #835, #836 et #837 restent ouvertes avec leurs cases d'acceptation décochées; #827 reste aval et attend les preuves du domaine SEO ainsi que l'export GSC. Aucune de ces tranches n'est déclarée livrée. La carte distingue le code de `master` du travail local non fusionné.
+- #626 reste ouverte; #835–#837 sont dans PR #839, non fusionnée. #827 est en cours localement: import JSON et adaptateur de rapport OAuth ajoutés, mais la tranche n'est pas déclarée livrée tant que la confirmation et le raccordement des preuves SEO/robots ne sont pas achevés. La carte distingue `master`, la PR et le travail local.
 
 ### Décisions de cadrage
 
@@ -42,14 +42,14 @@ Un domaine `seo` intégrable au cycle d'audit qui expose des preuves techniques 
 | 1 | Intégrer robots IA, vérification sitemap et statuts/redirections dans le domaine `seo` | #626 (parent), [#835](https://github.com/hacienda-1/Holo-RGAA/issues/835) | Réutilise #746 et `sitemap_links`; débloque l'intégration aval de #827 |
 | 2 | Comparer HTML brut/rendu et exposer les données structurées utiles | [#836](https://github.com/hacienda-1/Holo-RGAA/issues/836) | Réutilise le HTML borné du spider et les observations Obscura; verdicts déterministes |
 | 3 | Lire `llms.txt` avec limites et preuve | [#837](https://github.com/hacienda-1/Holo-RGAA/issues/837) | Collecte lecture seule indépendante; raccord au résultat commun après #835 |
-| 4 | Croiser les résultats SEO aux gaps Search Console | #827 existante | Après les preuves #835 et la disponibilité distincte de l'export GSC haché; #746 et #742 sont livrées |
+| 4 | Importer les preuves Search Console et croiser les gaps avec l’état SEO/robots | #827 | L'API locale importe le JSON haché et l'adaptateur accepte le rapport OAuth; après #835, confirmer seulement avec des preuves SEO/robots complètes, sinon needs_review |
 
-## Map status: LOCAL SCOPE CLOSED — périmètre, ordre et exclusions sont décidés dans la carte et la spec. GITHUB CONTRACT ALIGNMENT CLOSED — le corps de #626 est synchronisé avec le contrat local depuis le 2026-12-12. DELIVERY OPEN — #626 suit le parent fonctionnel; #835–#837 suivent les tranches d'implémentation et restent ouvertes.
+## Map status: LOCAL SCOPE CLOSED — périmètre, ordre et exclusions sont décidés dans la carte et la spec. GITHUB CONTRACT ALIGNMENT CLOSED — #626 et #827 suivent le contrat produit. DELIVERY IN PROGRESS — PR #839 contient #835–#837, sans fusion; import GSC et adaptateur OAuth sont en cours localement sous #827, dont la confirmation des gaps via preuves SEO/robots reste à achever.
 
 ## Out of scope
 
 - Score AEO/GEO, visibilité prédite, positions ou citations dans les réponses d'un assistant.
 - Génération ou modification automatique de `llms.txt`.
-- Authentification/connexion Search Console et analyse de requêtes GSC (issue #827).
+- Aucune donnée GSC ni aucun constat qui dépend d’une exportation incomplète ou non vérifiée; #827 est dans le périmètre et consomme les preuves OAuth ou JSON hachées.
 - Validation sémantique complète de Schema.org ou éligibilité aux résultats enrichis.
 - Crawl multi-domaines illimité ou contournement de `robots.txt`.

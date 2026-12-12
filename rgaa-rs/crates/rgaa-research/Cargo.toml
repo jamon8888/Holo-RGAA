@@ -8,12 +8,14 @@ rust-version.workspace = true
 
 [dependencies]
 rgaa-audit-contenu = { path = "../rgaa-audit-contenu" }
+rgaa-connecteurs = { path = "../rgaa-connecteurs" }
 rgaa-opportunites = { path = "../rgaa-opportunites" }
 schemars = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
 thiserror = { workspace = true }
 
 [dev-dependencies]
 rgaa-brief = { path = "../rgaa-brief" }
 chrono = { workspace = true }
-serde_json = { workspace = true }

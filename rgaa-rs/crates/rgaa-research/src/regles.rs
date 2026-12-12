@@ -6,7 +6,9 @@
 
 use rgaa_opportunites::{Constat, OrigineConstat};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 pub const MECANISME_STRIKING: &str = "seo:striking-distance";
 pub const MECANISME_CANNIBALISATION: &str = "seo:cannibalisation";
@@ -30,10 +32,12 @@ impl Default for Seuils {
     }
 }
 
-/// Une ligne d'export Search Console, déjà hachée par le connecteur.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Ligne normalisée : la requête est pseudonymisée avant de quitter l'importeur.
+#[derive(Clone, PartialEq, Serialize)]
 pub struct LigneGsc {
-    pub requete: String,
+    #[serde(skip_serializing)]
+    pub(crate) requete: String,
+    pub(crate) requete_sha256: String,
     /// `None` ou chaîne vide : la requête n'a pas de page sur le site.
     pub page: Option<String>,
     pub impressions: u64,
@@ -42,7 +46,49 @@ pub struct LigneGsc {
     pub preuve_sha256: String,
 }
 
-fn constat(mecanisme: &str, actif: &str, preuve: &str) -> Constat {
+impl fmt::Debug for LigneGsc {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("LigneGsc")
+            .field("requete_sha256", &self.requete_sha256)
+            .field("page", &self.page)
+            .field("impressions", &self.impressions)
+            .field("position", &self.position)
+            .field("preuve_sha256", &self.preuve_sha256)
+            .finish()
+    }
+}
+
+impl LigneGsc {
+    pub fn requete_sha256(&self) -> &str {
+        &self.requete_sha256
+    }
+}
+
+impl LigneGsc {
+    pub(crate) fn new(
+        requete: &str,
+        page: Option<String>,
+        impressions: u64,
+        position: f64,
+        preuve_sha256: &str,
+    ) -> Self {
+        Self {
+            requete: requete.to_owned(),
+            requete_sha256: empreinte_requete(requete),
+            page,
+            impressions,
+            position,
+            preuve_sha256: preuve_sha256.to_owned(),
+        }
+    }
+}
+
+pub(crate) fn empreinte_requete(requete: &str) -> String {
+    format!("{:x}", Sha256::digest(requete.as_bytes()))
+}
+
+pub(crate) fn constat(mecanisme: &str, actif: &str, preuve: &str) -> Constat {
     Constat {
         controle_rgaa: None,
         mecanisme: Some(mecanisme.into()),
@@ -54,7 +100,7 @@ fn constat(mecanisme: &str, actif: &str, preuve: &str) -> Constat {
     }
 }
 
-/// Détecte les trois familles de constats prouvés. Sortie triée et dédupliquée.
+/// Détecte les constats GSC indépendants d'une vérification de page candidate.
 #[must_use]
 pub fn detecter(lignes: &[LigneGsc], seuils: &Seuils) -> Vec<Constat> {
     let mut vus: BTreeSet<(String, String, String)> = BTreeSet::new();
@@ -73,7 +119,7 @@ pub fn detecter(lignes: &[LigneGsc], seuils: &Seuils) -> Vec<Constat> {
         }
         if let Some(page) = ligne.page.as_deref().filter(|p| !p.is_empty()) {
             par_requete
-                .entry(ligne.requete.as_str())
+                .entry(ligne.requete_sha256.as_str())
                 .or_default()
                 .insert(page);
             let dans_la_cible = ligne.position >= f64::from(seuils.position_min)
@@ -81,9 +127,6 @@ pub fn detecter(lignes: &[LigneGsc], seuils: &Seuils) -> Vec<Constat> {
             if dans_la_cible {
                 ajouter(MECANISME_STRIKING, page, &ligne.preuve_sha256);
             }
-        } else {
-            // Gap de couverture : impressions prouvées, aucune page du site.
-            ajouter(MECANISME_GAP, &ligne.requete, &ligne.preuve_sha256);
         }
     }
 
@@ -92,9 +135,13 @@ pub fn detecter(lignes: &[LigneGsc], seuils: &Seuils) -> Vec<Constat> {
             // Une seule constat par requête : la consolidation est une action.
             let preuve = lignes
                 .iter()
-                .find(|ligne| ligne.requete == requete)
+                .find(|ligne| ligne.requete_sha256 == requete)
                 .map_or("", |ligne| ligne.preuve_sha256.as_str());
-            ajouter(MECANISME_CANNIBALISATION, requete, preuve);
+            ajouter(
+                MECANISME_CANNIBALISATION,
+                &format!("sha256:{requete}"),
+                preuve,
+            );
         }
     }
 
@@ -164,13 +211,13 @@ mod tests {
     use super::*;
 
     fn ligne(requete: &str, page: Option<&str>, impressions: u64, position: f64) -> LigneGsc {
-        LigneGsc {
-            requete: requete.into(),
-            page: page.map(str::to_string),
+        LigneGsc::new(
+            requete,
+            page.map(str::to_string),
             impressions,
             position,
-            preuve_sha256: "abc123".into(),
-        }
+            "abc123",
+        )
     }
 
     #[test]
@@ -187,7 +234,7 @@ mod tests {
 
     fn constats_detects(lignes: &[LigneGsc]) {
         let constats = detecter(lignes, &Seuils::default());
-        assert_eq!(constats.len(), 3);
+        assert_eq!(constats.len(), 2);
         assert!(constats
             .iter()
             .any(|c| c.mecanisme.as_deref() == Some(MECANISME_STRIKING)
@@ -195,11 +242,15 @@ mod tests {
                 && c.empreinte_preuve == "sha256:abc123"));
         assert!(constats.iter().any(
             |c| c.mecanisme.as_deref() == Some(MECANISME_CANNIBALISATION)
-                && c.actif == "cannibalisee"
+                && c.actif
+                    == format!(
+                        "sha256:{}",
+                        ligne("cannibalisee", None, 0, 0.0).requete_sha256
+                    )
         ));
-        assert!(constats
+        assert!(!constats
             .iter()
-            .any(|c| c.mecanisme.as_deref() == Some(MECANISME_GAP) && c.actif == "gap"));
+            .any(|c| c.mecanisme.as_deref() == Some(MECANISME_GAP)));
         assert!(!constats.iter().any(|c| c.actif == "/x"));
         assert_eq!(constats, detecter(lignes, &Seuils::default()));
     }

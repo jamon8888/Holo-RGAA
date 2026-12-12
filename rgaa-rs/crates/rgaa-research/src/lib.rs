@@ -8,11 +8,16 @@
 
 mod cluster;
 mod contenu;
+mod gsc;
 mod plan;
 mod regles;
 
 pub use cluster::{clusteriser, Cible, Cluster, Observation, ReglesClustering};
 pub use contenu::{constats_contenu, MECANISME_DOUBLONS, MECANISME_OBSOLESCENCE};
+pub use gsc::{
+    confirmer_gaps, depuis_rapport, importer_json, CandidatSeo, ErreurImportGsc, EtatPageCandidate,
+    ExportGsc, GapConfirme, SourceGsc,
+};
 pub use plan::{
     estimer, etat_apres_collecte, ComplétudeCollecte, ErreurTransition, Estimation, EtatPlan,
     PlanRecherche, PLAFOND_GSC_LIGNES,

@@ -295,6 +295,7 @@ mod tests {
             duration_ms: 12,
             audit_complete: false,
             audit_type: rgaa_core::AuditType::Complet,
+            domain_observations: Vec::new(),
         }
     }
 

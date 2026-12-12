@@ -156,5 +156,6 @@ fn sample_audit_result(audit_id: &str) -> AuditResult {
         duration_ms: 1000,
         audit_complete: false,
         audit_type: rgaa_core::AuditType::Complet,
+        domain_observations: Vec::new(),
     }
 }

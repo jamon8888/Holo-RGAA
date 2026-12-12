@@ -181,6 +181,7 @@ mod tests {
             audit_id: "audit-test".into(),
             navigateur_audit: None,
             audit_type: AuditType::Complet,
+            domain_observations: Vec::new(),
             url: "https://example.test".into(),
             pages,
             site_criteria: Vec::new(),

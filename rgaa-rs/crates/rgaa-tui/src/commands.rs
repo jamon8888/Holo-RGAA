@@ -1,6 +1,10 @@
 use std::path::PathBuf;
 
-pub async fn audit(url: Option<String>, output: Option<PathBuf>) -> anyhow::Result<()> {
+pub async fn audit(
+    url: Option<String>,
+    output: Option<PathBuf>,
+    domains: Vec<rgaa_core::AuditDomain>,
+) -> anyhow::Result<()> {
     // The installed `rgaa` binary lives in this crate, not in rgaa-cli, so the
     // CLI gate must be applied here too or the tier restriction is bypassed.
     let gate = rgaa_cli::license::gate_from_env();
@@ -22,6 +26,7 @@ pub async fn audit(url: Option<String>, output: Option<PathBuf>) -> anyhow::Resu
         respect_robots: true,
         sample_mode: false,
         audit_type: rgaa_core::AuditType::Complet,
+        domains,
     };
 
     let orchestrator = rgaa_orchestrator::pipeline::Orchestrator::new();

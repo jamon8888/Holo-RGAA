@@ -51,8 +51,9 @@ pub use review_decision::{BusinessImpact, ReviewDecision, ReviewSigningKey, Revi
 pub use test_plan::{CoverageLevel, TestRoute, TestRoutePlan};
 pub use types::{
     is_deterministic_source, is_site_level_criterion, pages_with_site_criteria,
-    reduce_test_outcomes, AuditResult, AutomatedVerdict, Classification, ConformityStatus,
-    CrawlConfig, CriterionResult, CriterionStatus, PageResult, ReviewEvent, TestOutcome,
-    VerdictBasis, Violation, ViolationTarget, SITE_LEVEL_CRITERIA, SITE_LEVEL_NOT_EVALUATED,
-    SITE_LEVEL_TOO_FEW_PAGES, TRANSVERSE_PAGE_URL, TRANSVERSE_REFERENCE_SOURCE,
+    reduce_test_outcomes, AuditDomain, AuditResult, AutomatedVerdict, Classification,
+    ConformityStatus, CrawlConfig, CriterionResult, CriterionStatus, DomainObservation,
+    DomainObservationState, PageResult, ReviewEvent, TestOutcome, VerdictBasis, Violation,
+    ViolationTarget, SITE_LEVEL_CRITERIA, SITE_LEVEL_NOT_EVALUATED, SITE_LEVEL_TOO_FEW_PAGES,
+    TRANSVERSE_PAGE_URL, TRANSVERSE_REFERENCE_SOURCE,
 };

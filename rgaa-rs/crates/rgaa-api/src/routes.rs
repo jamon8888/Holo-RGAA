@@ -20,6 +20,10 @@ pub const AUDIT_SCOPE: &str = "audit:write";
 pub const COMPTE_SCOPE: &str = "compte:write";
 pub const BOOTSTRAP_SECRET_ENV: &str = "RGAA_BOOTSTRAP_SECRET";
 
+fn default_domains() -> Vec<rgaa_core::AuditDomain> {
+    vec![rgaa_core::AuditDomain::A11y]
+}
+
 /// Identity carried from authentication to every handler.
 ///
 /// `org_id` is the tenant boundary: no handler may read or write a row whose
@@ -81,6 +85,8 @@ pub struct AuditRequest {
     /// Scope of the audit; absent means the full 106-criterion audit.
     #[serde(default)]
     pub audit_type: AuditType,
+    #[serde(default = "default_domains")]
+    pub domains: Vec<rgaa_core::AuditDomain>,
 }
 
 #[derive(Serialize)]
@@ -102,6 +108,7 @@ pub struct AuditResponse {
     pub passed: usize,
     pub failed: usize,
     pub na: usize,
+    pub domain_observations: Vec<rgaa_core::DomainObservation>,
 }
 
 impl From<AuditResult> for AuditResponse {
@@ -122,6 +129,7 @@ impl From<AuditResult> for AuditResponse {
             passed: result.passed,
             failed: result.failed,
             na: result.na,
+            domain_observations: result.domain_observations,
         }
     }
 }
@@ -144,6 +152,7 @@ pub async fn run_audit(
     validate_audit_url(&payload.url).await?;
     let config = CrawlConfig {
         audit_type: payload.audit_type,
+        domains: payload.domains,
         ..CrawlConfig::default()
     };
     let result = state
@@ -231,6 +240,7 @@ mod tests {
             duration_ms: 1000,
             audit_complete: false,
             audit_type: rgaa_core::AuditType::Complet,
+            domain_observations: Vec::new(),
         };
 
         let response = AuditResponse::from(result.clone());
@@ -267,6 +277,7 @@ mod tests {
             duration_ms: 1000,
             audit_complete: true,
             audit_type: rgaa_core::AuditType::Rapide,
+            domain_observations: Vec::new(),
         };
         let response = AuditResponse::from(result.clone());
         assert_eq!(

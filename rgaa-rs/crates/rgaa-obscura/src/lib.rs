@@ -3163,6 +3163,28 @@ impl ObscuraBridge {
   (() => {
     const title = document.title;
     const lang = document.documentElement.lang;
+    const normalizeAeo = value => (value || '').normalize('NFC').replace(/\s+/gu, ' ').trim();
+    const aeoMain = document.querySelector('main') || document.querySelector('article');
+    const aeoText = root => {
+      if (!root) return '';
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      const parts = [];
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        if (node.parentElement?.closest('script,style,noscript,template')) continue;
+        parts.push(node.nodeValue || '');
+      }
+      return normalizeAeo(parts.join(' '));
+    };
+    const seoContent = {
+      title: normalizeAeo(title),
+      headings: Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6'))
+        .map(h => ({ level: Number(h.tagName[1]), text: normalizeAeo(h.textContent) })),
+      main_text: aeoText(aeoMain),
+      jsonld: Array.from(document.querySelectorAll('script[type]'))
+        .filter(s => s.getAttribute('type').trim().toLowerCase() === 'application/ld+json')
+        .map(s => s.textContent || '')
+    };
     const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6'))
       .map(h => ({ level: parseInt(h.tagName[1]), text: h.textContent.trim() }));
     // `table` and `role=table` are part of the landmark capture: the na
@@ -3415,7 +3437,7 @@ impl ObscuraBridge {
       cadres:[], champs:[], boutons:[], tableaux:[], formulaires:[], alternatives:[], versions:[] };
     return JSON.stringify({ title, lang, dir:document.documentElement.dir || 'ltr', dpr:window.devicePixelRatio || 1,
       headings, landmarks, tables, transverse_landmarks, images, iframes, media, links, navigation, forms,
-      navigation_systems, navigation_positions, sitemap_access, search_access, nodes,
+      navigation_systems, navigation_positions, sitemap_access, search_access, nodes, seo_content:seoContent,
       texts:cssTexts, components, images_for_plugins:imageNodes, elements:colorElements,
       documents:[{nodes:colorElements}], transverse_targets, page });
   })()

@@ -51,6 +51,7 @@ impl AuditOrchestrationService for FixedAudit {
                 duration_ms: 1,
                 audit_complete: false,
                 audit_type,
+                domain_observations: Vec::new(),
             })
         })
     }

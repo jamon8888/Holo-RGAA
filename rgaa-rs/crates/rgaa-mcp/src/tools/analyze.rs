@@ -2,7 +2,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::tools::igt::IgtResultsDto;
-use rgaa_core::{AuditType, CrawlConfig};
+use rgaa_core::{AuditDomain, AuditType, CrawlConfig};
 
 pub const DEFAULT_AUDIT_URL_TIMEOUT_MS: u64 = 600_000;
 pub const MAX_AUDIT_URL_TIMEOUT_MS: u64 = 24 * 60 * 60 * 1_000;
@@ -32,6 +32,8 @@ pub struct CrawlConfigInput {
     pub sample_mode: bool,
     #[serde(default = "default_audit_type")]
     pub audit_type: AuditType,
+    #[serde(default = "default_domains")]
+    pub domains: Vec<AuditDomain>,
 }
 
 impl Default for CrawlConfigInput {
@@ -42,6 +44,7 @@ impl Default for CrawlConfigInput {
             respect_robots: true,
             sample_mode: true,
             audit_type: AuditType::Complet,
+            domains: default_domains(),
         }
     }
 }
@@ -54,12 +57,17 @@ impl From<CrawlConfigInput> for CrawlConfig {
             respect_robots: input.respect_robots,
             sample_mode: input.sample_mode,
             audit_type: input.audit_type,
+            domains: input.domains,
         }
     }
 }
 
 fn default_audit_type() -> AuditType {
     AuditType::Complet
+}
+
+fn default_domains() -> Vec<AuditDomain> {
+    vec![AuditDomain::A11y]
 }
 
 #[cfg(test)]

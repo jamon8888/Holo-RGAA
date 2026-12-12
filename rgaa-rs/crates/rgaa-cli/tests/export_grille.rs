@@ -38,6 +38,7 @@ fn audit() -> AuditResult {
         audit_id: "audit-1".into(),
         navigateur_audit: None,
         audit_type: rgaa_core::AuditType::Complet,
+        domain_observations: Vec::new(),
         url: "https://example.test".into(),
         pages: vec![
             PageResult {

@@ -1,3 +1,4 @@
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::AuditType;
@@ -401,6 +402,68 @@ pub struct AuditResult {
     /// are full 106-criterion audits.
     #[serde(default)]
     pub audit_type: AuditType,
+    /// SEO/AEO evidence, kept independent from RGAA criteria and rates.
+    #[serde(default)]
+    pub domain_observations: Vec<DomainObservation>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AuditDomain {
+    #[default]
+    A11y,
+    Seo,
+}
+
+/// Confidence/state label attached to a domain observation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DomainObservationState {
+    Observed,
+    Issue,
+    NeedsReview,
+    #[default]
+    Unknown,
+}
+
+impl DomainObservationState {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Observed => "observed",
+            Self::Issue => "issue",
+            Self::NeedsReview => "needs_review",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+impl std::fmt::Display for DomainObservationState {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl From<&str> for DomainObservationState {
+    fn from(value: &str) -> Self {
+        match value {
+            "observed" => Self::Observed,
+            "issue" => Self::Issue,
+            "needs_review" => Self::NeedsReview,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DomainObservation {
+    pub domain: AuditDomain,
+    pub subject_url: String,
+    pub source: String,
+    pub state: DomainObservationState,
+    pub detail: serde_json::Value,
+    pub observed_at: String,
+    pub complete: bool,
+    pub evidence_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -412,6 +475,13 @@ pub struct CrawlConfig {
     /// Which criteria the orchestrator is allowed to evaluate.
     #[serde(default)]
     pub audit_type: AuditType,
+    /// Domains to evaluate; omitted requests retain the historical RGAA-only behavior.
+    #[serde(default = "default_audit_domains")]
+    pub domains: Vec<AuditDomain>,
+}
+
+fn default_audit_domains() -> Vec<AuditDomain> {
+    vec![AuditDomain::A11y]
 }
 
 impl Default for CrawlConfig {
@@ -422,6 +492,7 @@ impl Default for CrawlConfig {
             respect_robots: true,
             sample_mode: true,
             audit_type: AuditType::Complet,
+            domains: default_audit_domains(),
         }
     }
 }
@@ -473,6 +544,19 @@ mod tests {
         assert_eq!(decoded.review_reason, None);
         assert_eq!(decoded.verified_status, None);
         assert!(decoded.review_events.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn domains_default_to_a11y_and_accept_seo() -> serde_json::Result<()> {
+        let config: CrawlConfig = serde_json::from_str(
+            r#"{"max_pages":1,"max_depth":0,"respect_robots":true,"sample_mode":false}"#,
+        )?;
+        assert_eq!(config.domains, vec![AuditDomain::A11y]);
+        let config: CrawlConfig = serde_json::from_str(
+            r#"{"max_pages":1,"max_depth":0,"respect_robots":true,"sample_mode":false,"domains":["seo"]}"#,
+        )?;
+        assert_eq!(config.domains, vec![AuditDomain::Seo]);
         Ok(())
     }
 

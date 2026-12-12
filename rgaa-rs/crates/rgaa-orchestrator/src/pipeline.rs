@@ -1881,26 +1881,9 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                             read_sitemap_body(&mut response, should_read).await;
                         let mut links = Vec::new();
                         if status == 200 {
-                            let mut reader = quick_xml::Reader::from_reader(bytes.as_slice());
-                            loop {
-                                match reader.read_event() {
-                                    Ok(quick_xml::events::Event::Start(tag))
-                                        if tag.name().as_ref() == b"loc" =>
-                                    {
-                                        if let Ok(value) = reader.read_text(tag.name()) {
-                                            if let Ok(value) = value.decode() {
-                                                links.push(value.into_owned());
-                                            }
-                                        }
-                                    }
-                                    Ok(quick_xml::events::Event::Eof) => break,
-                                    Err(_) => {
-                                        complete = false;
-                                        break;
-                                    }
-                                    _ => {}
-                                }
-                            }
+                            let (parsed, parsed_complete) = parse_sitemap_locs(&bytes);
+                            links = parsed;
+                            complete &= parsed_complete;
                         }
                         observations.push(DomainObservation {
                             domain: AuditDomain::Seo,
@@ -2017,6 +2000,28 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
         }
     }
     observations
+}
+
+/// `<loc>` values of a sitemap, XML-unescaped (`&amp;` in a query string is `&`).
+fn parse_sitemap_locs(bytes: &[u8]) -> (Vec<String>, bool) {
+    let mut links = Vec::new();
+    let mut reader = quick_xml::Reader::from_reader(bytes);
+    loop {
+        match reader.read_event() {
+            Ok(quick_xml::events::Event::Start(tag)) if tag.name().as_ref() == b"loc" => {
+                if let Ok(value) = reader.read_text(tag.name()) {
+                    if let Ok(value) = value.decode() {
+                        let text = quick_xml::escape::unescape(&value)
+                            .map_or_else(|_| value.to_string(), |text| text.into_owned());
+                        links.push(text.trim().to_owned());
+                    }
+                }
+            }
+            Ok(quick_xml::events::Event::Eof) => return (links, true),
+            Err(_) => return (links, false),
+            _ => {}
+        }
+    }
 }
 
 async fn read_sitemap_body(
@@ -2911,6 +2916,15 @@ fn select_holo_candidates(
 #[cfg(test)]
 mod routing_tests {
     use super::*;
+
+    #[test]
+    fn sitemap_locs_are_xml_unescaped() {
+        let (links, complete) = parse_sitemap_locs(
+            b"<urlset><url><loc>https://e.test/a?x=1&amp;y=2</loc></url></urlset>",
+        );
+        assert!(complete);
+        assert_eq!(links, ["https://e.test/a?x=1&y=2"]);
+    }
 
     #[tokio::test]
     async fn sitemap_body_read_error_is_incomplete() {

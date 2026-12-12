@@ -100,6 +100,7 @@ trap cleanup EXIT INT TERM
 # ── Expected tools, derived from the #[tool(...)] attributes ────────────────
 # Handles both the single-line and the multi-line attribute spelling; the
 # crate currently uses the multi-line one because the descriptions are long.
+# shortcut: `explore` n'existe qu'avec la feature dev-explore, absente des binaires testés ; parser les #[cfg] si d'autres outils sont gatés. (hors du $(...) : bash 3.2 / macOS lit les apostrophes d'un commentaire comme des quotes)
 expected_tools="$(
     awk '
         /#\[tool\(/ { in_tool = 1 }
@@ -111,7 +112,6 @@ expected_tools="$(
             in_tool = 0
         }
     ' "$SOURCE" | sort | grep -vx explore
-    # shortcut: `explore` n'existe qu'avec la feature dev-explore, absente des binaires testés ; parser les #[cfg] si d'autres outils sont gatés.
 )"
 
 if [ -z "$expected_tools" ]; then

@@ -260,9 +260,7 @@ pub async fn list_plans(
     Ok(Json(plans))
 }
 
-use rgaa_core::{
-    ApprovalState, CoreReviewDecision as ReviewDecision, CoreReviewTarget as ReviewTarget,
-};
+use rgaa_core::{CoreReviewDecision as ReviewDecision, CoreReviewTarget as ReviewTarget};
 
 /// DTO pour l'approbation d'un plan par un relecteur humain (R10/D7, #573).
 #[derive(Debug, Deserialize)]
@@ -349,7 +347,7 @@ pub async fn approve_plan(
     // Mettre à jour le statut et l'horodatage de completion
     let now = chrono::Utc::now();
     sqlx::query(
-        "UPDATE research_plans SET statut = 'approved', completed_at = $1, updated_at = $1 WHERE id = $2 AND org_id = $3",
+        "UPDATE research_plans SET statut = 'approved', completed_at = $1 WHERE id = $2 AND org_id = $3",
     )
     .bind(now)
     .bind(plan_id)
@@ -423,7 +421,7 @@ pub async fn refuse_plan(
 
     let now = chrono::Utc::now();
     sqlx::query(
-        "UPDATE research_plans SET statut = 'refused', completed_at = $1, updated_at = $1 WHERE id = $2 AND org_id = $3",
+        "UPDATE research_plans SET statut = 'refused', completed_at = $1 WHERE id = $2 AND org_id = $3",
     )
     .bind(now)
     .bind(plan_id)
@@ -470,6 +468,10 @@ pub fn research_router() -> Router<AppState> {
         .route("/v1/research/plans/:id/review", post(review_plan))
 }
 
+fn cible_est_le_plan(cible: &ReviewTarget, plan_id: Uuid) -> bool {
+    matches!(cible, ReviewTarget::ResearchPlan { plan_id: id } if Uuid::parse_str(id) == Ok(plan_id))
+}
+
 /// Review/approval générique sur un plan de recherche (#572, #573).
 /// Accepte test, control, deliverable, research_plan comme cibles.
 #[tracing::instrument(skip(state, auth), fields(org_id = %auth.org_id))]
@@ -479,6 +481,14 @@ pub async fn review_plan(
     Path(plan_id): Path<Uuid>,
     Json(input): Json<ReviewResearchPlan>,
 ) -> Result<Json<ResearchPlanReviewOutcome>, (StatusCode, String)> {
+    // Cette route ne change que l'état du plan de l'URL : toute autre cible
+    // (test RGAA, contrôle, livrable) ou un autre plan serait revue à tort.
+    if !cible_est_le_plan(&input.target, plan_id) {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "la cible de la review doit être le plan de l'URL".into(),
+        ));
+    }
     let mut tx = state
         .storage
         .pool()
@@ -545,7 +555,7 @@ pub async fn review_plan(
     };
 
     sqlx::query(
-        "UPDATE research_plans SET statut = $1, completed_at = $2, updated_at = $2 WHERE id = $3 AND org_id = $4",
+        "UPDATE research_plans SET statut = $1, completed_at = $2 WHERE id = $3 AND org_id = $4",
     )
     .bind(new_status)
     .bind(now)
@@ -590,6 +600,24 @@ pub async fn review_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn la_review_ne_vise_que_le_plan_de_l_url() {
+        let plan = Uuid::from_u128(7);
+        let cible = |plan_id: &str| ReviewTarget::ResearchPlan {
+            plan_id: plan_id.into(),
+        };
+        assert!(cible_est_le_plan(&cible(&plan.to_string()), plan));
+        assert!(!cible_est_le_plan(
+            &cible(&Uuid::from_u128(8).to_string()),
+            plan
+        ));
+        assert!(!cible_est_le_plan(&cible("pas-un-uuid"), plan));
+        let controle = ReviewTarget::Control {
+            control_id: plan.to_string(),
+        };
+        assert!(!cible_est_le_plan(&controle, plan));
+    }
 
     fn demande() -> CreateResearchPlan {
         CreateResearchPlan {

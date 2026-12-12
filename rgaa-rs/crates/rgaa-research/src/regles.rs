@@ -158,14 +158,14 @@ pub fn detecter_robots_ia(
                 // donc on émet un constat général pour ce robot sur les gaps existants.
                 if !gaps.is_empty() {
                     // Au moins un gap existe et le robot est autorisé : opportunity
-                    for (_, ligne) in &gaps {
+                    for ligne in gaps.values() {
                         ajouter(MECANISME_ROBOTS_IA, &ligne.requete, &ligne.preuve_sha256);
                     }
                 }
             } else if page_acces.acces == Acces::Bloque {
                 // Le robot est bloqué : constat d'information
                 let mecanisme_blocage = "seo:robots-ia-blocage";
-                for (_, ligne) in &gaps {
+                for ligne in gaps.values() {
                     ajouter(mecanisme_blocage, &ligne.requete, &ligne.preuve_sha256);
                 }
             }

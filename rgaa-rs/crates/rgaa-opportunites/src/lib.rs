@@ -342,6 +342,10 @@ pub fn attacher_blockers(opportunites: &mut [Opportunite], bundle: &rgaa_core::A
         };
         let mut blockers = Vec::new();
         for finding in constats_page {
+            // Seul un constat en échec bloque : un critère conforme n'est pas un blocker.
+            if finding.status != CriterionStatus::Fail {
+                continue;
+            }
             if let Some(criterion_id) = &finding.criterion_id {
                 let criterion_str = criterion_id.finding_wire_id();
                 let criterion_str: &str = criterion_str.as_ref();
@@ -560,5 +564,27 @@ mod tests {
         let catalogue = rgaa_catalogue::gabarits().expect("gabarits livrés valides");
         assert!(validate(&regles, &catalogue).is_ok());
         assert!(!regles.regles.is_empty());
+    }
+
+    #[test]
+    fn attacher_blockers_ignore_les_constats_non_en_echec() {
+        let finding = |id: &str, status: &str| -> rgaa_core::Finding {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "rule": "r", "criterion_id": "1.1", "url": "actif-fixture",
+                "target": id, "component_path": null, "evidence": [], "status": status,
+                "severity": "High", "description": null, "remediation": null,
+            }))
+            .unwrap()
+        };
+        let mut bundle = rgaa_core::AuditBundle::new("a", "actif-fixture", Default::default());
+        bundle.findings = vec![finding("ok", "pass"), finding("ko", "fail")];
+        let mut opportunites = eval(
+            &catalogue(true),
+            &leviers(true),
+            &[constat("actif-fixture", "sha256:fixture", Some(1), None)],
+        );
+        attacher_blockers(&mut opportunites, &bundle);
+        assert_eq!(opportunites[0].blockers.len(), 1);
+        assert_eq!(opportunites[0].blockers[0].severite, 3);
     }
 }

@@ -471,7 +471,6 @@ impl Storage for PostgresStorage {
         org_id: Uuid,
         plan: &ResearchPlanRow,
     ) -> Result<String, StorageError> {
-        let id = plan.id.to_string();
         sqlx::query(
             r#"
             INSERT INTO research_plans
@@ -489,12 +488,11 @@ impl Storage for PostgresStorage {
                 requetes = EXCLUDED.requetes,
                 estimation_cout = EXCLUDED.estimation_cout,
                 cout_reel = EXCLUDED.cout_reel,
-                completed_at = EXCLUDED.completed_at,
-                updated_at = NOW()
+                completed_at = EXCLUDED.completed_at
             WHERE research_plans.org_id = EXCLUDED.org_id
             "#,
         )
-        .bind(&id)
+        .bind(plan.id)
         .bind(org_id)
         .bind(plan.compte_id)
         .bind(&plan.statut)
@@ -511,7 +509,7 @@ impl Storage for PostgresStorage {
         .bind(plan.completed_at)
         .execute(&self.pool)
         .await?;
-        Ok(id)
+        Ok(plan.id.to_string())
     }
 
     async fn get_research_plan(
@@ -523,7 +521,8 @@ impl Storage for PostgresStorage {
             r#"
             SELECT id, org_id, compte_id, statut, description, marche, langue,
                    concurrents, seeds, pages_cibles, requetes AS requetes_ciblees,
-                   estimation_cout, cout_reel, created_at, completed_at
+                   estimation_cout::float8 AS estimation_cout, cout_reel::float8 AS cout_reel,
+                   created_at, completed_at
             FROM research_plans
             WHERE id = $1 AND org_id = $2
             "#,
@@ -550,7 +549,8 @@ impl Storage for PostgresStorage {
                 r#"
                 SELECT id, org_id, compte_id, statut, description, marche, langue,
                        concurrents, seeds, pages_cibles, requetes AS requetes_ciblees,
-                       estimation_cout, cout_reel, created_at, completed_at
+                       estimation_cout::float8 AS estimation_cout, cout_reel::float8 AS cout_reel,
+                       created_at, completed_at
                 FROM research_plans
                 WHERE org_id = $1 AND compte_id = $2
                 ORDER BY created_at DESC, id DESC
@@ -568,7 +568,8 @@ impl Storage for PostgresStorage {
                 r#"
                 SELECT id, org_id, compte_id, statut, description, marche, langue,
                        concurrents, seeds, pages_cibles, requetes AS requetes_ciblees,
-                       estimation_cout, cout_reel, created_at, completed_at
+                       estimation_cout::float8 AS estimation_cout, cout_reel::float8 AS cout_reel,
+                       created_at, completed_at
                 FROM research_plans
                 WHERE org_id = $1
                 ORDER BY created_at DESC, id DESC
@@ -598,7 +599,7 @@ impl Storage for PostgresStorage {
         let rows = sqlx::query(
             r#"
             UPDATE research_plans
-            SET statut = $1, completed_at = $2, updated_at = NOW()
+            SET statut = $1, completed_at = $2
             WHERE id = $3 AND org_id = $4
             "#,
         )
@@ -626,11 +627,13 @@ impl Storage for PostgresStorage {
         let mut tx = self.pool.begin().await?;
 
         for obs in observations {
-            sqlx::query(
+            let inserted = sqlx::query(
                 r#"
                 INSERT INTO research_observations
-                    (id, plan_id, requete, page_url, impressions, clics, position_moyenne, preuve_sha256, tronque, collecte_le, org_id)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                    (id, plan_id, requete, page_url, impressions, clics, position_moyenne, preuve_sha256, tronque, collecte_le)
+                SELECT $1, p.id, $3, $4, $5, $6, $7, $8, $9, $10
+                FROM research_plans p
+                WHERE p.id = $2 AND p.org_id = $11
                 ON CONFLICT (plan_id, requete, page_url) DO UPDATE SET
                     impressions = EXCLUDED.impressions,
                     clics = EXCLUDED.clics,
@@ -638,7 +641,6 @@ impl Storage for PostgresStorage {
                     preuve_sha256 = EXCLUDED.preuve_sha256,
                     tronque = EXCLUDED.tronque,
                     collecte_le = EXCLUDED.collecte_le
-                WHERE research_observations.org_id = EXCLUDED.org_id
                 "#,
             )
             .bind(obs.id)
@@ -654,6 +656,10 @@ impl Storage for PostgresStorage {
             .bind(org_id)
             .execute(&mut *tx)
             .await?;
+            // Plan absent ou d'une autre organisation : rien n'est écrit.
+            if inserted.rows_affected() == 0 {
+                return Err(StorageError::NotFound(plan_id.to_string()));
+            }
         }
 
         tx.commit().await?;
@@ -667,10 +673,12 @@ impl Storage for PostgresStorage {
     ) -> Result<Vec<ResearchObservationRow>, StorageError> {
         let rows: Vec<ResearchObservationRow> = sqlx::query_as(
             r#"
-            SELECT id, plan_id, requete, page_url, impressions, clics, position_moyenne, preuve_sha256, tronque, collecte_le
-            FROM research_observations
-            WHERE plan_id = $1 AND org_id = $2
-            ORDER BY collecte_le DESC
+            SELECT o.id, o.plan_id, o.requete, o.page_url, o.impressions, o.clics,
+                   o.position_moyenne::float8 AS position_moyenne, o.preuve_sha256, o.tronque, o.collecte_le
+            FROM research_observations o
+            JOIN research_plans p ON p.id = o.plan_id
+            WHERE o.plan_id = $1 AND p.org_id = $2
+            ORDER BY o.collecte_le DESC
             "#,
         )
         .bind(plan_id)
@@ -692,18 +700,20 @@ impl Storage for PostgresStorage {
         let mut tx = self.pool.begin().await?;
 
         for cluster in clusters {
-            sqlx::query(
+            let inserted = sqlx::query(
                 r#"
                 INSERT INTO research_clusters
-                    (id, plan_id, requete_principale, requetes, pages_communes, impressions, cible, org_id)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                    (id, plan_id, requete_principale, requetes, pages_communes, impressions, cible)
+                SELECT $1, p.id, $3, $4, $5, $6, $7
+                FROM research_plans p
+                WHERE p.id = $2 AND p.org_id = $8
                 ON CONFLICT (id) DO UPDATE SET
                     requete_principale = EXCLUDED.requete_principale,
                     requetes = EXCLUDED.requetes,
                     pages_communes = EXCLUDED.pages_communes,
                     impressions = EXCLUDED.impressions,
                     cible = EXCLUDED.cible
-                WHERE research_clusters.org_id = EXCLUDED.org_id
+                WHERE research_clusters.plan_id = EXCLUDED.plan_id
                 "#,
             )
             .bind(cluster.id)
@@ -716,6 +726,10 @@ impl Storage for PostgresStorage {
             .bind(org_id)
             .execute(&mut *tx)
             .await?;
+            // Plan absent ou d'une autre organisation, ou id déjà pris par un autre plan.
+            if inserted.rows_affected() == 0 {
+                return Err(StorageError::NotFound(plan_id.to_string()));
+            }
         }
 
         tx.commit().await?;
@@ -729,10 +743,12 @@ impl Storage for PostgresStorage {
     ) -> Result<Vec<ResearchClusterRow>, StorageError> {
         let rows: Vec<ResearchClusterRow> = sqlx::query_as(
             r#"
-            SELECT id, plan_id, requete_principale, requetes, pages_communes, impressions, cible
-            FROM research_clusters
-            WHERE plan_id = $1 AND org_id = $2
-            ORDER BY impressions DESC, requete_principale
+            SELECT c.id, c.plan_id, c.requete_principale, c.requetes, c.pages_communes,
+                   c.impressions::bigint AS impressions, c.cible
+            FROM research_clusters c
+            JOIN research_plans p ON p.id = c.plan_id
+            WHERE c.plan_id = $1 AND p.org_id = $2
+            ORDER BY c.impressions DESC, c.requete_principale
             "#,
         )
         .bind(plan_id)

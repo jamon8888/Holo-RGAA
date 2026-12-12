@@ -85,6 +85,7 @@ fn audit(page_urls: &[&str], criterion_ids: &[&str]) -> AuditResult {
         site_criteria: Vec::new(),
         total_criteria: criterion_ids.len() * page_urls.len(),
         audit_type: AuditType::Complet,
+        domain_observations: Vec::new(),
         passed: 0,
         failed: 0,
         na: 0,

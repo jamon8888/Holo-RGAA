@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use rgaa_core::{AuditType, CrawlConfig};
+use rgaa_core::{AuditDomain, AuditType, CrawlConfig};
 use rgaa_orchestrator::Orchestrator;
 
 use crate::commands::{write_output, CommonArgs};
@@ -38,6 +38,28 @@ pub struct AnalyzeArgs {
         help = "Audit scope: rapide (25 criteria), complementaire (50), complet (106); partial scopes always exit 1"
     )]
     pub audit_type: AuditTypeArg,
+    #[clap(
+        long,
+        value_delimiter = ',',
+        default_value = "a11y",
+        help = "Domains to evaluate: a11y,seo"
+    )]
+    pub domains: Vec<AuditDomainArg>,
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum AuditDomainArg {
+    A11y,
+    Seo,
+}
+
+impl From<AuditDomainArg> for AuditDomain {
+    fn from(value: AuditDomainArg) -> Self {
+        match value {
+            AuditDomainArg::A11y => Self::A11y,
+            AuditDomainArg::Seo => Self::Seo,
+        }
+    }
 }
 
 /// CLI spelling of the three audit scopes. Kept separate from the domain enum
@@ -68,7 +90,11 @@ pub async fn run(args: AnalyzeArgs) -> Result<i32, CliError> {
         eprintln!("Starting audit for: {}", url);
     }
 
-    let crawl_config = crawl_config(&config, args.audit_type.into())?;
+    let crawl_config = crawl_config(
+        &config,
+        args.audit_type.into(),
+        args.domains.into_iter().map(Into::into).collect(),
+    )?;
     let orchestrator = Orchestrator::new();
 
     if args.verbose {
@@ -277,9 +303,14 @@ fn with_scheme(url: String) -> String {
     }
 }
 
-fn crawl_config(_config: &Config, audit_type: AuditType) -> Result<CrawlConfig, CliError> {
+fn crawl_config(
+    _config: &Config,
+    audit_type: AuditType,
+    domains: Vec<AuditDomain>,
+) -> Result<CrawlConfig, CliError> {
     let mut crawl_config = CrawlConfig {
         audit_type,
+        domains,
         ..CrawlConfig::default()
     };
     if let Some(max_pages) = std::env::var("RGAA_MAX_PAGES")
@@ -320,7 +351,7 @@ mod tests {
             (AuditTypeArg::Complementaire, AuditType::Complementaire),
             (AuditTypeArg::Complet, AuditType::Complet),
         ] {
-            let crawl = crawl_config(&config, arg.into()).unwrap();
+            let crawl = crawl_config(&config, arg.into(), vec![AuditDomain::A11y]).unwrap();
             assert_eq!(crawl.audit_type, expected);
         }
     }
@@ -347,6 +378,7 @@ mod tests {
             duration_ms: 0,
             audit_complete: false,
             audit_type: AuditType::Complet,
+            domain_observations: vec![],
         };
         assert_eq!(audit_exit_code(&result), INCOMPLETE_AUDIT_EXIT_CODE);
         assert_ne!(audit_exit_code(&result), 0);

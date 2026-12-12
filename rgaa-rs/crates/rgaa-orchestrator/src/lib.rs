@@ -1,6 +1,7 @@
 pub mod egress;
 pub mod merge;
 pub mod pipeline;
+pub(crate) mod seo_content;
 pub(crate) mod site_comparison;
 pub(crate) mod sitemap_links;
 pub mod transverse;

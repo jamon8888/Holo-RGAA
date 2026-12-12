@@ -30,6 +30,7 @@ pub enum AuditStep {
 pub struct AuditWizard {
     pub step: AuditStep,
     pub url: String,
+    pub domains: Vec<rgaa_core::AuditDomain>,
     pub table_state: TableState,
     pub pending: Option<PendingAudit>,
 }
@@ -46,6 +47,7 @@ impl Default for AuditWizard {
         Self {
             step: AuditStep::UrlInput,
             url: String::new(),
+            domains: vec![rgaa_core::AuditDomain::A11y],
             table_state: TableState::default(),
             pending: None,
         }
@@ -95,8 +97,9 @@ fn audit_loop(terminal: &mut ratatui::DefaultTerminal) -> std::io::Result<()> {
 
                                 let (tx, rx) = mpsc::channel();
                                 let url = wizard.url.clone();
+                                let domains = wizard.domains.clone();
                                 let tx_done = tx.clone();
-                                thread::spawn(move || run_audit_thread(url, tx, tx_done));
+                                thread::spawn(move || run_audit_thread(url, domains, tx, tx_done));
 
                                 wizard.pending = Some(PendingAudit {
                                     rx,
@@ -112,6 +115,7 @@ fn audit_loop(terminal: &mut ratatui::DefaultTerminal) -> std::io::Result<()> {
                         KeyCode::Char(c) => {
                             input_buffer.push(c);
                         }
+                        KeyCode::Tab => cycle_domains(&mut wizard.domains),
                         KeyCode::Backspace => {
                             input_buffer.pop();
                         }
@@ -253,6 +257,7 @@ fn visible_criteria(audit: &rgaa_core::AuditResult) -> Vec<&rgaa_core::Criterion
 /// `rgaa audit` path uses — the TUI adds no second pipeline.
 fn run_audit_thread(
     url: String,
+    domains: Vec<rgaa_core::AuditDomain>,
     tx: mpsc::Sender<rgaa_orchestrator::AuditEvent>,
     tx_done: mpsc::Sender<rgaa_orchestrator::AuditEvent>,
 ) {
@@ -280,7 +285,10 @@ fn run_audit_thread(
         }
 
         let orchestrator = rgaa_orchestrator::Orchestrator::new();
-        let config = rgaa_core::CrawlConfig::default();
+        let config = rgaa_core::CrawlConfig {
+            domains,
+            ..rgaa_core::CrawlConfig::default()
+        };
         let result = orchestrator
             .run_with_progress(&url, &config, move |phase| {
                 let _ = tx.send(rgaa_orchestrator::AuditEvent::Phase(phase));
@@ -293,6 +301,25 @@ fn run_audit_thread(
 
         let _ = tx_done.send(rgaa_orchestrator::AuditEvent::Done(Box::new(result)));
     });
+}
+
+fn cycle_domains(domains: &mut Vec<rgaa_core::AuditDomain>) {
+    use rgaa_core::AuditDomain::{A11y, Seo};
+    *domains = match domains.as_slice() {
+        [A11y] => vec![A11y, Seo],
+        [A11y, Seo] => vec![Seo],
+        _ => vec![A11y],
+    };
+}
+
+fn domains_label(domains: &[rgaa_core::AuditDomain]) -> &'static str {
+    use rgaa_core::AuditDomain::{A11y, Seo};
+    match domains {
+        [A11y] => "a11y",
+        [Seo] => "seo",
+        [A11y, Seo] => "a11y + seo",
+        _ => "a11y",
+    }
 }
 
 fn status_color(status: &rgaa_core::CriterionStatus) -> Color {
@@ -321,14 +348,17 @@ fn render_audit(wizard: &mut AuditWizard, frame: &mut Frame, input: &str) {
     // Split the borrow up front: the results table needs the step to read
     // from and the table state to render into, at the same time.
     let AuditWizard {
-        step, table_state, ..
+        step,
+        table_state,
+        domains,
+        ..
     } = wizard;
     let area = frame.area();
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Fill(1),
-            Constraint::Length(3),
+            Constraint::Length(5),
             Constraint::Fill(1),
         ])
         .split(area);
@@ -350,6 +380,7 @@ fn render_audit(wizard: &mut AuditWizard, frame: &mut Frame, input: &str) {
             let lines = vec![
                 Line::from("Enter target URL:"),
                 Line::from(format!("> {}", display)),
+                Line::from(format!("Domain: {} (Tab to cycle)", domains_label(domains))),
             ];
             frame.render_widget(
                 Block::default()
@@ -382,28 +413,61 @@ fn render_audit(wizard: &mut AuditWizard, frame: &mut Frame, input: &str) {
         }
         AuditStep::ResultsSummary { audit } => {
             let taux = audit.taux_global;
-            let label = if taux >= 80.0 {
+            let has_rgaa_results = audit.total_criteria > 0;
+            let label = if !has_rgaa_results {
+                "Observations de domaine"
+            } else if taux >= 80.0 {
                 "Conforme"
             } else if taux >= 50.0 {
                 "Partiellement conforme"
             } else {
                 "Non conforme"
             };
-            let color = if taux >= 80.0 {
+            let color = if !has_rgaa_results {
+                Color::Cyan
+            } else if taux >= 80.0 {
                 Color::Green
             } else if taux >= 50.0 {
                 Color::Yellow
             } else {
                 Color::Red
             };
-            let lines = vec![
-                Line::from(format!("URL: {}", audit.url)),
-                Line::from(format!("Score: {:.1}% ({})", taux, label)),
-                Line::from(format!(
+            let mut lines = vec![Line::from(format!("URL: {}", audit.url))];
+            if has_rgaa_results {
+                lines.push(Line::from(format!("Score: {:.1}% ({})", taux, label)));
+                lines.push(Line::from(format!(
                     "Passed: {} | Failed: {} | N/A: {}",
                     audit.passed, audit.failed, audit.na
-                )),
-            ];
+                )));
+            } else {
+                lines.push(Line::from(label));
+            }
+            if !audit.domain_observations.is_empty() {
+                let issues = audit
+                    .domain_observations
+                    .iter()
+                    .filter(|observation| {
+                        observation.state == rgaa_core::DomainObservationState::Issue
+                    })
+                    .count();
+                let review = audit
+                    .domain_observations
+                    .iter()
+                    .filter(|observation| {
+                        matches!(
+                            observation.state,
+                            rgaa_core::DomainObservationState::NeedsReview
+                                | rgaa_core::DomainObservationState::Unknown
+                        )
+                    })
+                    .count();
+                lines.push(Line::from(format!(
+                    "SEO/AEO: {} observations | {} issues | {} à revoir",
+                    audit.domain_observations.len(),
+                    issues,
+                    review
+                )));
+            }
             frame.render_widget(Paragraph::new(Text::from(lines)).fg(color), chunks[0]);
 
             if !audit.pages.is_empty() || !audit.site_criteria.is_empty() {
@@ -445,6 +509,36 @@ fn render_audit(wizard: &mut AuditWizard, frame: &mut Frame, input: &str) {
                 // Stateful so the row the user is about to drill into is the
                 // row they can see highlighted.
                 frame.render_stateful_widget(table, chunks[1], table_state);
+            } else if !audit.domain_observations.is_empty() {
+                let rows: Vec<Row> = audit
+                    .domain_observations
+                    .iter()
+                    .map(|observation| {
+                        Row::new(vec![
+                            observation.state.to_string(),
+                            observation.source.clone(),
+                            observation.subject_url.clone(),
+                        ])
+                    })
+                    .collect();
+                let table = Table::new(
+                    rows,
+                    [
+                        Constraint::Length(14),
+                        Constraint::Length(30),
+                        Constraint::Fill(1),
+                    ],
+                )
+                .header(
+                    Row::new(vec!["State", "Source", "URL"])
+                        .style(ratatui::style::Style::default().fg(Color::White).bold()),
+                )
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .title("Domain observations"),
+                );
+                frame.render_widget(table, chunks[1]);
             }
         }
         AuditStep::DrillDown {

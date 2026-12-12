@@ -615,6 +615,7 @@ mod tests {
             duration_ms: 1000,
             audit_complete: false,
             audit_type: AuditType::Complet,
+            domain_observations: Vec::new(),
         }
     }
 
@@ -704,6 +705,7 @@ mod tests {
             respect_robots: false,
             sample_mode: true,
             audit_type: AuditType::Rapide,
+            domains: vec![crate::AuditDomain::A11y],
         };
         let config = AuditConfig::from(&crawl);
         assert_eq!(config.max_pages, 25);

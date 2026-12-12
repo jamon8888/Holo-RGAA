@@ -1,4 +1,4 @@
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
@@ -21,6 +21,9 @@ enum TopCommand {
         /// Export results to file (format detected from extension: .json, .html, .pdf)
         #[arg(short, long)]
         export: Option<PathBuf>,
+        /// Domains to audit (repeat or pass comma-separated values)
+        #[arg(long, value_enum, value_delimiter = ',', default_value = "a11y")]
+        domains: Vec<AuditDomainArg>,
     },
     /// View audit history
     History {
@@ -43,6 +46,21 @@ enum TopCommand {
     Install,
     /// Serve the MCP tool server (HTTP + SSE, or `--stdio`)
     McpServer(rgaa_mcp_http::McpServerArgs),
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum AuditDomainArg {
+    A11y,
+    Seo,
+}
+
+impl From<AuditDomainArg> for rgaa_core::AuditDomain {
+    fn from(domain: AuditDomainArg) -> Self {
+        match domain {
+            AuditDomainArg::A11y => Self::A11y,
+            AuditDomainArg::Seo => Self::Seo,
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -135,8 +153,18 @@ async fn run() {
                 std::process::exit(1);
             }
         }
-        Some(TopCommand::Audit { url, export }) => {
-            if let Err(e) = rgaa_tui::commands::audit(url, export).await {
+        Some(TopCommand::Audit {
+            url,
+            export,
+            domains,
+        }) => {
+            if let Err(e) = rgaa_tui::commands::audit(
+                url,
+                export,
+                domains.into_iter().map(Into::into).collect(),
+            )
+            .await
+            {
                 let code = e
                     .downcast_ref::<rgaa_cli::CliError>()
                     .map_or(1, rgaa_cli::CliError::exit_code);

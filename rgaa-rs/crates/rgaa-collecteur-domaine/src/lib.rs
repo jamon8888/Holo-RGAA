@@ -26,6 +26,7 @@
 
 mod dns;
 mod http;
+mod llms_txt;
 mod robots;
 mod stack;
 
@@ -36,6 +37,9 @@ use url::{Host, Url};
 
 pub use dns::{Mx, ResolveurDns, ResolveurPublic};
 pub use http::{Certificat, ReponseHttp};
+pub use llms_txt::{
+    collecter_llms_txt, CollecteLlmsTxt, EtatLlmsTxt, PreuveLlmsTxt, LIMITE_OCTETS_DECODED,
+};
 pub use robots::{CollecteRobots, FichierRobots, PreuveRobots, ReponseRobots};
 pub use stack::{Composant, DetecteurStack, Observation, SourceStack};
 

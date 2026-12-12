@@ -80,6 +80,27 @@ pub(crate) fn client_public() -> Result<reqwest::Client, CollecteError> {
         .map_err(|e| CollecteError::Client(e.to_string()))
 }
 
+/// Client de lecture dont les chunks de réponse sont décompressés par reqwest.
+pub(crate) fn client_public_decoded() -> Result<reqwest::Client, CollecteError> {
+    reqwest::Client::builder()
+        .tls_backend_rustls()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .gzip(true)
+        .brotli(true)
+        .deflate(true)
+        .zstd(true)
+        .timeout(DELAI)
+        .dns_resolver(Arc::new(rgaa_spider::PublicResolver))
+        .user_agent(concat!(
+            "Mozilla/5.0 (compatible; ",
+            env!("CARGO_PKG_NAME"),
+            ")"
+        ))
+        .build()
+        .map_err(|e| CollecteError::Client(e.to_string()))
+}
+
 pub(crate) fn raison(erreur: &dyn Error) -> String {
     let mut texte = erreur.to_string();
     let mut source = erreur.source();

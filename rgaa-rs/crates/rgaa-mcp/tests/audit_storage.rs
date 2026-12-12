@@ -75,6 +75,7 @@ fn audit_input() -> AuditUrlInput {
     AuditUrlInput {
         url: "https://example.test/".into(),
         audit_type: AuditType::Complet,
+        domain_observations: Vec::new(),
         config: None,
         timeout_ms: None,
     }

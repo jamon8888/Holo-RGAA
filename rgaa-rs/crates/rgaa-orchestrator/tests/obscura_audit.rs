@@ -19,6 +19,7 @@ async fn test_run_batch_obscura() {
         respect_robots: false,
         sample_mode: false,
         audit_type: rgaa_core::AuditType::Complet,
+        domains: vec![rgaa_core::AuditDomain::A11y],
     };
 
     let urls = vec!["https://example.com".to_string()];

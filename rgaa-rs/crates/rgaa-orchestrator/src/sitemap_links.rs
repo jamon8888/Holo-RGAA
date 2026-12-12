@@ -35,6 +35,8 @@ pub(crate) struct LinkCheck {
     pub skipped_by_robots: usize,
     /// `(url, status)`; a transport error is reported as status 0.
     pub broken: Vec<(String, u16)>,
+    /// Every attempted link; status 0 means a transport error and location is a redirect target.
+    pub statuses: Vec<(String, u16, Option<String>)>,
 }
 
 /// Whether the link-checker user agent is disallowed from requesting `path`.
@@ -95,13 +97,19 @@ pub(crate) async fn check_links(
         }
         check.checked += 1;
         match client.head(link).send().await {
-            Ok(response) if matches!(response.status().as_u16(), 404 | 410) => {
-                check
-                    .broken
-                    .push((link.clone(), response.status().as_u16()));
+            Ok(response) => {
+                let status = response.status().as_u16();
+                let location = response
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_owned);
+                check.statuses.push((link.clone(), status, location));
+                if matches!(status, 404 | 410) {
+                    check.broken.push((link.clone(), status));
+                }
             }
-            Ok(_) => {}
-            Err(_) => {}
+            Err(_) => check.statuses.push((link.clone(), 0, None)),
         }
     }
     check
@@ -110,6 +118,7 @@ pub(crate) async fn check_links(
 /// A client suited to link checking: short timeouts, no hidden redirect loops.
 pub(crate) fn link_client() -> Result<reqwest::Client, reqwest::Error> {
     reqwest::Client::builder()
+        .no_proxy()
         .timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none())
         .user_agent("rgaa-rs-linkcheck")
@@ -243,7 +252,7 @@ mod tests {
         assert!(broken.details.contains("plafond 50"));
     }
 
-    /// Minimal HTTP server: 404 for `/gone`, 200 otherwise, HEAD only is expected.
+    /// Minimal HTTP server: covers success, redirect and missing links; HEAD only is expected.
     async fn serve() -> (String, tokio::task::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let base = format!("http://{}", listener.local_addr().expect("addr"));
@@ -261,13 +270,20 @@ mod tests {
                 let first = request.lines().next().unwrap_or("").to_string();
                 let status = if first.contains("/gone") {
                     "404 Not Found"
+                } else if first.contains("/redirect") {
+                    "302 Found"
                 } else {
                     "200 OK"
+                };
+                let location = if first.contains("/redirect") {
+                    "Location: /ok\r\n"
+                } else {
+                    ""
                 };
                 let _ = socket
                     .write_all(
                         format!(
-                            "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            "HTTP/1.1 {status}\r\n{location}Content-Length: 0\r\nConnection: close\r\n\r\n"
                         )
                         .as_bytes(),
                     )
@@ -283,20 +299,27 @@ mod tests {
     async fn head_requests_find_the_broken_link_and_respect_the_cap() {
         let (base, server) = serve().await;
         let client = link_client().expect("client");
-        let links: Vec<String> = ["ok", "gone", "second", "third"]
+        let links: Vec<String> = ["ok", "gone", "redirect", "second", "third"]
             .iter()
             .map(|p| format!("{base}/{p}"))
             .collect();
-        let check = check_links(&client, &format!("{base}/plan"), &links, 3, None).await;
-        assert_eq!(check.candidates, 4);
-        assert_eq!(check.checked, 3, "the cap bounds the requests");
+        let check = check_links(&client, &format!("{base}/plan"), &links, 4, None).await;
+        assert_eq!(check.candidates, 5);
+        assert_eq!(check.checked, 4, "the cap bounds the requests");
         assert_eq!(check.broken, vec![(format!("{base}/gone"), 404)]);
+        assert!(check.statuses.contains(&(format!("{base}/ok"), 200, None)));
+        assert!(check
+            .statuses
+            .contains(&(format!("{base}/gone"), 404, None)));
+        assert!(check
+            .statuses
+            .contains(&(format!("{base}/redirect"), 302, Some("/ok".into()))));
         let requests = server.await.expect("server");
         assert!(
             requests.iter().all(|r| r.starts_with("HEAD ")),
             "{requests:?}"
         );
-        assert_eq!(requests.len(), 3);
+        assert_eq!(requests.len(), 4);
     }
 
     #[tokio::test]

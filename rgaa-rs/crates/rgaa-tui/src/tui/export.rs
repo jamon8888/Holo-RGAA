@@ -219,6 +219,7 @@ mod tests {
             duration_ms: 0,
             audit_complete: false,
             audit_type: AuditType::Complet,
+            domain_observations: Vec::new(),
         };
 
         export_html(&audit, &path).expect("HTML export");

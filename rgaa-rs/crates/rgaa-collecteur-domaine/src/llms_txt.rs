@@ -129,6 +129,18 @@ mod tests {
 
     #[tokio::test]
     async fn borne_la_taille_decodee_et_signale_le_reseau_indisponible() {
+        let exact_body = "x".repeat(LIMITE_OCTETS_DECODED);
+        let origin = serveur(vec![response("200 OK", "", &exact_body)]).await;
+        let exact = collecter_llms_txt_avec(&origin, &client_local(), |_| true)
+            .await
+            .unwrap();
+        assert_eq!(exact.preuve.etat, EtatLlmsTxt::Lu);
+        assert!(exact.preuve.complete);
+        assert_eq!(
+            exact.preuve.taille_decodee_octets,
+            Some(LIMITE_OCTETS_DECODED as u64)
+        );
+
         let body = "x".repeat(LIMITE_OCTETS_DECODED + 1);
         let origin = serveur(vec![response("200 OK", "", &body)]).await;
         let oversized = collecter_llms_txt_avec(&origin, &client_local(), |_| true)

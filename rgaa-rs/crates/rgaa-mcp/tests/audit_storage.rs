@@ -51,6 +51,7 @@ impl AuditOrchestrationService for FixedAudit {
                 duration_ms: 1,
                 audit_complete: false,
                 audit_type,
+                domain_observations: Vec::new(),
             })
         })
     }
@@ -75,7 +76,6 @@ fn audit_input() -> AuditUrlInput {
     AuditUrlInput {
         url: "https://example.test/".into(),
         audit_type: AuditType::Complet,
-        domain_observations: Vec::new(),
         config: None,
         timeout_ms: None,
     }

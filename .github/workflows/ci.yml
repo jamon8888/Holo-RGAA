@@ -205,6 +205,23 @@ jobs:
       - uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
       - name: Install system dependencies
         run: |
+          # GitHub's Ubuntu 26.04 image includes a Microsoft apt source that can
+          # return 403 and make apt-get update fail. Golden replay needs only
+          # Ubuntu packages, so disable that optional source during installation.
+          disabled_sources=()
+          restore_sources() {
+            for source in "${disabled_sources[@]}"; do
+              sudo mv "$source.disabled" "$source"
+            done
+          }
+          trap restore_sources EXIT
+          for source in /etc/apt/sources.list.d/*; do
+            [ -f "$source" ] || continue
+            if grep -qi 'packages\.microsoft\.com' "$source"; then
+              sudo mv "$source" "$source.disabled"
+              disabled_sources+=("$source")
+            fi
+          done
           sudo apt-get update
           sudo apt-get install -y protobuf-compiler libprotobuf-dev cmake clang libssl-dev binutils
         working-directory: .

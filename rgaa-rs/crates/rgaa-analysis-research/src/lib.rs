@@ -1,14 +1,14 @@
 //! Auto Research analysis plugin (F-AR) — clusters GSC queries, detects SEO opportunities,
 //! integrates content audit obsolescence/doublons, and produces opportunities for rgaa_opportunites.
 
-use rgaa_analysis::{PageCapture, PluginOptions, Preuve, Result, models, types::Portee};
-use rgaa_core::types::CriterionStatus;
-use rgaa_opportunites::{Constat, OrigineConstat, evaluate};
-use rgaa_research::{clusteriser, detecter, LigneGsc, regles_par_defaut, Seuils, ReglesClustering};
-use rgaa_audit_lisibilite_ia::{LisibiliteIaAuditor, Verdict};
+use rgaa_analysis::{models, types::Portee, PageCapture, PluginOptions, Preuve, Result};
 use rgaa_audit_contenu::{ContenuAuditor, Page};
+use rgaa_audit_lisibilite_ia::{LisibiliteIaAuditor, Verdict};
 use rgaa_collecteur_domaine::CollecteRobots;
+use rgaa_core::types::CriterionStatus;
 use rgaa_leviers::Registre;
+use rgaa_opportunites::{evaluate, Constat, OrigineConstat};
+use rgaa_research::{clusteriser, detecter, regles_par_defaut, LigneGsc, ReglesClustering, Seuils};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
@@ -81,15 +81,27 @@ impl rgaa_analysis::AnalysisPlugin for ResearchPlugin {
         options: &rgaa_analysis::PluginOptions,
     ) -> rgaa_analysis::Result<Vec<rgaa_analysis::Preuve>> {
         // Parse options for research configuration
-        let gsc_data = options.extra.get("gsc_data").and_then(|v| serde_json::from_value::<Vec<LigneGsc>>(v.clone()).ok());
-        let recherche_config = options.extra.get("recherche_config").and_then(|v| serde_json::from_value::<ResearchConfig>(v.clone()).ok());
+        let gsc_data = options
+            .extra
+            .get("gsc_data")
+            .and_then(|v| serde_json::from_value::<Vec<LigneGsc>>(v.clone()).ok());
+        let recherche_config = options
+            .extra
+            .get("recherche_config")
+            .and_then(|v| serde_json::from_value::<ResearchConfig>(v.clone()).ok());
 
         let mut toutes_preuves = Vec::new();
 
         // 1. Process GSC data if provided
         if let Some(gsc_lines) = gsc_data {
-            let seuils = recherche_config.as_ref().map(|c| c.seuils.clone()).unwrap_or_default();
-            let regles_clustering = recherche_config.as_ref().map(|c| c.regles_clustering.clone()).unwrap_or_default();
+            let seuils = recherche_config
+                .as_ref()
+                .map(|c| c.seuils.clone())
+                .unwrap_or_default();
+            let regles_clustering = recherche_config
+                .as_ref()
+                .map(|c| c.regles_clustering.clone())
+                .unwrap_or_default();
 
             // Detect SEO opportunities (striking distance, cannibalisation, gap)
             let constats_seo = detecter(&gsc_lines, &seuils);
@@ -98,11 +110,21 @@ impl rgaa_analysis::AnalysisPlugin for ResearchPlugin {
             }
 
             // Cluster queries
-            let clusters = clusteriser(&gsc_lines.iter().map(|l| rgaa_research::Observation {
-                requete: l.requete.clone(),
-                pages: l.page.as_ref().map(|p| std::iter::once(p.clone()).collect()).unwrap_or_default(),
-                impressions: l.impressions,
-            }).collect::<Vec<_>>(), &regles_clustering);
+            let clusters = clusteriser(
+                &gsc_lines
+                    .iter()
+                    .map(|l| rgaa_research::Observation {
+                        requete: l.requete.clone(),
+                        pages: l
+                            .page
+                            .as_ref()
+                            .map(|p| std::iter::once(p.clone()).collect())
+                            .unwrap_or_default(),
+                        impressions: l.impressions,
+                    })
+                    .collect::<Vec<_>>(),
+                &regles_clustering,
+            );
 
             for cluster in clusters {
                 let preuve = cluster_to_preuve(&cluster, page.url)?;
@@ -124,8 +146,13 @@ impl rgaa_analysis::AnalysisPlugin for ResearchPlugin {
         }
 
         // 3. Lisibilité IA (robots.txt for AI bots) if URL provided
-        if let Some(robots_data) = options.extra.get("robots_data").and_then(|v| serde_json::from_value::<CollecteRobots>(v.clone()).ok()) {
-            let rapport_lisibilite = rgaa_audit_lisibilite_ia::LisibiliteIaAuditor::auditer_robots(&robots_data)?;
+        if let Some(robots_data) = options
+            .extra
+            .get("robots_data")
+            .and_then(|v| serde_json::from_value::<CollecteRobots>(v.clone()).ok())
+        {
+            let rapport_lisibilite =
+                rgaa_audit_lisibilite_ia::LisibiliteIaAuditor::auditer_robots(&robots_data)?;
             for verdict in rapport_lisibilite.verdicts.values() {
                 let preuve = verdict_to_preuve(verdict, page.url)?;
                 toutes_preuves.push(preuve);
@@ -151,8 +178,17 @@ pub struct SeuilsLisibilite {
 }
 
 /// Convert a SEO constat to Preuve
-fn convert_constat_to_preuve(constat: Constat, page_url: String) -> rgaa_analysis::Result<rgaa_analysis::Preuve> {
-    let empreinte = format!("sha256:{}", constat.empreinte_preuve.strip_prefix("sha256:").unwrap_or(&constat.empreinte_preuve));
+fn convert_constat_to_preuve(
+    constat: Constat,
+    page_url: String,
+) -> rgaa_analysis::Result<rgaa_analysis::Preuve> {
+    let empreinte = format!(
+        "sha256:{}",
+        constat
+            .empreinte_preuve
+            .strip_prefix("sha256:")
+            .unwrap_or(&constat.empreinte_preuve)
+    );
 
     let (portee, mesures) = match constat.mecanisme.as_deref() {
         Some("seo:striking-distance") => (
@@ -211,7 +247,10 @@ fn convert_constat_to_preuve(constat: Constat, page_url: String) -> rgaa_analysi
 }
 
 /// Convert a cluster to Preuve
-fn cluster_to_preuve(cluster: &rgaa_research::Cluster, page_url: String) -> rgaa_analysis::Result<rgaa_analysis::Preuve> {
+fn cluster_to_preuve(
+    cluster: &rgaa_research::Cluster,
+    page_url: String,
+) -> rgaa_analysis::Result<rgaa_analysis::Preuve> {
     let empreinte = format!("sha256:cluster_{}", cluster.requete_principale);
 
     let cible_str = match cluster.cible {
@@ -242,7 +281,10 @@ fn cluster_to_preuve(cluster: &rgaa_research::Cluster, page_url: String) -> rgaa
 }
 
 /// Convert lisibilite verdict to Preuve
-fn verdict_to_preuve(verdict: &Verdict, page_url: String) -> rgaa_analysis::Result<rgaa_analysis::Preuve> {
+fn verdict_to_preuve(
+    verdict: &Verdict,
+    page_url: String,
+) -> rgaa_analysis::Result<rgaa_analysis::Preuve> {
     let (acces, motif) = match verdict.acces {
         rgaa_audit_lisibilite_ia::Acces::Autorise => ("autorise", "autorisé par robots.txt"),
         rgaa_audit_lisibilite_ia::Acces::Bloque => ("bloque", "bloqué par robots.txt"),

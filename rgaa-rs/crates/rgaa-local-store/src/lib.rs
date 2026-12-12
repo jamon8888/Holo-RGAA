@@ -18,6 +18,55 @@ pub struct AuditSummary {
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
+/// Research plan row as stored in the local database.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResearchPlanRow {
+    pub id: String,
+    pub org_id: String,
+    pub compte_id: String,
+    pub statut: String,
+    pub description: String,
+    pub marche: String,
+    pub langue: String,
+    pub concurrents: Vec<String>,
+    pub seeds: Vec<String>,
+    pub pages_cibles: i32,
+    pub requetes_ciblees: i32,
+    pub estimation_cout: f64,
+    pub cout_reel: f64,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub completed_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// Research GSC observation row as stored in the local database.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResearchObservationRow {
+    pub id: String,
+    pub plan_id: String,
+    pub requete: String,
+    pub page_url: Option<String>,
+    pub impressions: i32,
+    pub clics: i32,
+    pub position_moyenne: Option<f64>,
+    pub preuve_sha256: String,
+    pub tronque: bool,
+    pub collecte_le: chrono::DateTime<chrono::Utc>,
+    pub org_id: String,
+}
+
+/// Research cluster row as stored in the local database.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResearchClusterRow {
+    pub id: String,
+    pub plan_id: String,
+    pub requete_principale: String,
+    pub requetes: Vec<String>,
+    pub pages_communes: Vec<String>,
+    pub impressions: i64,
+    pub cible: String,
+    pub org_id: String,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
     #[error("database error: {0}")]
@@ -34,6 +83,8 @@ pub enum StorageError {
     InvalidAuditId,
     #[error("cannot locate a home directory to store audits in; set HOME")]
     NoHomeDirectory,
+    #[error("research plan not found: {0}")]
+    ResearchPlanNotFound(String),
 }
 
 pub struct Storage {
@@ -65,6 +116,74 @@ impl Storage {
                 etat_conformite TEXT NOT NULL,
                 created_at TEXT NOT NULL
             )",
+            [],
+        )?;
+        // Research tables (T1, #824)
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS research_plans (
+                id TEXT PRIMARY KEY,
+                org_id TEXT NOT NULL,
+                compte_id TEXT NOT NULL,
+                statut TEXT NOT NULL CHECK (statut IN ('draft', 'estimated', 'pending_approval', 'approved', 'running', 'completed', 'partially_completed', 'refused', 'cancelled')),
+                description TEXT NOT NULL,
+                marche TEXT NOT NULL,
+                langue TEXT NOT NULL,
+                concurrents TEXT NOT NULL DEFAULT '[]',
+                seeds TEXT NOT NULL DEFAULT '[]',
+                pages_cibles INTEGER NOT NULL CHECK (pages_cibles > 0),
+                requetes_ciblees INTEGER NOT NULL CHECK (requetes_ciblees > 0),
+                estimation_cout REAL NOT NULL CHECK (estimation_cout >= 0),
+                cout_reel REAL NOT NULL DEFAULT 0 CHECK (cout_reel >= 0),
+                created_at TEXT NOT NULL,
+                completed_at TEXT
+            )",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS research_plans_compte_id ON research_plans (compte_id)",
+            [],
+        )?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS research_observations (
+                id TEXT PRIMARY KEY,
+                plan_id TEXT NOT NULL,
+                requete TEXT NOT NULL,
+                page_url TEXT,
+                impressions INTEGER NOT NULL CHECK (impressions >= 0),
+                clics INTEGER NOT NULL CHECK (clics >= 0),
+                position_moyenne REAL,
+                preuve_sha256 CHAR(64) NOT NULL,
+                tronque BOOLEAN NOT NULL DEFAULT 0,
+                collecte_le TEXT NOT NULL,
+                org_id TEXT NOT NULL,
+                FOREIGN KEY (plan_id) REFERENCES research_plans(id) ON DELETE CASCADE
+            )",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS research_observations_plan_id ON research_observations (plan_id)",
+            [],
+        )?;
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS research_observations_plan_requete_page ON research_observations (plan_id, requete, page_url)",
+            [],
+        )?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS research_clusters (
+                id TEXT PRIMARY KEY,
+                plan_id TEXT NOT NULL,
+                requete_principale TEXT NOT NULL,
+                requetes TEXT NOT NULL DEFAULT '[]',
+                pages_communes TEXT NOT NULL DEFAULT '[]',
+                impressions INTEGER NOT NULL DEFAULT 0,
+                cible TEXT NOT NULL CHECK (cible IN ('maj_page', 'nouvelle_page', 'consolidation')),
+                org_id TEXT NOT NULL,
+                FOREIGN KEY (plan_id) REFERENCES research_plans(id) ON DELETE CASCADE
+            )",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS research_clusters_plan_id ON research_clusters (plan_id)",
             [],
         )?;
         Ok(Self { conn })
@@ -167,6 +286,354 @@ impl Storage {
             return Err(StorageError::NotFound(id.to_string()));
         }
         Ok(())
+    }
+
+    // Research plan methods (T1, #824)
+    pub fn save_research_plan(&self, plan: &ResearchPlanRow) -> Result<String, StorageError> {
+        if plan.id.trim().is_empty() {
+            return Err(StorageError::InvalidAuditId);
+        }
+        let id = plan.id.clone();
+        let concurrents = serde_json::to_string(&plan.concurrents)?;
+        let seeds = serde_json::to_string(&plan.seeds)?;
+        let created_at = plan.created_at.to_rfc3339();
+        let completed_at = plan.completed_at.map(|dt| dt.to_rfc3339());
+
+        let inserted = self.conn.execute(
+            "INSERT INTO research_plans (id, org_id, compte_id, statut, description, marche, langue, concurrents, seeds, pages_cibles, requetes_ciblees, estimation_cout, cout_reel, created_at, completed_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) ON CONFLICT(id) DO UPDATE SET statut = EXCLUDED.statut, description = EXCLUDED.description, marche = EXCLUDED.marche, langue = EXCLUDED.langue, concurrents = EXCLUDED.concurrents, seeds = EXCLUDED.seeds, pages_cibles = EXCLUDED.pages_cibles, requetes_ciblees = EXCLUDED.requetes_ciblees, estimation_cout = EXCLUDED.estimation_cout, cout_reel = EXCLUDED.cout_reel, completed_at = EXCLUDED.completed_at",
+            params![
+                id,
+                plan.org_id,
+                plan.compte_id,
+                plan.statut,
+                plan.description,
+                plan.marche,
+                plan.langue,
+                concurrents,
+                seeds,
+                plan.pages_cibles,
+                plan.requetes_ciblees,
+                plan.estimation_cout,
+                plan.cout_reel,
+                created_at,
+                completed_at,
+            ],
+        )?;
+        if inserted == 0 {
+            // Check if existing content matches
+            let existing: String = self.conn.query_row(
+                "SELECT org_id, compte_id, statut, description, marche, langue, concurrents, seeds, pages_cibles, requetes_ciblees, estimation_cout, cout_reel, created_at, completed_at FROM research_plans WHERE id = ?1",
+                params![id],
+                |row| {
+                    let org_id: String = row.get(0)?;
+                    let compte_id: String = row.get(1)?;
+                    let statut: String = row.get(2)?;
+                    let description: String = row.get(3)?;
+                    let marche: String = row.get(4)?;
+                    let langue: String = row.get(5)?;
+                    let concurrents: String = row.get(6)?;
+                    let seeds: String = row.get(7)?;
+                    let pages_cibles: i32 = row.get(8)?;
+                    let requetes_ciblees: i32 = row.get(9)?;
+                    let estimation_cout: f64 = row.get(10)?;
+                    let cout_reel: f64 = row.get(11)?;
+                    let created_at: String = row.get(12)?;
+                    let completed_at: Option<String> = row.get(13)?;
+                    Ok(serde_json::to_string(&serde_json::json!({
+                        "org_id": org_id, "compte_id": compte_id, "statut": statut,
+                        "description": description, "marche": marche, "langue": langue,
+                        "concurrents": concurrents, "seeds": seeds, "pages_cibles": pages_cibles,
+                        "requetes_ciblees": requetes_ciblees, "estimation_cout": estimation_cout,
+                        "cout_reel": cout_reel, "created_at": created_at, "completed_at": completed_at
+                    })).unwrap())
+                },
+            )?;
+            // Simple comparison - if same data, OK
+            let current_data = serde_json::to_string(&serde_json::json!({
+                "org_id": plan.org_id, "compte_id": plan.compte_id, "statut": plan.statut,
+                "description": plan.description, "marche": plan.marche, "langue": plan.langue,
+                "concurrents": plan.concurrents, "seeds": plan.seeds, "pages_cibles": plan.pages_cibles,
+                "requetes_ciblees": plan.requetes_ciblees, "estimation_cout": plan.estimation_cout,
+                "cout_reel": plan.cout_reel, "created_at": created_at, "completed_at": completed_at
+            })).unwrap();
+            if existing == current_data {
+                Ok(id)
+            } else {
+                Err(StorageError::Conflict(id))
+            }
+        } else {
+            Ok(id)
+        }
+    }
+
+    pub fn get_research_plan(&self, id: &str) -> Result<Option<ResearchPlanRow>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, org_id, compte_id, statut, description, marche, langue, concurrents, seeds, pages_cibles, requetes_ciblees, estimation_cout, cout_reel, created_at, completed_at FROM research_plans WHERE id = ?1"
+        )?;
+        let mut rows = stmt.query(params![id])?;
+        if let Some(row) = rows.next()? {
+            let concurrents: String = row.get(7)?;
+            let seeds: String = row.get(8)?;
+            let created_str: String = row.get(13)?;
+            let completed_str: Option<String> = row.get(14)?;
+            let created_at = chrono::DateTime::parse_from_rfc3339(&created_str)
+                .map(|dt| dt.with_timezone(&chrono::Utc))
+                .map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        13,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })?;
+            let completed_at = if let Some(cs) = completed_str {
+                Some(
+                    chrono::DateTime::parse_from_rfc3339(&cs)
+                        .map(|dt| dt.with_timezone(&chrono::Utc))
+                        .map_err(|error| {
+                            rusqlite::Error::FromSqlConversionFailure(
+                                14,
+                                rusqlite::types::Type::Text,
+                                Box::new(error),
+                            )
+                        })?,
+                )
+            } else {
+                None
+            };
+            Ok(Some(ResearchPlanRow {
+                id: row.get(0)?,
+                org_id: row.get(1)?,
+                compte_id: row.get(2)?,
+                statut: row.get(3)?,
+                description: row.get(4)?,
+                marche: row.get(5)?,
+                langue: row.get(6)?,
+                concurrents: serde_json::from_str(&concurrents).unwrap_or_default(),
+                seeds: serde_json::from_str(&seeds).unwrap_or_default(),
+                pages_cibles: row.get(9)?,
+                requetes_ciblees: row.get(10)?,
+                estimation_cout: row.get(11)?,
+                cout_reel: row.get(12)?,
+                created_at,
+                completed_at,
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn map_research_plan_row(row: &rusqlite::Row<'_>) -> Result<ResearchPlanRow, rusqlite::Error> {
+        let concurrents: String = row.get(7)?;
+        let seeds: String = row.get(8)?;
+        let created_str: String = row.get(13)?;
+        let completed_str: Option<String> = row.get(14)?;
+        let created_at = chrono::DateTime::parse_from_rfc3339(&created_str)
+            .map(|dt| dt.with_timezone(&chrono::Utc))
+            .map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    13,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })?;
+        let completed_at = if let Some(cs) = completed_str {
+            Some(
+                chrono::DateTime::parse_from_rfc3339(&cs)
+                    .map(|dt| dt.with_timezone(&chrono::Utc))
+                    .map_err(|error| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            14,
+                            rusqlite::types::Type::Text,
+                            Box::new(error),
+                        )
+                    })?,
+            )
+        } else {
+            None
+        };
+        Ok(ResearchPlanRow {
+            id: row.get(0)?,
+            org_id: row.get(1)?,
+            compte_id: row.get(2)?,
+            statut: row.get(3)?,
+            description: row.get(4)?,
+            marche: row.get(5)?,
+            langue: row.get(6)?,
+            concurrents: serde_json::from_str(&concurrents).unwrap_or_default(),
+            seeds: serde_json::from_str(&seeds).unwrap_or_default(),
+            pages_cibles: row.get(9)?,
+            requetes_ciblees: row.get(10)?,
+            estimation_cout: row.get(11)?,
+            cout_reel: row.get(12)?,
+            created_at,
+            completed_at,
+        })
+    }
+
+    pub fn list_research_plans(
+        &self,
+        compte_id: Option<&str>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<ResearchPlanRow>, StorageError> {
+        let limit = limit.clamp(1, 200) as i64;
+        let offset = offset.min(i64::MAX as usize) as i64;
+
+        if let Some(cid) = compte_id {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, org_id, compte_id, statut, description, marche, langue, concurrents, seeds, pages_cibles, requetes_ciblees, estimation_cout, cout_reel, created_at, completed_at FROM research_plans WHERE compte_id = ?1 ORDER BY created_at DESC, id DESC LIMIT ?2 OFFSET ?3"
+            )?;
+            let rows = stmt.query_map(params![cid, limit, offset], Self::map_research_plan_row)?;
+            let mut results = Vec::new();
+            for row in rows {
+                results.push(row?);
+            }
+            Ok(results)
+        } else {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, org_id, compte_id, statut, description, marche, langue, concurrents, seeds, pages_cibles, requetes_ciblees, estimation_cout, cout_reel, created_at, completed_at FROM research_plans ORDER BY created_at DESC, id DESC LIMIT ?1 OFFSET ?2"
+            )?;
+            let rows = stmt.query_map(params![limit, offset], Self::map_research_plan_row)?;
+            let mut results = Vec::new();
+            for row in rows {
+                results.push(row?);
+            }
+            Ok(results)
+        }
+    }
+
+    pub fn update_research_plan_status(
+        &self,
+        plan_id: &str,
+        new_status: &str,
+    ) -> Result<(), StorageError> {
+        let completed_at = if new_status == "completed" || new_status == "partially_completed" {
+            Some(chrono::Utc::now().to_rfc3339())
+        } else {
+            None
+        };
+        let n = self.conn.execute(
+            "UPDATE research_plans SET statut = ?1, completed_at = ?2 WHERE id = ?3",
+            params![new_status, completed_at, plan_id],
+        )?;
+        if n == 0 {
+            return Err(StorageError::ResearchPlanNotFound(plan_id.to_string()));
+        }
+        Ok(())
+    }
+
+    pub fn save_research_observations(
+        &mut self,
+        plan_id: &str,
+        observations: &[ResearchObservationRow],
+    ) -> Result<(), StorageError> {
+        if observations.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        for obs in observations {
+            tx.execute(
+                "INSERT INTO research_observations (id, plan_id, requete, page_url, impressions, clics, position_moyenne, preuve_sha256, tronque, collecte_le, org_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) ON CONFLICT(plan_id, requete, page_url) DO UPDATE SET impressions = EXCLUDED.impressions, clics = EXCLUDED.clics, position_moyenne = EXCLUDED.position_moyenne, preuve_sha256 = EXCLUDED.preuve_sha256, tronque = EXCLUDED.tronque, collecte_le = EXCLUDED.collecte_le",
+                params![
+                    obs.id, plan_id, obs.requete, obs.page_url, obs.impressions,
+                    obs.clics, obs.position_moyenne, obs.preuve_sha256, obs.tronque,
+                    obs.collecte_le.to_rfc3339(), obs.org_id,
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn get_research_observations(
+        &self,
+        plan_id: &str,
+    ) -> Result<Vec<ResearchObservationRow>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, plan_id, requete, page_url, impressions, clics, position_moyenne, preuve_sha256, tronque, collecte_le, org_id FROM research_observations WHERE plan_id = ?1 ORDER BY collecte_le DESC"
+        )?;
+        let rows = stmt.query_map(params![plan_id], |row| {
+            let collecte_str: String = row.get(9)?;
+            let collecte_le = chrono::DateTime::parse_from_rfc3339(&collecte_str)
+                .map(|dt| dt.with_timezone(&chrono::Utc))
+                .map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        9,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })?;
+            Ok(ResearchObservationRow {
+                id: row.get(0)?,
+                plan_id: row.get(1)?,
+                requete: row.get(2)?,
+                page_url: row.get(3)?,
+                impressions: row.get(4)?,
+                clics: row.get(5)?,
+                position_moyenne: row.get(6)?,
+                preuve_sha256: row.get(7)?,
+                tronque: row.get(8)?,
+                collecte_le,
+                org_id: row.get(10)?,
+            })
+        })?;
+        let mut results = Vec::new();
+        for row in rows {
+            results.push(row?);
+        }
+        Ok(results)
+    }
+
+    pub fn save_research_clusters(
+        &mut self,
+        plan_id: &str,
+        clusters: &[ResearchClusterRow],
+    ) -> Result<(), StorageError> {
+        if clusters.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        for cluster in clusters {
+            let requetes = serde_json::to_string(&cluster.requetes)?;
+            let pages_communes = serde_json::to_string(&cluster.pages_communes)?;
+            tx.execute(
+                "INSERT INTO research_clusters (id, plan_id, requete_principale, requetes, pages_communes, impressions, cible, org_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(id) DO UPDATE SET requete_principale = EXCLUDED.requete_principale, requetes = EXCLUDED.requetes, pages_communes = EXCLUDED.pages_communes, impressions = EXCLUDED.impressions, cible = EXCLUDED.cible",
+                params![
+                    cluster.id, plan_id, cluster.requete_principale, requetes,
+                    pages_communes, cluster.impressions, cluster.cible, cluster.org_id,
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn get_research_clusters(
+        &self,
+        plan_id: &str,
+    ) -> Result<Vec<ResearchClusterRow>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, plan_id, requete_principale, requetes, pages_communes, impressions, cible, org_id FROM research_clusters WHERE plan_id = ?1 ORDER BY impressions DESC, requete_principale"
+        )?;
+        let rows = stmt.query_map(params![plan_id], |row| {
+            let requetes: String = row.get(3)?;
+            let pages_communes: String = row.get(4)?;
+            Ok(ResearchClusterRow {
+                id: row.get(0)?,
+                plan_id: row.get(1)?,
+                requete_principale: row.get(2)?,
+                requetes: serde_json::from_str(&requetes).unwrap_or_default(),
+                pages_communes: serde_json::from_str(&pages_communes).unwrap_or_default(),
+                impressions: row.get(5)?,
+                cible: row.get(6)?,
+                org_id: row.get(7)?,
+            })
+        })?;
+        let mut results = Vec::new();
+        for row in rows {
+            results.push(row?);
+        }
+        Ok(results)
     }
 }
 

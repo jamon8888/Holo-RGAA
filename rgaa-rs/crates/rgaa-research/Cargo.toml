@@ -8,6 +8,8 @@ rust-version.workspace = true
 
 [dependencies]
 rgaa-audit-contenu = { path = "../rgaa-audit-contenu" }
+rgaa-audit-lisibilite-ia = { path = "../rgaa-audit-lisibilite-ia" }
+rgaa-core = { path = "../rgaa-core" }
 rgaa-opportunites = { path = "../rgaa-opportunites" }
 schemars = { workspace = true }
 serde = { workspace = true }

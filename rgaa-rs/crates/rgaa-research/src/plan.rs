@@ -1,5 +1,6 @@
 //! Plan de recherche, états et estimation (F-AR-1, décisions D7/D11).
 
+use rgaa_core::ApprovalState;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -19,6 +20,32 @@ pub enum EtatPlan {
     PartiallyCompleted,
     Refused,
     Cancelled,
+}
+
+impl EtatPlan {
+    /// Convertit l'état interne en ApprovalState partagé (R7/#573).
+    #[must_use]
+    pub fn to_approval_state(&self) -> ApprovalState {
+        match self {
+            Self::PendingApproval => ApprovalState::PendingApproval,
+            Self::Approved => ApprovalState::Approved {
+                approver: String::new(),
+                approved_at: String::new(),
+                token: None,
+            },
+            Self::Refused => ApprovalState::Refused {
+                reviewer: String::new(),
+                refused_at: String::new(),
+                reason: String::new(),
+            },
+            Self::Cancelled => ApprovalState::Cancelled {
+                cancelled_by: String::new(),
+                cancelled_at: String::new(),
+                reason: String::new(),
+            },
+            _ => ApprovalState::NotRequired,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]

@@ -74,6 +74,61 @@ pub struct PageEchantillon {
     pub url: String,
 }
 
+/// Section Auto Research dans le pack d'export (F-AR-7, #828).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct RechercheAuto {
+    /// Plan de recherche associé.
+    pub plan_id: String,
+    /// Statut du plan.
+    pub statut: String,
+    /// Clusters identifiés.
+    #[serde(default)]
+    pub clusters: Vec<ClusterResume>,
+    /// Constats détectés (striking, cannibalisation, gap, robots-ia).
+    #[serde(default)]
+    pub constats: Vec<ConstatResume>,
+    /// Opportunités générées (avec blockers F-AR-8).
+    #[serde(default)]
+    pub opportunites: Vec<OpportuniteResume>,
+    /// Brief généré (markdown).
+    #[serde(default)]
+    pub brief_markdown: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct ClusterResume {
+    pub requete_principale: String,
+    pub requetes: Vec<String>,
+    pub pages_communes: Vec<String>,
+    pub impressions: u64,
+    pub cible: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct ConstatResume {
+    pub mecanisme: String,
+    pub actif: String,
+    pub empreinte_preuve: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct OpportuniteResume {
+    pub regle_id: String,
+    pub actif: String,
+    pub levier_id: String,
+    pub prix_min: Option<i64>,
+    pub prix_max: Option<i64>,
+    pub devise: Option<String>,
+    #[serde(default)]
+    pub blockers: Vec<BlockerResume>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct BlockerResume {
+    pub type_bloqueur: String,
+    pub severite: i32,
+}
+
 /// Declaration inputs beside the audit bundle. `extensions` holds one object
 /// per country and never duplicates the core.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
@@ -93,6 +148,9 @@ pub struct ExportPack {
     pub presomption: Option<PresomptionConformite>,
     #[serde(default)]
     pub extensions: serde_json::Value,
+    /// Section Auto Research (F-AR-7, #828).
+    #[serde(default)]
+    pub recherche_auto: Option<RechercheAuto>,
 }
 
 fn vide(value: &str) -> bool {
@@ -247,6 +305,7 @@ mod tests {
             conservation: None,
             presomption: None,
             extensions: serde_json::json!({}),
+            recherche_auto: None,
         }
     }
 

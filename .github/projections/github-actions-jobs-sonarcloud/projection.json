@@ -1,0 +1,21 @@
+{
+  "id": "github-actions-jobs-sonarcloud",
+  "title": "GitHub Actions jobs: sonarcloud.yml",
+  "extractor": "github-actions-jobs",
+  "renderer": "github-actions",
+  "inputs": {
+    "workflowPath": ".github/workflows/sonarcloud.yml"
+  },
+  "presentation": {
+    "versionAttributes": [
+      "ref",
+      "uses",
+      "container",
+      "image",
+      "action"
+    ]
+  },
+  "relevance": [
+    ".github/workflows/sonarcloud.yml"
+  ]
+}

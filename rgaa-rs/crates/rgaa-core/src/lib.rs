@@ -56,3 +56,7 @@ pub use types::{
     VerdictBasis, Violation, ViolationTarget, SITE_LEVEL_CRITERIA, SITE_LEVEL_NOT_EVALUATED,
     SITE_LEVEL_TOO_FEW_PAGES, TRANSVERSE_PAGE_URL, TRANSVERSE_REFERENCE_SOURCE,
 };
+pub use types::{
+    ApprovalState, ReviewDecision as CoreReviewDecision, ReviewOutcome,
+    ReviewTarget as CoreReviewTarget,
+};

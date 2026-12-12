@@ -68,14 +68,16 @@ pub async fn run_tier2(
 ) -> Result<Tier2Result, anyhow::Error> {
     let catalog = PluginCatalog::load(catalog_path)?;
     let all_skills = catalog.list_skills()?;
-    
+
     // Find the skill being evaluated by matching the skill_dir name
     let skill_id = skill_dir
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("unknown");
-    
-    let skill = all_skills.iter().find(|s| s.id == skill_id)
+
+    let skill = all_skills
+        .iter()
+        .find(|s| s.id == skill_id)
         .context("Skill not found in catalog")?;
 
     let mut overlaps = Vec::new();
@@ -97,7 +99,9 @@ pub async fn run_tier2(
         }
     }
 
-    let critical_overlaps = overlaps.iter().any(|o| o.severity == OverlapSeverity::Critical);
+    let critical_overlaps = overlaps
+        .iter()
+        .any(|o| o.severity == OverlapSeverity::Critical);
 
     Ok(Tier2Result {
         overlaps,
@@ -146,14 +150,15 @@ fn calculate_overlap(skill_a: &SkillSpec, skill_b: &SkillSpec) -> OverlapResult 
 
     // Determine overall similarity and overlap type
     let max_similarity = test_similarity.max(model_similarity).max(tool_similarity);
-    
-    let (overlap_type, similarity) = if test_similarity >= model_similarity && test_similarity >= tool_similarity {
-        (OverlapType::TestOverlap, test_similarity)
-    } else if model_similarity >= tool_similarity {
-        (OverlapType::ModelOverlap, model_similarity)
-    } else {
-        (OverlapType::ToolOverlap, tool_similarity)
-    };
+
+    let (overlap_type, similarity) =
+        if test_similarity >= model_similarity && test_similarity >= tool_similarity {
+            (OverlapType::TestOverlap, test_similarity)
+        } else if model_similarity >= tool_similarity {
+            (OverlapType::ModelOverlap, model_similarity)
+        } else {
+            (OverlapType::ToolOverlap, tool_similarity)
+        };
 
     let severity = if similarity >= 0.7 {
         OverlapSeverity::Critical
@@ -164,8 +169,15 @@ fn calculate_overlap(skill_a: &SkillSpec, skill_b: &SkillSpec) -> OverlapResult 
     };
 
     let description = match similarity {
-        s if s >= 0.7 => format!("High overlap ({:.0}%): {}", similarity * 100.0, "same tests/models/tools"),
-        s if s >= 0.3 => format!("Moderate overlap ({:.0}%): potential confusion", similarity * 100.0),
+        s if s >= 0.7 => format!(
+            "High overlap ({:.0}%): {}",
+            similarity * 100.0,
+            "same tests/models/tools"
+        ),
+        s if s >= 0.3 => format!(
+            "Moderate overlap ({:.0}%): potential confusion",
+            similarity * 100.0
+        ),
         _ => format!("Minor overlap ({:.0}%)", similarity * 100.0),
     };
 

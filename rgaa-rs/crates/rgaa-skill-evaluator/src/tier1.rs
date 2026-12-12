@@ -111,27 +111,27 @@ pub async fn run_tier1(skill_dir: &Path) -> Result<Tier1Result, anyhow::Error> {
 
 pub async fn check_json_schema(skill_md: &Path) -> Result<Tier1Check, anyhow::Error> {
     let content = std::fs::read_to_string(skill_md)?;
-    
+
     // Parse front matter
     let front_matter = parse_front_matter(&content)?;
-    
+
     // Validate required fields
     let required_fields = ["id", "name", "version", "description", "author"];
     let mut missing = Vec::new();
-    
+
     for field in &required_fields {
         if !front_matter.contains_key(*field) {
             missing.push(*field);
         }
     }
-    
+
     let passed = missing.is_empty();
     let details = if passed {
         "All required fields present".to_string()
     } else {
         format!("Missing required fields: {}", missing.join(", "))
     };
-    
+
     Ok(Tier1Check {
         name: "JSON Schema Validation".to_string(),
         passed,
@@ -140,7 +140,9 @@ pub async fn check_json_schema(skill_md: &Path) -> Result<Tier1Check, anyhow::Er
     })
 }
 
-fn parse_front_matter(content: &str) -> Result<serde_json::Map<String, serde_json::Value>, anyhow::Error> {
+fn parse_front_matter(
+    content: &str,
+) -> Result<serde_json::Map<String, serde_json::Value>, anyhow::Error> {
     // Simple front matter parser for YAML between ---
     if let Some(start) = content.strip_prefix("---") {
         if let Some(end_idx) = start[3..].find("---") {
@@ -163,15 +165,20 @@ fn parse_front_matter(content: &str) -> Result<serde_json::Map<String, serde_jso
 async fn check_license(skill_md: &Path) -> Result<Tier1Check, anyhow::Error> {
     let content = std::fs::read_to_string(skill_md)?;
     let front_matter = parse_front_matter(&content)?;
-    
+
     let license = front_matter.get("license").and_then(|v| v.as_str());
-    let passed = matches!(license, Some("MIT") | Some("Apache-2.0") | Some("BSD-3-Clause"));
-    
+    let passed = matches!(
+        license,
+        Some("MIT") | Some("Apache-2.0") | Some("BSD-3-Clause")
+    );
+
     Ok(Tier1Check {
         name: "License Check".to_string(),
         passed,
         score: if passed { Some(100) } else { Some(50) },
-        details: license.map(|l| format!("License: {}", l)).unwrap_or_else(|| "No license specified".to_string()),
+        details: license
+            .map(|l| format!("License: {}", l))
+            .unwrap_or_else(|| "No license specified".to_string()),
     })
 }
 
@@ -179,12 +186,18 @@ async fn check_pii(skill_dir: &Path) -> Result<Tier1Check, anyhow::Error> {
     // Simple PII detection - check for common patterns in all files
     let mut found_pii = false;
     let mut details = String::new();
-    
-    fn check_file(path: &Path, found_pii: &mut bool, details: &mut String) -> Result<(), anyhow::Error> {
+
+    fn check_file(
+        path: &Path,
+        found_pii: &mut bool,
+        details: &mut String,
+    ) -> Result<(), anyhow::Error> {
         if path.is_file() {
             if let Ok(content) = std::fs::read_to_string(path) {
                 // Check for email patterns
-                if regex::Regex::new(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b")?.is_match(&content) {
+                if regex::Regex::new(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b")?
+                    .is_match(&content)
+                {
                     *found_pii = true;
                     details.push_str("Email address found; ");
                 }
@@ -207,8 +220,12 @@ async fn check_pii(skill_dir: &Path) -> Result<Tier1Check, anyhow::Error> {
         }
         Ok(())
     }
-    
-    fn walk_dir(dir: &Path, found_pii: &mut bool, details: &mut String) -> Result<(), anyhow::Error> {
+
+    fn walk_dir(
+        dir: &Path,
+        found_pii: &mut bool,
+        details: &mut String,
+    ) -> Result<(), anyhow::Error> {
         for entry in std::fs::read_dir(dir)? {
             let entry = entry?;
             let path = entry.path();
@@ -220,14 +237,14 @@ async fn check_pii(skill_dir: &Path) -> Result<Tier1Check, anyhow::Error> {
         }
         Ok(())
     }
-    
+
     walk_dir(skill_dir, &mut found_pii, &mut details)?;
-    
+
     let passed = !found_pii;
     if details.is_empty() {
         details = "No PII detected".to_string();
     }
-    
+
     Ok(Tier1Check {
         name: "PII Detection".to_string(),
         passed,
@@ -255,7 +272,10 @@ async fn run_security_scans(skill_dir: &Path) -> Result<Tier1Check, anyhow::Erro
                 messages.push("Gitleaks: No secrets found".to_string());
             } else {
                 passed = false;
-                messages.push(format!("Gitleaks: {}", String::from_utf8_lossy(&output.stderr)));
+                messages.push(format!(
+                    "Gitleaks: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                ));
             }
         }
         Err(_) => {
@@ -278,7 +298,10 @@ async fn run_security_scans(skill_dir: &Path) -> Result<Tier1Check, anyhow::Erro
                 messages.push("Bandit: No issues found".to_string());
             } else {
                 passed = false;
-                messages.push(format!("Bandit: {}", String::from_utf8_lossy(&output.stderr)));
+                messages.push(format!(
+                    "Bandit: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                ));
             }
         }
         Err(_) => {
@@ -299,9 +322,9 @@ async fn run_harness_check(skill_dir: &Path) -> Result<Tier1Check, anyhow::Error
     // This is a placeholder - in reality would try to instantiate the skill
     let skill_md = skill_dir.join("SKILL.md");
     let has_skill_md = skill_md.exists();
-    
+
     let passed = has_skill_md;
-    
+
     Ok(Tier1Check {
         name: "Harness Check".to_string(),
         passed,
@@ -334,20 +357,29 @@ async fn check_fixture_schema(skill_dir: &Path) -> Result<Tier1Check, anyhow::Er
         let path = entry.path();
         if path.extension().and_then(|s| s.to_str()) == Some("json") {
             match std::fs::read_to_string(&path) {
-                Ok(content) => {
-                    match serde_json::from_str::<serde_json::Value>(&content) {
-                        Ok(_) => {
-                            messages.push(format!("{}: Valid JSON", path.file_name().unwrap().to_string_lossy()));
-                        }
-                        Err(e) => {
-                            all_valid = false;
-                            messages.push(format!("{}: Invalid JSON - {}", path.file_name().unwrap().to_string_lossy(), e));
-                        }
+                Ok(content) => match serde_json::from_str::<serde_json::Value>(&content) {
+                    Ok(_) => {
+                        messages.push(format!(
+                            "{}: Valid JSON",
+                            path.file_name().unwrap().to_string_lossy()
+                        ));
                     }
-                }
+                    Err(e) => {
+                        all_valid = false;
+                        messages.push(format!(
+                            "{}: Invalid JSON - {}",
+                            path.file_name().unwrap().to_string_lossy(),
+                            e
+                        ));
+                    }
+                },
                 Err(e) => {
                     all_valid = false;
-                    messages.push(format!("{}: Read error - {}", path.file_name().unwrap().to_string_lossy(), e));
+                    messages.push(format!(
+                        "{}: Read error - {}",
+                        path.file_name().unwrap().to_string_lossy(),
+                        e
+                    ));
                 }
             }
         }

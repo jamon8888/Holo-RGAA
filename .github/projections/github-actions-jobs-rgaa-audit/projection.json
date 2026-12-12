@@ -1,0 +1,21 @@
+{
+  "id": "github-actions-jobs-rgaa-audit",
+  "title": "GitHub Actions jobs: rgaa-audit.yml",
+  "extractor": "github-actions-jobs",
+  "renderer": "github-actions",
+  "inputs": {
+    "workflowPath": ".github/workflows/rgaa-audit.yml"
+  },
+  "presentation": {
+    "versionAttributes": [
+      "ref",
+      "uses",
+      "container",
+      "image",
+      "action"
+    ]
+  },
+  "relevance": [
+    ".github/workflows/rgaa-audit.yml"
+  ]
+}

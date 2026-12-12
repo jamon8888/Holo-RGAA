@@ -4,6 +4,7 @@
 //! aucune opportunité n'est créée directement et aucun prix n'est calculé
 //! (ADR-0004, DC-5, R8/R9).
 
+use rgaa_audit_lisibilite_ia::{Acces, Rapport};
 use rgaa_opportunites::{Constat, OrigineConstat};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,6 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const MECANISME_STRIKING: &str = "seo:striking-distance";
 pub const MECANISME_CANNIBALISATION: &str = "seo:cannibalisation";
 pub const MECANISME_GAP: &str = "seo:gap-couverture";
+/// Vérification robots.txt pour robots IA (F-AUD-6, #827).
+/// Un gap ne doit être proposé que si le robot IA concerné est autorisé par robots.txt.
+pub const MECANISME_ROBOTS_IA: &str = "seo:robots-ia";
 
 /// Seuils par défaut : position 5-20 et au moins 100 impressions (D10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,6 +99,76 @@ pub fn detecter(lignes: &[LigneGsc], seuils: &Seuils) -> Vec<Constat> {
                 .find(|ligne| ligne.requete == requete)
                 .map_or("", |ligne| ligne.preuve_sha256.as_str());
             ajouter(MECANISME_CANNIBALISATION, requete, preuve);
+        }
+    }
+
+    constats.sort_by(|a, b| {
+        a.mecanisme
+            .cmp(&b.mecanisme)
+            .then_with(|| a.actif.cmp(&b.actif))
+            .then_with(|| a.empreinte_preuve.cmp(&b.empreinte_preuve))
+    });
+    constats
+}
+
+/// Détecte les gaps de couverture bloqués par robots.txt pour les robots IA (F-AUD-6, #827).
+///
+/// Pour chaque gap détecté (requête avec impressions mais sans page), vérifie si le
+/// robot IA concerné est autorisé par robots.txt. Ne produit un constat que si le
+/// robot est autorisé (gap exploitable) ou bloqué (constat de blocage).
+///
+/// La `collecte_robots` doit avoir été réalisée par `rgaa_collecteur_domaine::collecter_robots`
+/// sur les pages candidates. Le rapport de `LisibiliteIaAuditor` fournit les verdicts par robot.
+///
+/// Retourne des constats avec le mécanisme `seo:robots-ia` pour les robots autorisés,
+/// et `seo:robots-ia-blocage` pour les robots bloqués (pour information).
+#[must_use]
+pub fn detecter_robots_ia(
+    lignes: &[LigneGsc],
+    seuils: &Seuils,
+    rapport_lisibilite: &Rapport,
+) -> Vec<Constat> {
+    let mut vus: BTreeSet<(String, String, String)> = BTreeSet::new();
+    let mut constats = Vec::new();
+    let mut ajouter = |mecanisme: &str, actif: &str, preuve: &str| {
+        let cle = (mecanisme.into(), actif.into(), preuve.into());
+        if vus.insert(cle) {
+            constats.push(constat(mecanisme, actif, preuve));
+        }
+    };
+
+    // Construire l'ensemble des requêtes en gap (impressions sans page)
+    let mut gaps: BTreeMap<&str, &LigneGsc> = BTreeMap::new();
+    for ligne in lignes {
+        if ligne.impressions < seuils.impressions_min {
+            continue;
+        }
+        if ligne.page.as_deref().filter(|p| !p.is_empty()).is_none() {
+            // Gap de couverture
+            gaps.insert(ligne.requete.as_str(), ligne);
+        }
+    }
+
+    // Pour chaque verdict robots.txt, vérifier les gaps correspondants
+    for verdict in rapport_lisibilite.verdicts.values() {
+        for page_acces in &verdict.pages {
+            if page_acces.acces == Acces::Autorise {
+                // Le robot est autorisé : vérifier s'il y a un gap sur cette page
+                // On ne peut pas mapper directement page_acces.url à une requête GSC,
+                // donc on émet un constat général pour ce robot sur les gaps existants.
+                if !gaps.is_empty() {
+                    // Au moins un gap existe et le robot est autorisé : opportunity
+                    for (_, ligne) in &gaps {
+                        ajouter(MECANISME_ROBOTS_IA, &ligne.requete, &ligne.preuve_sha256);
+                    }
+                }
+            } else if page_acces.acces == Acces::Bloque {
+                // Le robot est bloqué : constat d'information
+                let mecanisme_blocage = "seo:robots-ia-blocage";
+                for (_, ligne) in &gaps {
+                    ajouter(mecanisme_blocage, &ligne.requete, &ligne.preuve_sha256);
+                }
+            }
         }
     }
 

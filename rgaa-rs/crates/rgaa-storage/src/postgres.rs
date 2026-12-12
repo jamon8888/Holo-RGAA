@@ -8,7 +8,10 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use crate::repository::compute_bundle_hash;
-use crate::{legacy_org_id, AuditSummary, Storage, StorageError};
+use crate::{
+    legacy_org_id, AuditSummary, ResearchClusterRow, ResearchObservationRow, ResearchPlanRow,
+    Storage, StorageError,
+};
 
 /// Max simultaneous connections in the pool. Sized for the batch operating
 /// point (#42: 8 concurrent audits) plus headroom for `save_audit_log` and
@@ -460,5 +463,282 @@ impl Storage for PostgresStorage {
 
         row.map(|(data,)| serde_json::from_value(data).map_err(StorageError::from))
             .transpose()
+    }
+
+    // Research plan methods (T1, #824)
+    async fn save_research_plan(
+        &self,
+        org_id: Uuid,
+        plan: &ResearchPlanRow,
+    ) -> Result<String, StorageError> {
+        let id = plan.id.to_string();
+        sqlx::query(
+            r#"
+            INSERT INTO research_plans
+                (id, org_id, compte_id, statut, description, marche, langue,
+                 concurrents, seeds, pages_cibles, requetes, estimation_cout, cout_reel, created_at, completed_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+            ON CONFLICT (id) DO UPDATE SET
+                statut = EXCLUDED.statut,
+                description = EXCLUDED.description,
+                marche = EXCLUDED.marche,
+                langue = EXCLUDED.langue,
+                concurrents = EXCLUDED.concurrents,
+                seeds = EXCLUDED.seeds,
+                pages_cibles = EXCLUDED.pages_cibles,
+                requetes = EXCLUDED.requetes,
+                estimation_cout = EXCLUDED.estimation_cout,
+                cout_reel = EXCLUDED.cout_reel,
+                completed_at = EXCLUDED.completed_at,
+                updated_at = NOW()
+            WHERE research_plans.org_id = EXCLUDED.org_id
+            "#,
+        )
+        .bind(&id)
+        .bind(org_id)
+        .bind(plan.compte_id)
+        .bind(&plan.statut)
+        .bind(&plan.description)
+        .bind(&plan.marche)
+        .bind(&plan.langue)
+        .bind(&plan.concurrents)
+        .bind(&plan.seeds)
+        .bind(plan.pages_cibles)
+        .bind(plan.requetes_ciblees)
+        .bind(plan.estimation_cout)
+        .bind(plan.cout_reel)
+        .bind(plan.created_at)
+        .bind(plan.completed_at)
+        .execute(&self.pool)
+        .await?;
+        Ok(id)
+    }
+
+    async fn get_research_plan(
+        &self,
+        org_id: Uuid,
+        plan_id: Uuid,
+    ) -> Result<Option<ResearchPlanRow>, StorageError> {
+        let row: Option<ResearchPlanRow> = sqlx::query_as(
+            r#"
+            SELECT id, org_id, compte_id, statut, description, marche, langue,
+                   concurrents, seeds, pages_cibles, requetes AS requetes_ciblees,
+                   estimation_cout, cout_reel, created_at, completed_at
+            FROM research_plans
+            WHERE id = $1 AND org_id = $2
+            "#,
+        )
+        .bind(plan_id)
+        .bind(org_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row)
+    }
+
+    async fn list_research_plans(
+        &self,
+        org_id: Uuid,
+        compte_id: Option<Uuid>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<ResearchPlanRow>, StorageError> {
+        let limit = limit.clamp(1, 200);
+        let offset = offset.min(i64::MAX as usize);
+
+        let rows = if let Some(compte_id) = compte_id {
+            sqlx::query_as(
+                r#"
+                SELECT id, org_id, compte_id, statut, description, marche, langue,
+                       concurrents, seeds, pages_cibles, requetes AS requetes_ciblees,
+                       estimation_cout, cout_reel, created_at, completed_at
+                FROM research_plans
+                WHERE org_id = $1 AND compte_id = $2
+                ORDER BY created_at DESC, id DESC
+                LIMIT $3 OFFSET $4
+                "#,
+            )
+            .bind(org_id)
+            .bind(compte_id)
+            .bind(limit as i64)
+            .bind(offset as i64)
+            .fetch_all(&self.pool)
+            .await?
+        } else {
+            sqlx::query_as(
+                r#"
+                SELECT id, org_id, compte_id, statut, description, marche, langue,
+                       concurrents, seeds, pages_cibles, requetes AS requetes_ciblees,
+                       estimation_cout, cout_reel, created_at, completed_at
+                FROM research_plans
+                WHERE org_id = $1
+                ORDER BY created_at DESC, id DESC
+                LIMIT $2 OFFSET $3
+                "#,
+            )
+            .bind(org_id)
+            .bind(limit as i64)
+            .bind(offset as i64)
+            .fetch_all(&self.pool)
+            .await?
+        };
+        Ok(rows)
+    }
+
+    async fn update_research_plan_status(
+        &self,
+        org_id: Uuid,
+        plan_id: Uuid,
+        new_status: &str,
+    ) -> Result<(), StorageError> {
+        let completed_at = if new_status == "completed" || new_status == "partially_completed" {
+            Some(chrono::Utc::now())
+        } else {
+            None
+        };
+        let rows = sqlx::query(
+            r#"
+            UPDATE research_plans
+            SET statut = $1, completed_at = $2, updated_at = NOW()
+            WHERE id = $3 AND org_id = $4
+            "#,
+        )
+        .bind(new_status)
+        .bind(completed_at)
+        .bind(plan_id)
+        .bind(org_id)
+        .execute(&self.pool)
+        .await?;
+        if rows.rows_affected() == 0 {
+            return Err(StorageError::NotFound(plan_id.to_string()));
+        }
+        Ok(())
+    }
+
+    async fn save_research_observations(
+        &self,
+        org_id: Uuid,
+        plan_id: Uuid,
+        observations: &[ResearchObservationRow],
+    ) -> Result<(), StorageError> {
+        if observations.is_empty() {
+            return Ok(());
+        }
+        let mut tx = self.pool.begin().await?;
+
+        for obs in observations {
+            sqlx::query(
+                r#"
+                INSERT INTO research_observations
+                    (id, plan_id, requete, page_url, impressions, clics, position_moyenne, preuve_sha256, tronque, collecte_le, org_id)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                ON CONFLICT (plan_id, requete, page_url) DO UPDATE SET
+                    impressions = EXCLUDED.impressions,
+                    clics = EXCLUDED.clics,
+                    position_moyenne = EXCLUDED.position_moyenne,
+                    preuve_sha256 = EXCLUDED.preuve_sha256,
+                    tronque = EXCLUDED.tronque,
+                    collecte_le = EXCLUDED.collecte_le
+                WHERE research_observations.org_id = EXCLUDED.org_id
+                "#,
+            )
+            .bind(obs.id)
+            .bind(plan_id)
+            .bind(&obs.requete)
+            .bind(&obs.page_url)
+            .bind(obs.impressions)
+            .bind(obs.clics)
+            .bind(obs.position_moyenne)
+            .bind(&obs.preuve_sha256)
+            .bind(obs.tronque)
+            .bind(obs.collecte_le)
+            .bind(org_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn get_research_observations(
+        &self,
+        org_id: Uuid,
+        plan_id: Uuid,
+    ) -> Result<Vec<ResearchObservationRow>, StorageError> {
+        let rows: Vec<ResearchObservationRow> = sqlx::query_as(
+            r#"
+            SELECT id, plan_id, requete, page_url, impressions, clics, position_moyenne, preuve_sha256, tronque, collecte_le
+            FROM research_observations
+            WHERE plan_id = $1 AND org_id = $2
+            ORDER BY collecte_le DESC
+            "#,
+        )
+        .bind(plan_id)
+        .bind(org_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    async fn save_research_clusters(
+        &self,
+        org_id: Uuid,
+        plan_id: Uuid,
+        clusters: &[ResearchClusterRow],
+    ) -> Result<(), StorageError> {
+        if clusters.is_empty() {
+            return Ok(());
+        }
+        let mut tx = self.pool.begin().await?;
+
+        for cluster in clusters {
+            sqlx::query(
+                r#"
+                INSERT INTO research_clusters
+                    (id, plan_id, requete_principale, requetes, pages_communes, impressions, cible, org_id)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                ON CONFLICT (id) DO UPDATE SET
+                    requete_principale = EXCLUDED.requete_principale,
+                    requetes = EXCLUDED.requetes,
+                    pages_communes = EXCLUDED.pages_communes,
+                    impressions = EXCLUDED.impressions,
+                    cible = EXCLUDED.cible
+                WHERE research_clusters.org_id = EXCLUDED.org_id
+                "#,
+            )
+            .bind(cluster.id)
+            .bind(plan_id)
+            .bind(&cluster.requete_principale)
+            .bind(&cluster.requetes)
+            .bind(&cluster.pages_communes)
+            .bind(cluster.impressions)
+            .bind(&cluster.cible)
+            .bind(org_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn get_research_clusters(
+        &self,
+        org_id: Uuid,
+        plan_id: Uuid,
+    ) -> Result<Vec<ResearchClusterRow>, StorageError> {
+        let rows: Vec<ResearchClusterRow> = sqlx::query_as(
+            r#"
+            SELECT id, plan_id, requete_principale, requetes, pages_communes, impressions, cible
+            FROM research_clusters
+            WHERE plan_id = $1 AND org_id = $2
+            ORDER BY impressions DESC, requete_principale
+            "#,
+        )
+        .bind(plan_id)
+        .bind(org_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
     }
 }

@@ -110,12 +110,14 @@ pub struct PluginCatalog {
 
 impl PluginCatalog {
     pub fn load(skills_dir: &Path) -> Result<Self, anyhow::Error> {
-        Ok(Self { skills_dir: skills_dir.to_path_buf() })
+        Ok(Self {
+            skills_dir: skills_dir.to_path_buf(),
+        })
     }
 
     pub fn list_skills(&self) -> Result<Vec<SkillSpec>, anyhow::Error> {
         let mut skills = Vec::new();
-        
+
         for entry in std::fs::read_dir(&self.skills_dir)? {
             let entry = entry?;
             let path = entry.path();
@@ -124,7 +126,8 @@ impl PluginCatalog {
                 if skill_md.exists() {
                     let content = std::fs::read_to_string(&skill_md)?;
                     // Parse front matter (simplified)
-                    let id = path.file_name()
+                    let id = path
+                        .file_name()
                         .and_then(|n| n.to_str())
                         .unwrap_or("unknown")
                         .to_string();
@@ -142,7 +145,7 @@ impl PluginCatalog {
                 }
             }
         }
-        
+
         Ok(skills)
     }
 
@@ -171,7 +174,10 @@ impl PythonRunner {
 
     /// Run SkillEvaluator command
     pub async fn run(&self, args: &[&str]) -> Result<std::process::Output, anyhow::Error> {
-        let python = self.python_path.as_deref().unwrap_or(std::path::Path::new("python3"));
+        let python = self
+            .python_path
+            .as_deref()
+            .unwrap_or(std::path::Path::new("python3"));
         let output = TokioCommand::new(python)
             .arg("-m")
             .arg("skill_evaluator")
@@ -211,12 +217,20 @@ impl SkillEvaluatorHarness {
     }
 
     /// Run Tier 2 evaluation
-    pub async fn run_tier2(&self, skill_dir: &Path, catalog_path: &Path) -> Result<crate::Tier2Result, anyhow::Error> {
+    pub async fn run_tier2(
+        &self,
+        skill_dir: &Path,
+        catalog_path: &Path,
+    ) -> Result<crate::Tier2Result, anyhow::Error> {
         crate::tier2::run_tier2(skill_dir, catalog_path).await
     }
 
     /// Run Tier 3 evaluation
-    pub async fn run_tier3(&self, skill_dir: &Path, mcp_path: Option<&Path>) -> Result<crate::Tier3Result, anyhow::Error> {
+    pub async fn run_tier3(
+        &self,
+        skill_dir: &Path,
+        mcp_path: Option<&Path>,
+    ) -> Result<crate::Tier3Result, anyhow::Error> {
         crate::tier3::run_tier3(skill_dir, mcp_path).await
     }
 }

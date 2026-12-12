@@ -19,6 +19,53 @@ use uuid::Uuid;
 /// secret, so it is safe to keep in code.
 pub const LEGACY_ORG_ID: &str = "00000000-0000-0000-0000-000000000001";
 
+/// Research plan row as stored in the database (Postgres).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, sqlx::FromRow)]
+pub struct ResearchPlanRow {
+    pub id: Uuid,
+    pub org_id: Uuid,
+    pub compte_id: Uuid,
+    pub statut: String,
+    pub description: String,
+    pub marche: String,
+    pub langue: String,
+    pub concurrents: Vec<String>,
+    pub seeds: Vec<String>,
+    pub pages_cibles: i32,
+    pub requetes_ciblees: i32,
+    pub estimation_cout: f64,
+    pub cout_reel: f64,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub completed_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// Research GSC observation row as stored in the database.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, sqlx::FromRow)]
+pub struct ResearchObservationRow {
+    pub id: Uuid,
+    pub plan_id: Uuid,
+    pub requete: String,
+    pub page_url: Option<String>,
+    pub impressions: i32,
+    pub clics: i32,
+    pub position_moyenne: Option<f64>,
+    pub preuve_sha256: String,
+    pub tronque: bool,
+    pub collecte_le: chrono::DateTime<chrono::Utc>,
+}
+
+/// Research cluster row as stored in the database.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, sqlx::FromRow)]
+pub struct ResearchClusterRow {
+    pub id: Uuid,
+    pub plan_id: Uuid,
+    pub requete_principale: String,
+    pub requetes: Vec<String>,
+    pub pages_communes: Vec<String>,
+    pub impressions: i64,
+    pub cible: String,
+}
+
 /// Parsed form of [`LEGACY_ORG_ID`]. Fails only on a programmer error.
 #[must_use]
 pub fn legacy_org_id() -> Uuid {
@@ -128,6 +175,53 @@ pub trait Storage: Send + Sync {
         org_id: Uuid,
         audit_id: &str,
     ) -> Result<Option<AuditBundle>, StorageError>;
+
+    // Research plan methods (T1, #824)
+    async fn save_research_plan(
+        &self,
+        org_id: Uuid,
+        plan: &ResearchPlanRow,
+    ) -> Result<String, StorageError>;
+    async fn get_research_plan(
+        &self,
+        org_id: Uuid,
+        plan_id: Uuid,
+    ) -> Result<Option<ResearchPlanRow>, StorageError>;
+    async fn list_research_plans(
+        &self,
+        org_id: Uuid,
+        compte_id: Option<Uuid>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<ResearchPlanRow>, StorageError>;
+    async fn update_research_plan_status(
+        &self,
+        org_id: Uuid,
+        plan_id: Uuid,
+        new_status: &str,
+    ) -> Result<(), StorageError>;
+    async fn save_research_observations(
+        &self,
+        org_id: Uuid,
+        plan_id: Uuid,
+        observations: &[ResearchObservationRow],
+    ) -> Result<(), StorageError>;
+    async fn get_research_observations(
+        &self,
+        org_id: Uuid,
+        plan_id: Uuid,
+    ) -> Result<Vec<ResearchObservationRow>, StorageError>;
+    async fn save_research_clusters(
+        &self,
+        org_id: Uuid,
+        plan_id: Uuid,
+        clusters: &[ResearchClusterRow],
+    ) -> Result<(), StorageError>;
+    async fn get_research_clusters(
+        &self,
+        org_id: Uuid,
+        plan_id: Uuid,
+    ) -> Result<Vec<ResearchClusterRow>, StorageError>;
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

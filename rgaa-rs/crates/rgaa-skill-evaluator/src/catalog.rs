@@ -63,7 +63,10 @@ impl PluginCatalog {
     /// Discover all skills in the skills directory
     fn discover_skills(&mut self) -> Result<(), anyhow::Error> {
         if !self.skills_dir.exists() {
-            return Err(anyhow::anyhow!("Skills directory not found: {:?}", self.skills_dir));
+            return Err(anyhow::anyhow!(
+                "Skills directory not found: {:?}",
+                self.skills_dir
+            ));
         }
 
         for entry in WalkDir::new(&self.skills_dir)
@@ -82,8 +85,7 @@ impl PluginCatalog {
 
     /// Parse skill metadata from SKILL.md
     fn parse_skill(skill_md: &Path) -> Result<SkillSpec, anyhow::Error> {
-        let content = std::fs::read_to_string(skill_md)
-            .context("Failed to read SKILL.md")?;
+        let content = std::fs::read_to_string(skill_md).context("Failed to read SKILL.md")?;
 
         // Parse front matter (simplified YAML-like parsing)
         let mut id = String::new();
@@ -123,10 +125,12 @@ impl PluginCatalog {
                             // Parse tools array
                         }
                         "commande" | "command" => commande = Some(value.to_string()),
-                        "kind" => kind = match value.trim().to_lowercase().as_str() {
-                            "sidecar" => PluginKind::Sidecar,
-                            _ => PluginKind::Natif,
-                        },
+                        "kind" => {
+                            kind = match value.trim().to_lowercase().as_str() {
+                                "sidecar" => PluginKind::Sidecar,
+                                _ => PluginKind::Natif,
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -134,15 +138,22 @@ impl PluginCatalog {
         }
 
         let skill_dir = skill_md.parent().unwrap_or_else(|| Path::new("."));
-        
+
         Ok(SkillSpec {
             id: if id.is_empty() {
-                skill_dir.file_name()
+                skill_dir
+                    .file_name()
                     .and_then(|n| n.to_str())
                     .unwrap_or("unknown")
                     .to_string()
-            } else { id },
-            version: if version.is_empty() { "0.1.0".to_string() } else { version },
+            } else {
+                id
+            },
+            version: if version.is_empty() {
+                "0.1.0".to_string()
+            } else {
+                version
+            },
             description,
             tests: vec![],
             models: vec![],
@@ -178,14 +189,18 @@ mod tests {
         let dir = tempdir().unwrap();
         let skill_dir = dir.path().join("test_skill");
         std::fs::create_dir(&skill_dir).unwrap();
-        
+
         let skill_md = skill_dir.join("SKILL.md");
-        std::fs::write(&skill_md, r#"---
+        std::fs::write(
+            &skill_md,
+            r#"---
 name: test_skill
 version: "1.0.0"
 description: "Test skill"
 kind: natif
----"#).unwrap();
+---"#,
+        )
+        .unwrap();
 
         let catalog = PluginCatalog::load(dir.path()).unwrap();
         let skills = catalog.list_skills().unwrap();

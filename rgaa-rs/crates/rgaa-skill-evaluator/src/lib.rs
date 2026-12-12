@@ -6,19 +6,22 @@
 //! - Tier 2: Skill overlap analysis across plugin catalog
 //! - Tier 3: Sandbox evaluation with MCP servers (requires model provider)
 
+mod catalog;
+mod harness;
+mod python;
 mod tier1;
 mod tier2;
 mod tier3;
-mod harness;
-mod python;
-mod catalog;
 
-pub use tier1::{Tier1Result, Tier1Check, TIER1_QUALITY_THRESHOLD, run_tier1, check_json_schema as check_json_schema_public};
-pub use tier2::{Tier2Result, SkillOverlap, OverlapType, OverlapSeverity, run_tier2};
-pub use tier3::{Tier3Result, TaskResult, SandboxStatus, run_tier3};
-pub use harness::{SkillEvaluatorHarness, EvaluationConfig};
-pub use catalog::{PluginCatalog, SkillSpec, ModelSpec, PluginKind, CatalogSkill};
+pub use catalog::{CatalogSkill, ModelSpec, PluginCatalog, PluginKind, SkillSpec};
+pub use harness::{EvaluationConfig, SkillEvaluatorHarness};
 pub use python::PythonRunner;
+pub use tier1::{
+    check_json_schema as check_json_schema_public, run_tier1, Tier1Check, Tier1Result,
+    TIER1_QUALITY_THRESHOLD,
+};
+pub use tier2::{run_tier2, OverlapSeverity, OverlapType, SkillOverlap, Tier2Result};
+pub use tier3::{run_tier3, SandboxStatus, TaskResult, Tier3Result};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -152,7 +155,10 @@ impl SkillEvaluator {
     }
 
     /// Run evaluation for a single skill
-    pub async fn evaluate_skill(&self, skill_dir: &PathBuf) -> SkillEvaluatorResult<SkillEvaluationResult> {
+    pub async fn evaluate_skill(
+        &self,
+        skill_dir: &PathBuf,
+    ) -> SkillEvaluatorResult<SkillEvaluationResult> {
         let skill_id = skill_dir
             .file_name()
             .and_then(|n| n.to_str())
@@ -226,8 +232,8 @@ impl SkillEvaluator {
             return Ok(skills);
         }
 
-        let entries = std::fs::read_dir(&self.config.skills_dir)
-            .map_err(SkillEvaluatorError::Io)?;
+        let entries =
+            std::fs::read_dir(&self.config.skills_dir).map_err(SkillEvaluatorError::Io)?;
 
         for entry in entries {
             let entry = entry.map_err(SkillEvaluatorError::Io)?;

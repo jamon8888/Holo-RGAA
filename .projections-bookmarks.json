@@ -1,0 +1,76 @@
+{
+  "format": "projections.bookmarks",
+  "version": 0,
+  "bookmarks": [
+    {
+      "id": "github-actions-jobs-ci-pr-786",
+      "title": "#786 ci: cibler les tests des PR et éviter les builds redondants (#786)",
+      "projectionId": "github-actions-jobs-ci",
+      "before": "dbc37f8c4a65c6285b12d9727358fbdd122ab00e",
+      "after": "1b4bbf86c3f801c3ab5a2ea81eaf3d5874b43b8e"
+    },
+    {
+      "id": "github-actions-jobs-ci-pr-587",
+      "title": "#587 ci: épingler les actions tierces sur un SHA (publication npm, revue IA, builds) (#587)",
+      "projectionId": "github-actions-jobs-ci",
+      "before": "d6c6c73e7277906a157570932e3dace52bf671af",
+      "after": "19455fe51f33fa59478531f52d1346f6a17cb227"
+    },
+    {
+      "id": "github-actions-jobs-ci-pr-549",
+      "title": "#549 Fix audit completeness, tenant isolation, and batch reliability (#549)",
+      "projectionId": "github-actions-jobs-ci",
+      "before": "d01da4bafeebfa9e1af0b122cfc480f38be07a11",
+      "after": "28cecacbe8536b42cd916c94713f985d4d35eabb"
+    },
+    {
+      "id": "github-actions-jobs-release-pr-587",
+      "title": "#587 ci: épingler les actions tierces sur un SHA (publication npm, revue IA, builds) (#587)",
+      "projectionId": "github-actions-jobs-release",
+      "before": "d6c6c73e7277906a157570932e3dace52bf671af",
+      "after": "19455fe51f33fa59478531f52d1346f6a17cb227"
+    },
+    {
+      "id": "github-actions-jobs-release-pr-532",
+      "title": "#532 feat(plugin): propose le téléchargement de l'extension Chrome (zip Ma…",
+      "projectionId": "github-actions-jobs-release",
+      "before": "6f0ec02d55fa795bdb3658074c74a6f21d596bf1",
+      "after": "a5ba719d82d2ccd98ec6abd134150cc8af92b80a"
+    },
+    {
+      "id": "github-actions-jobs-release-5a5fe015",
+      "title": "ci(release): drop unsupported Intel macOS target",
+      "projectionId": "github-actions-jobs-release",
+      "before": "df7f1ab283998642c0a83dcc5133072326dcafc1",
+      "after": "5a5fe015c80f36a3849f2cb5c2ea9d892397ac59"
+    },
+    {
+      "id": "github-actions-jobs-rgaa-audit-pr-587",
+      "title": "#587 ci: épingler les actions tierces sur un SHA (publication npm, revue IA, builds) (#587)",
+      "projectionId": "github-actions-jobs-rgaa-audit",
+      "before": "d6c6c73e7277906a157570932e3dace52bf671af",
+      "after": "19455fe51f33fa59478531f52d1346f6a17cb227"
+    },
+    {
+      "id": "github-actions-jobs-skill-checks-pr-775",
+      "title": "#775 feat(plugins): ajouter les plugins de domaine et compléter compte (#775)",
+      "projectionId": "github-actions-jobs-skill-checks",
+      "before": "71e9f3cd3e14478317e54b75102b1c59218675cb",
+      "after": "6f27618470bd167b4ec8287f3cfd10aa972f7710"
+    },
+    {
+      "id": "github-actions-jobs-skill-checks-pr-576",
+      "title": "#576 ci: SkillEvaluator Tier 1 sur les plugins agents (F-EVAL-5) (#576)",
+      "projectionId": "github-actions-jobs-skill-checks",
+      "before": "76144e29344a6eff6f06a86c1e148980cff90e3f",
+      "after": "95a042596cd376991095203d9e160bfa5acb88e6"
+    },
+    {
+      "id": "github-actions-jobs-sonarcloud-pr-786",
+      "title": "#786 ci: cibler les tests des PR et éviter les builds redondants (#786)",
+      "projectionId": "github-actions-jobs-sonarcloud",
+      "before": "dbc37f8c4a65c6285b12d9727358fbdd122ab00e",
+      "after": "1b4bbf86c3f801c3ab5a2ea81eaf3d5874b43b8e"
+    }
+  ]
+}

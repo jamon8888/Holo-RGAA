@@ -85,7 +85,8 @@ pub async fn run_tier3(
     let mcp_config: toml::Value = toml::from_str(&mcp_config_str)?;
 
     // Extract MCP servers from config
-    let servers = mcp_config.get("mcpServers")
+    let servers = mcp_config
+        .get("mcpServers")
         .and_then(|v| v.as_table())
         .context("Invalid MCP servers configuration")?;
 
@@ -158,10 +159,17 @@ pub async fn run_tier3(
     })
 }
 
-async fn start_mcp_server(name: &str, config: &toml::Value) -> Result<tokio::process::Child, anyhow::Error> {
-    let command = config.get("command").and_then(|v| v.as_str())
+async fn start_mcp_server(
+    name: &str,
+    config: &toml::Value,
+) -> Result<tokio::process::Child, anyhow::Error> {
+    let command = config
+        .get("command")
+        .and_then(|v| v.as_str())
         .context("MCP server missing command")?;
-    let args = config.get("args").and_then(|v| v.as_array())
+    let args = config
+        .get("args")
+        .and_then(|v| v.as_array())
         .context("MCP server missing args")?
         .iter()
         .filter_map(|v| v.as_str())
@@ -201,7 +209,9 @@ async fn check_server_health(name: &str, handle: &mut tokio::process::Child) -> 
     }
 }
 
-async fn run_evaluation_tasks(skill_dir: &std::path::Path) -> Result<Vec<TaskResult>, anyhow::Error> {
+async fn run_evaluation_tasks(
+    skill_dir: &std::path::Path,
+) -> Result<Vec<TaskResult>, anyhow::Error> {
     // This is a placeholder - in reality, this would invoke SkillEvaluator Python package
     // to run evaluation tasks with and without the skill
     let mut tasks = Vec::new();

@@ -77,12 +77,33 @@ fn sous(api: &Url, segments: &[&str]) -> Result<Url, Erreur> {
 /// Performances de recherche d'une propriété Search Console.
 pub struct SearchConsole;
 
+/// Type d'appareil pour la dimension `device` de l'API Search Console.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Device {
+    Desktop,
+    Mobile,
+    Tablet,
+}
+
+impl Device {
+    /// Retourne la valeur attendue par l'API GSC.
+    #[must_use]
+    pub fn as_gsc_value(self) -> &'static str {
+        match self {
+            Self::Desktop => "DESKTOP",
+            Self::Mobile => "MOBILE",
+            Self::Tablet => "TABLET",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct DemandeRecherche {
     /// `https://www.example.com/` ou `sc-domain:example.com`.
     pub propriete: String,
     pub periode: Periode,
-    /// Par exemple `query`, `page`, `country`.
+    /// Par exemple `query`, `page`, `country`, `device`.
     pub dimensions: Vec<String>,
     /// Lignes par page, 1 à [`LIGNES_PAR_PAGE_MAX`] (25 000).
     pub row_limit: u32,
@@ -91,6 +112,9 @@ pub struct DemandeRecherche {
     /// Borne de sécurité : nombre maximal de lignes récupérées (50 000 par
     /// jour et par type de recherche côté Google).
     pub max_lignes: u32,
+    /// Filtre optionnel par type d'appareil (desktop/mobile/tablet).
+    /// Si absent, aucune dimension `device` n'est envoyée à l'API.
+    pub device: Option<Device>,
 }
 
 impl DemandeRecherche {
@@ -104,6 +128,7 @@ impl DemandeRecherche {
             row_limit: LIGNES_PAR_PAGE_MAX,
             start_row: 0,
             max_lignes: LIGNES_PAR_JOUR_MAX,
+            device: None,
         }
     }
 
@@ -112,8 +137,16 @@ impl DemandeRecherche {
     pub fn page(&self, start_row: u32) -> Self {
         Self {
             start_row,
+            device: self.device,
             ..self.clone()
         }
+    }
+
+    /// Définit le filtre par type d'appareil.
+    #[must_use]
+    pub fn with_device(mut self, device: Device) -> Self {
+        self.device = Some(device);
+        self
     }
 
     fn verifier(&self) -> Result<(), Erreur> {
@@ -173,15 +206,34 @@ impl Connecteur for SearchConsole {
         {
             return Err(Erreur::Demande("propriété Search Console non reconnue"));
         }
+
+        let mut dimensions = demande.dimensions.clone();
+        let has_device = demande.device.is_some();
+        if has_device {
+            dimensions.push("device".to_string());
+        }
+
+        let mut body = json!({
+            "startDate": demande.periode.debut,
+            "endDate": demande.periode.fin,
+            "dimensions": dimensions,
+            "rowLimit": demande.row_limit,
+            "startRow": demande.start_row,
+        });
+
+        if let Some(device) = demande.device {
+            body["dimensionFilterGroups"] = json!([{
+                "filters": [{
+                    "dimension": "device",
+                    "operator": "EQUALS",
+                    "expression": device.as_gsc_value()
+                }]
+            }]);
+        }
+
         Ok((
             sous(api, &["sites", propriete, "searchAnalytics", "query"])?,
-            json!({
-                "startDate": demande.periode.debut,
-                "endDate": demande.periode.fin,
-                "dimensions": demande.dimensions,
-                "rowLimit": demande.row_limit,
-                "startRow": demande.start_row,
-            }),
+            body,
         ))
     }
 }

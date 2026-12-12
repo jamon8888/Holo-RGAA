@@ -7,8 +7,9 @@ use std::{cmp::Reverse, collections::HashSet};
 
 use chrono::NaiveDate;
 use rgaa_catalogue::{citable_offers, Catalogue, FourchettePrix, Offre};
+use rgaa_core::{CriterionStatus, Finding};
 use rgaa_leviers::{usable_levers, Registre};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// Taille maximale acceptée pour le fichier de règles.
@@ -167,6 +168,26 @@ pub struct Constat {
     pub proposition_impact_machine: Option<i32>,
 }
 
+/// Type de blocker pour une opportunité (F-AR-8, #829).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockerType {
+    A11y,
+    Perf,
+    Contenu,
+    Reglementaire,
+    Eaa,
+}
+
+/// Blocker attaché à une opportunité : un constat bloquant sur la page cible.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Blocker {
+    pub type_bloqueur: BlockerType,
+    pub actif: String,
+    pub empreinte_preuve: String,
+    pub severite: i32,
+}
+
 /// Opportunité issue d'une règle, avec les éléments commerciaux validés en source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opportunite {
@@ -181,6 +202,8 @@ pub struct Opportunite {
     pub proposition_impact_machine: Option<i32>,
     /// Copie exacte de la fourchette de l'offre du catalogue.
     pub prix: Option<FourchettePrix>,
+    /// Blockers a11y/perf/contenu/reglementaire/eaa sur la page cible (F-AR-8, #829).
+    pub blockers: Vec<Blocker>,
 }
 
 /// Évalue les règles sans effet de bord et classe par impact du relecteur uniquement.
@@ -258,11 +281,96 @@ pub fn evaluate(
                 impact_relecteur,
                 proposition_impact_machine,
                 prix,
+                blockers: Vec::new(),
             });
         }
     }
     opportunites.sort_by_key(|opportunite| Reverse(opportunite.impact_relecteur));
     opportunites
+}
+
+/// Attache les blockers aux opportunités en fonction des constats d'audit présents
+/// dans le bundle (F-AR-8, #829).
+///
+/// Pour chaque opportunité, cherche dans le bundle les constats bloquants (a11y, perf,
+/// contenu, reglementaire, eaa) qui concernent la même page (actif). Les blockers
+/// partagent le même bundle de preuve que l'audit de la page cible (F-CYC-2).
+pub fn attacher_blockers(opportunites: &mut [Opportunite], bundle: &rgaa_core::AuditBundle) {
+    // Indexer les constats par actif (page URL)
+    let mut constats_par_actif: std::collections::HashMap<String, Vec<&Finding>> =
+        std::collections::HashMap::new();
+    for finding in &bundle.findings {
+        constats_par_actif
+            .entry(finding.url.clone())
+            .or_default()
+            .push(finding);
+    }
+
+    // Mapper les critères RGAA vers les types de blockers
+    let criterion_to_blocker_type = |criterion_id: &str| -> Option<BlockerType> {
+        if criterion_id.starts_with("1.")
+            || criterion_id.starts_with("2.")
+            || criterion_id.starts_with("3.")
+            || criterion_id.starts_with("4.")
+            || criterion_id.starts_with("5.")
+            || criterion_id.starts_with("6.")
+            || criterion_id.starts_with("7.")
+            || criterion_id.starts_with("8.")
+            || criterion_id.starts_with("9.")
+            || criterion_id.starts_with("10.")
+            || criterion_id.starts_with("11.")
+            || criterion_id.starts_with("12.")
+            || criterion_id.starts_with("13.")
+        {
+            Some(BlockerType::A11y)
+        } else if criterion_id.starts_with("perf.") {
+            Some(BlockerType::Perf)
+        } else if criterion_id.starts_with("contenu.") {
+            Some(BlockerType::Contenu)
+        } else if criterion_id.starts_with("secu.") || criterion_id.starts_with("deliv.") {
+            Some(BlockerType::Reglementaire)
+        } else if criterion_id.starts_with("eaa.") {
+            Some(BlockerType::Eaa)
+        } else {
+            None
+        }
+    };
+
+    for opportunite in opportunites {
+        let Some(constats_page) = constats_par_actif.get(&opportunite.actif) else {
+            continue;
+        };
+        let mut blockers = Vec::new();
+        for finding in constats_page {
+            if let Some(criterion_id) = &finding.criterion_id {
+                let criterion_str = criterion_id.finding_wire_id();
+                let criterion_str: &str = criterion_str.as_ref();
+                if let Some(blocker_type) = criterion_to_blocker_type(criterion_str) {
+                    // Déduire la sévérité du finding
+                    let severite = finding
+                        .severity
+                        .as_deref()
+                        .map(|s| match s {
+                            "Critical" => 4,
+                            "High" => 3,
+                            "Medium" => 2,
+                            "Low" => 1,
+                            _ => 1,
+                        })
+                        .unwrap_or(1);
+                    blockers.push(Blocker {
+                        type_bloqueur: blocker_type,
+                        actif: opportunite.actif.clone(),
+                        empreinte_preuve: rgaa_core::FindingFingerprint::from_finding(finding),
+                        severite,
+                    });
+                }
+            }
+        }
+        if !blockers.is_empty() {
+            opportunite.blockers = blockers;
+        }
+    }
 }
 
 #[cfg(test)]

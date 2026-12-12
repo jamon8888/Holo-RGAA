@@ -171,6 +171,67 @@ impl Storage for TenantStorage {
             .get(&(org_id, audit_id.to_string()))
             .cloned())
     }
+    async fn save_research_plan(
+        &self,
+        _org_id: Uuid,
+        _plan: &rgaa_storage::ResearchPlanRow,
+    ) -> Result<String, StorageError> {
+        Ok(uuid::Uuid::new_v4().to_string())
+    }
+    async fn get_research_plan(
+        &self,
+        _org_id: Uuid,
+        _plan_id: Uuid,
+    ) -> Result<Option<rgaa_storage::ResearchPlanRow>, StorageError> {
+        Ok(None)
+    }
+    async fn list_research_plans(
+        &self,
+        _org_id: Uuid,
+        _compte_id: Option<Uuid>,
+        _limit: usize,
+        _offset: usize,
+    ) -> Result<Vec<rgaa_storage::ResearchPlanRow>, StorageError> {
+        Ok(vec![])
+    }
+    async fn update_research_plan_status(
+        &self,
+        _org_id: Uuid,
+        _plan_id: Uuid,
+        _new_status: &str,
+    ) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn save_research_observations(
+        &self,
+        _org_id: Uuid,
+        _plan_id: Uuid,
+        _observations: &[rgaa_storage::ResearchObservationRow],
+    ) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn get_research_observations(
+        &self,
+        _org_id: Uuid,
+        _plan_id: Uuid,
+    ) -> Result<Vec<rgaa_storage::ResearchObservationRow>, StorageError> {
+        Ok(vec![])
+    }
+    async fn save_research_clusters(
+        &self,
+        _org_id: Uuid,
+        _plan_id: Uuid,
+        _clusters: &[rgaa_storage::ResearchClusterRow],
+    ) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn get_research_clusters(
+        &self,
+        _org_id: Uuid,
+        _plan_id: Uuid,
+    ) -> Result<Vec<rgaa_storage::ResearchClusterRow>, StorageError> {
+        Ok(vec![])
+    }
 }
 
 struct OrgKeys;

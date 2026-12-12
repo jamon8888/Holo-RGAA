@@ -13,18 +13,21 @@ impl PythonRunner {
     /// Create a new Python runner
     pub async fn new(python_path: Option<std::path::PathBuf>) -> Result<Self, anyhow::Error> {
         let path = python_path.unwrap_or_else(|| std::path::PathBuf::from("python3"));
-        
+
         // Verify Python is available
         let output = TokioCommand::new(&path)
             .arg("--version")
             .output()
             .await
             .context("Failed to execute python --version")?;
-        
+
         if !output.status.success() {
-            return Err(anyhow::anyhow!("Python not found or failed: {}", String::from_utf8_lossy(&output.stderr)));
+            return Err(anyhow::anyhow!(
+                "Python not found or failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            ));
         }
-        
+
         Ok(Self { python_path: path })
     }
 
@@ -34,32 +37,40 @@ impl PythonRunner {
         cmd.arg("-c");
         cmd.arg(script);
         cmd.args(args);
-        
-        let output = cmd.output().await
+
+        let output = cmd
+            .output()
+            .await
             .context("Failed to execute Python script")?;
-        
+
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(anyhow::anyhow!("Python script failed: {}", stderr));
         }
-        
+
         Ok(String::from_utf8_lossy(&output.stdout).to_string())
     }
 
     /// Run a Python file with arguments
-    pub async fn run_file(&self, file: &std::path::Path, args: &[&str]) -> Result<String, anyhow::Error> {
+    pub async fn run_file(
+        &self,
+        file: &std::path::Path,
+        args: &[&str],
+    ) -> Result<String, anyhow::Error> {
         let mut cmd = tokio::process::Command::new(&self.python_path);
         cmd.arg(file);
         cmd.args(args);
-        
-        let output = cmd.output().await
+
+        let output = cmd
+            .output()
+            .await
             .context("Failed to execute Python file")?;
-        
+
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(anyhow::anyhow!("Python file failed: {}", stderr));
         }
-        
+
         Ok(String::from_utf8_lossy(&output.stdout).to_string())
     }
 
@@ -69,7 +80,7 @@ impl PythonRunner {
         cmd.arg("-m");
         cmd.arg("skillevaluator");
         cmd.args(args);
-        
+
         let output = tokio::process::Command::new(&self.python_path)
             .arg("-m")
             .arg("skillevaluator")
@@ -77,12 +88,12 @@ impl PythonRunner {
             .output()
             .await
             .context("Failed to run SkillEvaluator")?;
-        
+
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(anyhow::anyhow!("SkillEvaluator failed: {}", stderr));
         }
-        
+
         Ok(String::from_utf8_lossy(&output.stdout).to_string())
     }
 
@@ -93,7 +104,7 @@ impl PythonRunner {
             .arg("import skillevaluator; print('OK')")
             .output()
             .await;
-        
+
         match output {
             Ok(output) => Ok(output.status.success()),
             Err(_) => Ok(false),
@@ -101,22 +112,30 @@ impl PythonRunner {
     }
 
     /// Install SkillEvaluator via pip
-    pub async fn install_skill_evaluator(&self, version: Option<&str>) -> Result<(), anyhow::Error> {
+    pub async fn install_skill_evaluator(
+        &self,
+        version: Option<&str>,
+    ) -> Result<(), anyhow::Error> {
         let version_spec = version.unwrap_or("1.4.0");
         let mut cmd = tokio::process::Command::new(&self.python_path);
         cmd.arg("-m");
         cmd.arg("pip");
         cmd.arg("install");
         cmd.arg(format!("skillevaluator=={}", version_spec));
-        
-        let output = cmd.output().await
+
+        let output = cmd
+            .output()
+            .await
             .context("Failed to install SkillEvaluator")?;
-        
+
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(anyhow::anyhow!("Failed to install SkillEvaluator: {}", stderr));
+            return Err(anyhow::anyhow!(
+                "Failed to install SkillEvaluator: {}",
+                stderr
+            ));
         }
-        
+
         Ok(())
     }
 
@@ -135,12 +154,19 @@ evaluator = Tier1Evaluator()
 result = evaluator.evaluate(skill_dir)
 print(json.dumps(result.to_dict()))
 "#;
-        
-        let output = self.run_script(script, &[&skill_dir.to_string_lossy()]).await?;
+
+        let output = self
+            .run_script(script, &[&skill_dir.to_string_lossy()])
+            .await?;
         Ok(output)
     }
 
-    async fn run_tier2(&self, _catalog_path: &std::path::Path, _skill_id: &str, _threshold: f32) -> Result<String, anyhow::Error> {
+    async fn run_tier2(
+        &self,
+        _catalog_path: &std::path::Path,
+        _skill_id: &str,
+        _threshold: f32,
+    ) -> Result<String, anyhow::Error> {
         let script = r#"
 import sys
 import json
@@ -166,11 +192,16 @@ for s in catalog.get('plugins', []):
 
 print(json.dumps({"overlaps": [], "critical_overlaps": False}))
 "#;
-        
+
         Ok(String::new())
     }
 
-    async fn run_tier3(&self, _skill_dir: &std::path::Path, _mcp_servers_toml: Option<&std::path::Path>, _timeout_secs: u64) -> Result<String, anyhow::Error> {
+    async fn run_tier3(
+        &self,
+        _skill_dir: &std::path::Path,
+        _mcp_servers_toml: Option<&std::path::Path>,
+        _timeout_secs: u64,
+    ) -> Result<String, anyhow::Error> {
         let output = format!("Tier 3 not yet implemented for Python runner");
         Ok(output)
     }

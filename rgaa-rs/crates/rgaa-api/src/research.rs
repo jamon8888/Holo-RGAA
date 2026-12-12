@@ -25,7 +25,7 @@ macro_rules! colonnes {
     () => {
         "id, compte_id, statut, description, marche, langue, concurrents, seeds, \
          pages_cibles, requetes AS requetes_ciblees, \
-         estimation_cout::float8 AS estimation_cout, created_at"
+         estimation_cout::float8 AS estimation_cout, cout_reel::float8 AS cout_reel, created_at, completed_at"
     };
 }
 
@@ -260,12 +260,331 @@ pub async fn list_plans(
     Ok(Json(plans))
 }
 
+use rgaa_core::{
+    ApprovalState, CoreReviewDecision as ReviewDecision, CoreReviewTarget as ReviewTarget,
+};
+
+/// DTO pour l'approbation d'un plan par un relecteur humain (R10/D7, #573).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApproveResearchPlan {
+    /// ID du relecteur qui approuve (traçabilité).
+    pub relecteur_id: Uuid,
+    /// Commentaire optionnel du relecteur.
+    #[serde(default)]
+    pub commentaire: Option<String>,
+}
+
+/// DTO pour le refus d'un plan par un relecteur humain.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RefuseResearchPlan {
+    pub relecteur_id: Uuid,
+    pub motif: String,
+}
+
+/// DTO pour une review/approval générique sur un plan de recherche (#572, #573).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewResearchPlan {
+    /// Type de review (test, control, deliverable, research_plan).
+    pub target: ReviewTarget,
+    /// Décision du relecteur.
+    pub decision: ReviewDecision,
+    /// ID du relecteur.
+    pub relecteur_id: Uuid,
+    /// Commentaire/motif optionnel.
+    #[serde(default)]
+    pub commentaire: Option<String>,
+    /// HMAC token optionnel de la clé du relecteur (R7).
+    #[serde(default)]
+    pub token: Option<String>,
+}
+
+/// Réponse avec l'état d'approbation mis à jour (#573).
+#[derive(Debug, Serialize)]
+pub struct ResearchPlanReviewOutcome {
+    pub plan_id: Uuid,
+    pub approval_state: rgaa_core::ApprovalState,
+}
+
+/// Approve un plan : transition `pending_approval` → `approved`.
+/// Seuls les comptes avec scope admin ou compte peuvent appeler.
+/// L'API ne crée jamais d'état `approved` par elle-même (R10/D7).
+#[tracing::instrument(skip(state, auth), fields(org_id = %auth.org_id))]
+pub async fn approve_plan(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Path(plan_id): Path<Uuid>,
+    Json(input): Json<ApproveResearchPlan>,
+) -> Result<Json<ResearchPlan>, (StatusCode, String)> {
+    let mut tx = state
+        .storage
+        .pool()
+        .begin()
+        .await
+        .map_err(|e| erreur_interne("approve_plan", e))?;
+
+    // Vérifier que le plan existe et appartient au tenant, et est en pending_approval
+    let current: Option<(String,)> = sqlx::query_as(
+        "SELECT statut FROM research_plans WHERE id = $1 AND org_id = $2 FOR UPDATE",
+    )
+    .bind(plan_id)
+    .bind(auth.org_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| erreur_interne("approve_plan", e))?;
+
+    let Some((statut,)) = current else {
+        return Err((StatusCode::NOT_FOUND, "plan inconnu".into()));
+    };
+
+    if statut != "pending_approval" {
+        return Err((
+            StatusCode::CONFLICT,
+            format!("seuls les plans en pending_approval peuvent être approuvés (statut actuel: {statut})"),
+        ));
+    }
+
+    // Mettre à jour le statut et l'horodatage de completion
+    let now = chrono::Utc::now();
+    sqlx::query(
+        "UPDATE research_plans SET statut = 'approved', completed_at = $1, updated_at = $1 WHERE id = $2 AND org_id = $3",
+    )
+    .bind(now)
+    .bind(plan_id)
+    .bind(auth.org_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| erreur_interne("approve_plan", e))?;
+
+    // Enregistrer l'action d'approbation dans les logs
+    let log_id = Uuid::new_v4().to_string();
+    let details = serde_json::json!({
+        "relecteur_id": input.relecteur_id,
+        "commentaire": input.commentaire,
+        "action": "approve"
+    });
+    sqlx::query(
+        "INSERT INTO audit_logs (id, audit_id, action, timestamp, details, org_id) VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(&log_id)
+    .bind(plan_id.to_string())
+    .bind("research_plan_approved")
+    .bind(now)
+    .bind(&details)
+    .bind(auth.org_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| erreur_interne("approve_plan", e))?;
+
+    tx.commit()
+        .await
+        .map_err(|e| erreur_interne("approve_plan", e))?;
+
+    // Retourner le plan mis à jour
+    get_plan(State(state), Extension(auth), Path(plan_id)).await
+}
+
+/// Refuse un plan : transition `pending_approval` → `refused`.
+#[tracing::instrument(skip(state, auth), fields(org_id = %auth.org_id))]
+pub async fn refuse_plan(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Path(plan_id): Path<Uuid>,
+    Json(input): Json<RefuseResearchPlan>,
+) -> Result<Json<ResearchPlan>, (StatusCode, String)> {
+    let mut tx = state
+        .storage
+        .pool()
+        .begin()
+        .await
+        .map_err(|e| erreur_interne("refuse_plan", e))?;
+
+    let current: Option<(String,)> = sqlx::query_as(
+        "SELECT statut FROM research_plans WHERE id = $1 AND org_id = $2 FOR UPDATE",
+    )
+    .bind(plan_id)
+    .bind(auth.org_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| erreur_interne("refuse_plan", e))?;
+
+    let Some((statut,)) = current else {
+        return Err((StatusCode::NOT_FOUND, "plan inconnu".into()));
+    };
+
+    if statut != "pending_approval" {
+        return Err((
+            StatusCode::CONFLICT,
+            format!("seuls les plans en pending_approval peuvent être refusés (statut actuel: {statut})"),
+        ));
+    }
+
+    let now = chrono::Utc::now();
+    sqlx::query(
+        "UPDATE research_plans SET statut = 'refused', completed_at = $1, updated_at = $1 WHERE id = $2 AND org_id = $3",
+    )
+    .bind(now)
+    .bind(plan_id)
+    .bind(auth.org_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| erreur_interne("refuse_plan", e))?;
+
+    let log_id = Uuid::new_v4().to_string();
+    let details = serde_json::json!({
+        "relecteur_id": input.relecteur_id,
+        "motif": input.motif,
+        "action": "refuse"
+    });
+    sqlx::query(
+        "INSERT INTO audit_logs (id, audit_id, action, timestamp, details, org_id) VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(&log_id)
+    .bind(plan_id.to_string())
+    .bind("research_plan_refused")
+    .bind(now)
+    .bind(&details)
+    .bind(auth.org_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| erreur_interne("refuse_plan", e))?;
+
+    tx.commit()
+        .await
+        .map_err(|e| erreur_interne("refuse_plan", e))?;
+
+    get_plan(State(state), Extension(auth), Path(plan_id)).await
+}
+
 /// Le contrat U-3 : tout identifiant renvoyé est relisible. Ces routes ne
 /// touchent jamais la route historique `/audit`.
 pub fn research_router() -> Router<AppState> {
     Router::new()
         .route("/v1/research/plans", post(create_plan).get(list_plans))
         .route("/v1/research/plans/:id", get(get_plan))
+        .route("/v1/research/plans/:id/approve", post(approve_plan))
+        .route("/v1/research/plans/:id/refuse", post(refuse_plan))
+        // Review/approval générique (#572, #573) : test, control, deliverable, research_plan
+        .route("/v1/research/plans/:id/review", post(review_plan))
+}
+
+/// Review/approval générique sur un plan de recherche (#572, #573).
+/// Accepte test, control, deliverable, research_plan comme cibles.
+#[tracing::instrument(skip(state, auth), fields(org_id = %auth.org_id))]
+pub async fn review_plan(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Path(plan_id): Path<Uuid>,
+    Json(input): Json<ReviewResearchPlan>,
+) -> Result<Json<ResearchPlanReviewOutcome>, (StatusCode, String)> {
+    let mut tx = state
+        .storage
+        .pool()
+        .begin()
+        .await
+        .map_err(|e| erreur_interne("review_plan", e))?;
+
+    // Vérifier que le plan existe et appartient au tenant
+    let current: Option<(String,)> = sqlx::query_as(
+        "SELECT statut FROM research_plans WHERE id = $1 AND org_id = $2 FOR UPDATE",
+    )
+    .bind(plan_id)
+    .bind(auth.org_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| erreur_interne("review_plan", e))?;
+
+    let Some((statut,)) = current else {
+        return Err((StatusCode::NOT_FOUND, "plan inconnu".into()));
+    };
+
+    // Seuls les plans en pending_approval peuvent être review
+    if statut != "pending_approval" {
+        return Err((
+            StatusCode::CONFLICT,
+            format!(
+                "seuls les plans en pending_approval peuvent être revus (statut actuel: {statut})"
+            ),
+        ));
+    }
+
+    let now = chrono::Utc::now();
+    let (new_status, approval_state) = match input.decision {
+        ReviewDecision::Approve => (
+            "approved",
+            rgaa_core::ApprovalState::Approved {
+                approver: input.relecteur_id.to_string(),
+                approved_at: now.to_rfc3339(),
+                token: input.token,
+            },
+        ),
+        ReviewDecision::Refuse => (
+            "refused",
+            rgaa_core::ApprovalState::Refused {
+                reviewer: input.relecteur_id.to_string(),
+                refused_at: now.to_rfc3339(),
+                reason: input.commentaire.as_deref().unwrap_or_default().to_string(),
+            },
+        ),
+        ReviewDecision::Cancel => (
+            "cancelled",
+            rgaa_core::ApprovalState::Cancelled {
+                cancelled_by: input.relecteur_id.to_string(),
+                cancelled_at: now.to_rfc3339(),
+                reason: input.commentaire.as_deref().unwrap_or_default().to_string(),
+            },
+        ),
+        ReviewDecision::NotApplicable => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "decision NotApplicable non supportée pour les plans".into(),
+            ));
+        }
+    };
+
+    sqlx::query(
+        "UPDATE research_plans SET statut = $1, completed_at = $2, updated_at = $2 WHERE id = $3 AND org_id = $4",
+    )
+    .bind(new_status)
+    .bind(now)
+    .bind(plan_id)
+    .bind(auth.org_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| erreur_interne("review_plan", e))?;
+
+    // Log l'action
+    let log_id = Uuid::new_v4().to_string();
+    let details = serde_json::json!({
+        "relecteur_id": input.relecteur_id,
+        "commentaire": input.commentaire,
+        "decision": format!("{:?}", input.decision),
+        "target": format!("{:?}", input.target),
+        "action": "review"
+    });
+    sqlx::query(
+        "INSERT INTO audit_logs (id, audit_id, action, timestamp, details, org_id) VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(&log_id)
+    .bind(plan_id.to_string())
+    .bind("research_plan_reviewed")
+    .bind(now)
+    .bind(&details)
+    .bind(auth.org_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| erreur_interne("review_plan", e))?;
+
+    tx.commit()
+        .await
+        .map_err(|e| erreur_interne("review_plan", e))?;
+
+    Ok(Json(ResearchPlanReviewOutcome {
+        plan_id,
+        approval_state,
+    }))
 }
 
 #[cfg(test)]

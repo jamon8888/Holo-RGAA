@@ -144,6 +144,67 @@ impl Storage for StubStorage {
     ) -> Result<Option<AuditBundle>, StorageError> {
         Ok(None)
     }
+    async fn save_research_plan(
+        &self,
+        _org_id: uuid::Uuid,
+        _plan: &rgaa_storage::ResearchPlanRow,
+    ) -> Result<String, StorageError> {
+        Ok(uuid::Uuid::new_v4().to_string())
+    }
+    async fn get_research_plan(
+        &self,
+        _org_id: uuid::Uuid,
+        _plan_id: uuid::Uuid,
+    ) -> Result<Option<rgaa_storage::ResearchPlanRow>, StorageError> {
+        Ok(None)
+    }
+    async fn list_research_plans(
+        &self,
+        _org_id: uuid::Uuid,
+        _compte_id: Option<uuid::Uuid>,
+        _limit: usize,
+        _offset: usize,
+    ) -> Result<Vec<rgaa_storage::ResearchPlanRow>, StorageError> {
+        Ok(vec![])
+    }
+    async fn update_research_plan_status(
+        &self,
+        _org_id: uuid::Uuid,
+        _plan_id: uuid::Uuid,
+        _new_status: &str,
+    ) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn save_research_observations(
+        &self,
+        _org_id: uuid::Uuid,
+        _plan_id: uuid::Uuid,
+        _observations: &[rgaa_storage::ResearchObservationRow],
+    ) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn get_research_observations(
+        &self,
+        _org_id: uuid::Uuid,
+        _plan_id: uuid::Uuid,
+    ) -> Result<Vec<rgaa_storage::ResearchObservationRow>, StorageError> {
+        Ok(vec![])
+    }
+    async fn save_research_clusters(
+        &self,
+        _org_id: uuid::Uuid,
+        _plan_id: uuid::Uuid,
+        _clusters: &[rgaa_storage::ResearchClusterRow],
+    ) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn get_research_clusters(
+        &self,
+        _org_id: uuid::Uuid,
+        _plan_id: uuid::Uuid,
+    ) -> Result<Vec<rgaa_storage::ResearchClusterRow>, StorageError> {
+        Ok(vec![])
+    }
 }
 
 /// Accepts a batch and audits nothing: the batch state machine is covered

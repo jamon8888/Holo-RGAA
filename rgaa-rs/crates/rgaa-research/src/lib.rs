@@ -18,6 +18,6 @@ pub use plan::{
     PlanRecherche, PLAFOND_GSC_LIGNES,
 };
 pub use regles::{
-    detecter, regles_par_defaut, LigneGsc, Seuils, MECANISME_CANNIBALISATION, MECANISME_GAP,
-    MECANISME_STRIKING,
+    detecter, detecter_robots_ia, regles_par_defaut, LigneGsc, Seuils, MECANISME_CANNIBALISATION,
+    MECANISME_GAP, MECANISME_ROBOTS_IA, MECANISME_STRIKING,
 };

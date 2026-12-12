@@ -60,6 +60,11 @@ pub fn default_registry() -> rgaa_analysis::Result<Registry> {
         builder = builder.with(Box::new(rgaa_analysis_layout::LayoutPlugin::default()));
     }
 
+    #[cfg(feature = "plugin-research")]
+    {
+        builder = builder.with(rgaa_analysis_research::ResearchPlugin);
+    }
+
     for sidecar in rgaa_analysis::sidecar::discover_default() {
         builder = builder.with(Box::new(sidecar));
     }
@@ -175,6 +180,20 @@ mod tests {
         for test in ["6.1.1", "8.6.1", "11.13.1", "12.3.1", "13.4.1"] {
             assert!(text.tests().contains(&test), "test manquant : {test}");
         }
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        assert_eq!(ids, sorted, "the registry must be deterministic");
+    }
+
+    #[test]
+    #[cfg(feature = "plugin-research")]
+    fn default_registry_contains_the_research_plugin() {
+        let registry = default_registry().expect("registry");
+        let ids: Vec<&str> = registry.iter().map(|plugin| plugin.id()).collect();
+        assert!(ids.contains(&"research"), "{ids:?}");
+        let research = registry.get("research").expect("research plugin");
+        assert!(research.tests().contains(&"13.1"));
+        assert!(research.tests().contains(&"13.12"));
         let mut sorted = ids.clone();
         sorted.sort_unstable();
         assert_eq!(ids, sorted, "the registry must be deterministic");

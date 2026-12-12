@@ -70,6 +70,102 @@ pub struct ReviewEvent {
     pub evidence: Vec<crate::EvidenceRef>,
 }
 
+/// Generic approval state for any deliverable (research plans, patches, briefs, etc.).
+/// Used by research plans (#573), remediation patches, and deliverable reviews.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ApprovalState {
+    /// Approval is required but not yet given.
+    PendingApproval,
+    /// Approval has been granted by a human reviewer.
+    Approved {
+        /// The reviewer's identifier (email, account ID, etc.).
+        approver: String,
+        /// Timestamp of the approval (RFC3339).
+        approved_at: String,
+        /// Optional HMAC token from the reviewer's key (R7).
+        token: Option<String>,
+    },
+    /// Approval was refused by a human reviewer.
+    Refused {
+        /// The reviewer's identifier.
+        reviewer: String,
+        /// Timestamp of the refusal (RFC3339).
+        refused_at: String,
+        /// Reason for the refusal.
+        reason: String,
+    },
+    /// Approval is not required for this deliverable.
+    NotRequired,
+    /// Approval was cancelled/withdrawn.
+    Cancelled {
+        cancelled_by: String,
+        cancelled_at: String,
+        reason: String,
+    },
+}
+
+impl ApprovalState {
+    /// Returns true if the deliverable is currently approved.
+    #[must_use]
+    pub fn is_approved(&self) -> bool {
+        matches!(self, Self::Approved { .. })
+    }
+
+    /// Returns true if the deliverable requires approval but hasn't received it.
+    #[must_use]
+    pub fn is_pending(&self) -> bool {
+        matches!(self, Self::PendingApproval)
+    }
+
+    /// Returns true if approval is not required.
+    #[must_use]
+    pub fn is_not_required(&self) -> bool {
+        matches!(self, Self::NotRequired)
+    }
+}
+
+/// The outcome of a review/approval process.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReviewOutcome {
+    /// The target that was reviewed (test, control, deliverable, research plan, etc.).
+    pub target: ReviewTarget,
+    /// The decision taken.
+    pub decision: ReviewDecision,
+    /// The new approval state after this review.
+    pub approval_state: ApprovalState,
+}
+
+/// What can be reviewed/approved (multi-target per #572).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ReviewTarget {
+    /// An RGAA criterion test.
+    RgaaTest {
+        criterion_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        test_key: Option<String>,
+    },
+    /// A non-RGAA control from the catalogue.
+    Control { control_id: String },
+    /// A deliverable meant for a client account (brief, quote, email, PR).
+    Deliverable { deliverable_id: String },
+    /// A research plan (Auto Research, #573).
+    ResearchPlan { plan_id: String },
+    /// A remediation patch proposal.
+    PatchProposal { proposal_id: String },
+}
+
+/// Decision taken by a reviewer.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewDecision {
+    Approve,
+    Refuse,
+    Cancel,
+    NotApplicable,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum ConformityStatus {
     Conforme,

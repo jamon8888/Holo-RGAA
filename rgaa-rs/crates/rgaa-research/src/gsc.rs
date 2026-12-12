@@ -454,11 +454,13 @@ mod tests {
 
         let mut query_only = export.clone();
         query_only.lignes[0].page = None;
-        assert!(
-            confirmer_gaps(&query_only, &[candidat.clone()], &Seuils::default())
-                .unwrap()
-                .is_empty()
-        );
+        assert!(confirmer_gaps(
+            &query_only,
+            std::slice::from_ref(&candidat),
+            &Seuils::default()
+        )
+        .unwrap()
+        .is_empty());
 
         let mut redirection = candidat.clone();
         redirection.etat_page = EtatPageCandidate::Http {

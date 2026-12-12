@@ -1779,14 +1779,13 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
         .as_ref()
         .map(|collection| collection.collectee_le.to_rfc3339())
         .unwrap_or(now);
-    let mut observations: Vec<DomainObservation> = if let (Some(collection), Some(report)) =
-        (collection.as_ref(), report.as_ref())
-    {
-        report
-            .verdicts
-            .values()
-            .flat_map(|verdict| {
-                verdict.pages.iter().map(|page| {
+    let mut observations: Vec<DomainObservation> =
+        if let (Some(collection), Some(report)) = (collection.as_ref(), report.as_ref()) {
+            report
+                .verdicts
+                .values()
+                .flat_map(|verdict| {
+                    verdict.pages.iter().map(|page| {
                     let state = match page.acces {
                         rgaa_audit_lisibilite_ia::Acces::Autorise => "observed",
                         rgaa_audit_lisibilite_ia::Acces::Bloque => "issue",
@@ -1829,27 +1828,27 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                         evidence_sha256: Some(empreinte_detail(&detail)),
                     }
                 })
-            })
-            .collect()
-    } else {
-        let reason = if collection.is_some() {
-            "preuve robots invalide"
+                })
+                .collect()
         } else {
-            "collecte robots impossible"
+            let reason = if collection.is_some() {
+                "preuve robots invalide"
+            } else {
+                "collecte robots impossible"
+            };
+            urls.iter()
+                .map(|url| DomainObservation {
+                    domain: AuditDomain::Seo,
+                    subject_url: url.clone(),
+                    source: "robots.txt / contrôles robots IA".into(),
+                    state: "unknown".into(),
+                    detail: serde_json::json!({"reason": reason}),
+                    observed_at: observed_at.clone(),
+                    complete: false,
+                    evidence_sha256: collection.as_ref().map(|proof| proof.sha256.clone()),
+                })
+                .collect()
         };
-        urls.iter()
-            .map(|url| DomainObservation {
-                domain: AuditDomain::Seo,
-                subject_url: url.clone(),
-                source: "robots.txt / contrôles robots IA".into(),
-                state: "unknown".into(),
-                detail: serde_json::json!({"reason": reason}),
-                observed_at: observed_at.clone(),
-                complete: false,
-                evidence_sha256: collection.as_ref().map(|proof| proof.sha256.clone()),
-            })
-            .collect()
-    };
 
     // Only the root origin's conventional sitemap is consulted; all discovered URLs are
     // constrained by the existing same-host helper and its 50-link cap.

@@ -8,17 +8,17 @@
 //! `rgaa-research::EtatPlan`.
 
 use axum::{
-    Json, Router,
     body::Bytes,
     extract::{DefaultBodyLimit, Extension, Path, Query, State},
     http::StatusCode,
     routing::{get, post},
+    Json, Router,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{AppState, routes::AuthContext};
+use crate::{routes::AuthContext, AppState};
 use rgaa_core::{AuditDomain, DomainObservation};
 
 const MAX_GSC_IMPORT_BYTES: usize = 8 * 1024 * 1024;
@@ -792,11 +792,13 @@ mod tests {
         let mut changed_robot_detail = observations.clone();
         changed_robot_detail[1].detail["rule"] = serde_json::json!("Disallow: /");
         let (candidats, _) = candidats_seo(&export, &changed_robot_detail);
-        assert!(
-            rgaa_research::confirmer_gaps(&export, &candidats, &rgaa_research::Seuils::default(),)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(rgaa_research::confirmer_gaps(
+            &export,
+            &candidats,
+            &rgaa_research::Seuils::default(),
+        )
+        .unwrap()
+        .is_empty());
 
         let mut relabeled_robot = observations.clone();
         relabeled_robot[1].source = "robots.txt / ClaudeBot".into();
@@ -827,11 +829,13 @@ mod tests {
             ..observations[1].clone()
         };
         let (candidats, _) = candidats_seo(&export, &[observations[0].clone(), blocked_robot]);
-        assert!(
-            rgaa_research::confirmer_gaps(&export, &candidats, &rgaa_research::Seuils::default(),)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(rgaa_research::confirmer_gaps(
+            &export,
+            &candidats,
+            &rgaa_research::Seuils::default(),
+        )
+        .unwrap()
+        .is_empty());
 
         let mut without_status_hash = observations.clone();
         without_status_hash[0].evidence_sha256 = None;
@@ -852,10 +856,12 @@ mod tests {
         let (candidats, review) = candidats_seo(&export, &[]);
         assert!(candidats.is_empty());
         assert_eq!(review, 1);
-        assert!(
-            rgaa_research::confirmer_gaps(&export, &candidats, &rgaa_research::Seuils::default(),)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(rgaa_research::confirmer_gaps(
+            &export,
+            &candidats,
+            &rgaa_research::Seuils::default(),
+        )
+        .unwrap()
+        .is_empty());
     }
 }

@@ -1,0 +1,30 @@
+[package]
+name = "rgaa-benchmark"
+description = "Benchmark passif multi-sites pour Auto Research (F-AR-6, #737)"
+license = "MIT"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+
+[dependencies]
+rgaa-core = { path = "../rgaa-core" }
+rgaa-research = { path = "../rgaa-research" }
+rgaa-spider = { path = "../rgaa-spider" }
+rgaa-collecteur-domaine = { path = "../rgaa-collecteur-domaine" }
+rgaa-connecteurs = { path = "../rgaa-connecteurs" }
+rig-core = { workspace = true }
+schemars = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+url = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+indexmap = { workspace = true }
+tracing = { workspace = true }
+toml = "0.8"
+
+[dev-dependencies]
+tokio-test = "0.4"
+tempfile = "3"

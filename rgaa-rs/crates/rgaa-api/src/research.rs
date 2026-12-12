@@ -8,16 +8,18 @@
 //! `rgaa-research::EtatPlan`.
 
 use axum::{
+    Json, Router,
     body::Bytes,
     extract::{DefaultBodyLimit, Extension, Path, Query, State},
     http::StatusCode,
     routing::{get, post},
-    Json, Router,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{routes::AuthContext, AppState};
+use crate::{AppState, routes::AuthContext};
+use rgaa_core::{AuditDomain, DomainObservation};
 
 const MAX_GSC_IMPORT_BYTES: usize = 8 * 1024 * 1024;
 
@@ -41,6 +43,19 @@ pub struct ConstatGscResponse {
     pub empreinte_preuve: String,
 }
 
+#[derive(Debug, Serialize)]
+pub struct CrossCheckGscResponse {
+    pub audit_id: String,
+    pub source: rgaa_research::SourceGsc,
+    pub empreinte_sha256: String,
+    pub export_complet: bool,
+    pub preuves_completes: bool,
+    /// `None` means the export is incomplete.
+    pub gaps_confirmes: Option<Vec<rgaa_research::GapConfirme>>,
+    pub constats: Option<Vec<ConstatGscResponse>>,
+    pub lignes_a_revoir: usize,
+}
+
 /// Importe un JSON GSC versionné sans conserver son contenu ni ses requêtes.
 pub async fn import_gsc(
     Extension(_auth): Extension<AuthContext>,
@@ -53,6 +68,219 @@ pub async fn import_gsc(
         )
     })?;
     Ok(Json(import_gsc_response(export)))
+}
+
+/// Croise un export GSC brut avec les observations SEO persistées de cet audit.
+pub async fn cross_check_gsc(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Path(audit_id): Path<String>,
+    body: Bytes,
+) -> Result<Json<CrossCheckGscResponse>, (StatusCode, String)> {
+    let export = rgaa_research::importer_json(&body).map_err(|_| {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "export Search Console invalide".into(),
+        )
+    })?;
+    let audit = state
+        .storage
+        .get_audit_for_org(auth.org_id, &audit_id)
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "lecture de l'audit impossible".into(),
+            )
+        })?
+        .ok_or((StatusCode::NOT_FOUND, "audit inconnu".into()))?;
+
+    let source = export.source();
+    let empreinte_sha256 = export.empreinte_sha256().to_owned();
+    if !export.complet() {
+        return Ok(Json(CrossCheckGscResponse {
+            audit_id,
+            source,
+            empreinte_sha256,
+            export_complet: false,
+            preuves_completes: false,
+            gaps_confirmes: None,
+            constats: None,
+            lignes_a_revoir: export.nombre_lignes(),
+        }));
+    }
+
+    let (candidats, lignes_a_revoir) = candidats_seo(&export, &audit.domain_observations);
+    let gaps_confirmes =
+        rgaa_research::confirmer_gaps(&export, &candidats, &rgaa_research::Seuils::default());
+    let constats = gaps_confirmes.as_ref().map(|gaps| {
+        gaps.iter()
+            .map(|gap| {
+                let constat = gap.constat();
+                ConstatGscResponse {
+                    controle_rgaa: constat.controle_rgaa,
+                    mecanisme: constat.mecanisme,
+                    actif: constat.actif,
+                    empreinte_preuve: constat.empreinte_preuve,
+                }
+            })
+            .collect()
+    });
+    Ok(Json(CrossCheckGscResponse {
+        audit_id,
+        source,
+        empreinte_sha256,
+        export_complet: true,
+        preuves_completes: lignes_a_revoir == 0,
+        gaps_confirmes,
+        constats,
+        lignes_a_revoir,
+    }))
+}
+
+fn candidats_seo(
+    export: &rgaa_research::ExportGsc,
+    observations: &[DomainObservation],
+) -> (Vec<rgaa_research::CandidatSeo>, usize) {
+    let mut candidats = Vec::new();
+    let mut lignes_a_revoir = 0;
+    for ligne in export.lignes() {
+        if ligne.impressions < rgaa_research::Seuils::default().impressions_min {
+            continue;
+        }
+        let Some(url) = ligne.page.as_deref().filter(|url| !url.is_empty()) else {
+            lignes_a_revoir += 1;
+            continue;
+        };
+        let statut = observations.iter().find(|observation| {
+            observation.domain == AuditDomain::Seo
+                && observation.subject_url == url
+                && matches!(
+                    observation.source.as_str(),
+                    "spider HTTP response" | "sitemap link HEAD"
+                )
+        });
+        let Some(statut) = statut.filter(|observation| observation.complete) else {
+            lignes_a_revoir += 1;
+            continue;
+        };
+        if statut
+            .detail
+            .get("start_url")
+            .and_then(serde_json::Value::as_str)
+            != Some(statut.subject_url.as_str())
+        {
+            lignes_a_revoir += 1;
+            continue;
+        }
+        let Some(statut_sha256) = statut
+            .evidence_sha256
+            .as_deref()
+            .filter(|hash| est_sha256(hash))
+            .filter(|hash| *hash == empreinte_detail(&statut.detail))
+        else {
+            lignes_a_revoir += 1;
+            continue;
+        };
+        let Some(statut_http) = statut
+            .detail
+            .get("http_status")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|status| u16::try_from(status).ok())
+        else {
+            lignes_a_revoir += 1;
+            continue;
+        };
+        let robots: Vec<_> = observations
+            .iter()
+            .filter(|observation| {
+                observation.domain == AuditDomain::Seo
+                    && observation.subject_url == url
+                    && observation.source.starts_with("robots.txt / ")
+            })
+            .collect();
+        if robots.is_empty() {
+            lignes_a_revoir += 1;
+            continue;
+        }
+        let mut candidat_trouve = false;
+        for robot in &robots {
+            if !robot.complete
+                || robot
+                    .detail
+                    .get("page_url")
+                    .and_then(serde_json::Value::as_str)
+                    != Some(robot.subject_url.as_str())
+                || robot
+                    .detail
+                    .get("access")
+                    .and_then(serde_json::Value::as_str)
+                    != Some("autorise")
+            {
+                continue;
+            }
+            let Some(robot_cible) = robot.source.strip_prefix("robots.txt / ") else {
+                continue;
+            };
+            if robot
+                .detail
+                .get("robot")
+                .and_then(serde_json::Value::as_str)
+                != Some(robot_cible)
+                || !rgaa_audit_lisibilite_ia::LisibiliteIaAuditor::controles().is_ok_and(
+                    |controles| {
+                        controles
+                            .iter()
+                            .any(|controle| controle.robot == robot_cible)
+                    },
+                )
+            {
+                continue;
+            }
+            let Some(robot_sha256) = robot
+                .evidence_sha256
+                .as_deref()
+                .filter(|hash| est_sha256(hash))
+                .filter(|hash| *hash == empreinte_detail(&robot.detail))
+            else {
+                continue;
+            };
+            let mut preuve = Sha256::new();
+            preuve.update(statut_sha256.as_bytes());
+            preuve.update(robot_sha256.as_bytes());
+            let preuve_sha256 = format!("{:x}", preuve.finalize());
+            candidats.push(rgaa_research::CandidatSeo {
+                requete_sha256: ligne.requete_sha256().to_owned(),
+                url: url.to_owned(),
+                source_preuve: statut.source.clone(),
+                etat_page: rgaa_research::EtatPageCandidate::Http {
+                    statut: statut_http,
+                    url_finale: statut
+                        .detail
+                        .get("final_url")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned),
+                },
+                robot_cible: robot_cible.to_owned(),
+                robot_autorise: Some(true),
+                complet: true,
+                preuve_sha256,
+            });
+            candidat_trouve = true;
+        }
+        if !candidat_trouve {
+            lignes_a_revoir += 1;
+        }
+    }
+    (candidats, lignes_a_revoir)
+}
+
+fn est_sha256(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn empreinte_detail(detail: &serde_json::Value) -> String {
+    format!("{:x}", Sha256::digest(detail.to_string().as_bytes()))
 }
 
 fn import_gsc_response(export: rgaa_research::ExportGsc) -> ImportGscResponse {
@@ -336,11 +564,16 @@ pub fn research_router() -> Router<AppState> {
             "/v1/research/search-console/import",
             post(import_gsc).layer(DefaultBodyLimit::max(MAX_GSC_IMPORT_BYTES)),
         )
+        .route(
+            "/v1/research/search-console/audits/:audit_id/cross-check",
+            post(cross_check_gsc).layer(DefaultBodyLimit::max(MAX_GSC_IMPORT_BYTES)),
+        )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rgaa_core::DomainObservationState;
     use sha2::Digest;
 
     fn demande() -> CreateResearchPlan {
@@ -462,6 +695,27 @@ mod tests {
         .expect("fixture JSON sérialisable")
     }
 
+    fn export_gsc_page_json() -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({
+            "version": 1,
+            "dimensions": ["query", "page"],
+            "rapport": {
+                "lignes": [{
+                    "cles": ["requete privee", "https://example.test/page"],
+                    "clicks": 0.0,
+                    "impressions": 120.0,
+                    "ctr": 0.0,
+                    "position": 2.0
+                }],
+                "preuve_sha256": "source-fingerprint",
+                "nombre_lignes": 1,
+                "nombre_appels": 1,
+                "tronque": false
+            }
+        }))
+        .expect("fixture JSON sérialisable")
+    }
+
     #[test]
     fn import_gsc_response_pseudonymise_et_hash_le_fichier() {
         let bytes = export_gsc_json(false);
@@ -492,5 +746,116 @@ mod tests {
 
         assert_eq!(response["complet"], false);
         assert!(response["constats"].is_null());
+    }
+
+    #[test]
+    fn cross_check_requires_matching_page_status_and_allowed_robot_proof() {
+        let export = rgaa_research::importer_json(&export_gsc_page_json()).unwrap();
+        let url = "https://example.test/page";
+        let observations = vec![
+            DomainObservation {
+                domain: AuditDomain::Seo,
+                subject_url: url.into(),
+                source: "spider HTTP response".into(),
+                state: DomainObservationState::Issue,
+                detail: serde_json::json!({"start_url": url, "http_status": 404, "final_url": null}),
+                observed_at: "2026-12-12T00:00:00Z".into(),
+                complete: true,
+                evidence_sha256: Some(empreinte_detail(
+                    &serde_json::json!({"start_url": url, "http_status": 404, "final_url": null}),
+                )),
+            },
+            DomainObservation {
+                domain: AuditDomain::Seo,
+                subject_url: url.into(),
+                source: "robots.txt / GPTBot".into(),
+                state: DomainObservationState::Observed,
+                detail: serde_json::json!({"page_url": url, "robot": "GPTBot", "access": "autorise", "collection_sha256": "a".repeat(64)}),
+                observed_at: "2026-12-12T00:00:00Z".into(),
+                complete: true,
+                evidence_sha256: Some(empreinte_detail(
+                    &serde_json::json!({"page_url": url, "robot": "GPTBot", "access": "autorise", "collection_sha256": "a".repeat(64)}),
+                )),
+            },
+        ];
+        let (candidats, review) = candidats_seo(&export, &observations);
+        let gaps =
+            rgaa_research::confirmer_gaps(&export, &candidats, &rgaa_research::Seuils::default())
+                .unwrap();
+
+        assert_eq!(review, 0);
+        assert_eq!(gaps.len(), 1);
+        assert_eq!(gaps[0].url, url);
+        assert_eq!(gaps[0].robot_cible, "GPTBot");
+        assert_eq!(gaps[0].source_seo, "spider HTTP response");
+
+        let mut changed_robot_detail = observations.clone();
+        changed_robot_detail[1].detail["rule"] = serde_json::json!("Disallow: /");
+        let (candidats, _) = candidats_seo(&export, &changed_robot_detail);
+        assert!(
+            rgaa_research::confirmer_gaps(&export, &candidats, &rgaa_research::Seuils::default(),)
+                .unwrap()
+                .is_empty()
+        );
+
+        let mut relabeled_robot = observations.clone();
+        relabeled_robot[1].source = "robots.txt / ClaudeBot".into();
+        let (candidats, review) = candidats_seo(&export, &relabeled_robot);
+        assert!(candidats.is_empty());
+        assert_eq!(review, 1);
+
+        let mut transplanted_robot_page = observations.clone();
+        transplanted_robot_page[1].detail["page_url"] =
+            serde_json::json!("https://other.test/page");
+        let (candidats, review) = candidats_seo(&export, &transplanted_robot_page);
+        assert!(candidats.is_empty());
+        assert_eq!(review, 1);
+
+        let mut transplanted_status_url = observations.clone();
+        transplanted_status_url[0].detail["start_url"] =
+            serde_json::json!("https://other.test/page");
+        let transplanted_status_detail = serde_json::json!({"start_url": "https://other.test/page", "http_status": 404, "final_url": null});
+        transplanted_status_url[0].evidence_sha256 =
+            Some(empreinte_detail(&transplanted_status_detail));
+        let (candidats, review) = candidats_seo(&export, &transplanted_status_url);
+        assert!(candidats.is_empty());
+        assert_eq!(review, 1);
+
+        let blocked_robot = DomainObservation {
+            state: DomainObservationState::Issue,
+            detail: serde_json::json!({"access": "bloque"}),
+            ..observations[1].clone()
+        };
+        let (candidats, _) = candidats_seo(&export, &[observations[0].clone(), blocked_robot]);
+        assert!(
+            rgaa_research::confirmer_gaps(&export, &candidats, &rgaa_research::Seuils::default(),)
+                .unwrap()
+                .is_empty()
+        );
+
+        let mut without_status_hash = observations.clone();
+        without_status_hash[0].evidence_sha256 = None;
+        let (candidats, review) = candidats_seo(&export, &without_status_hash);
+        assert!(candidats.is_empty());
+        assert_eq!(review, 1);
+
+        let mut unknown_robot = observations.clone();
+        unknown_robot[1].source = "robots.txt / UncataloguedBot".into();
+        let (candidats, review) = candidats_seo(&export, &unknown_robot);
+        assert!(candidats.is_empty());
+        assert_eq!(review, 1);
+    }
+
+    #[test]
+    fn query_only_gsc_rows_require_review_without_a_page_association() {
+        let export = rgaa_research::importer_json(&export_gsc_json(false)).unwrap();
+        let (candidats, review) = candidats_seo(&export, &[]);
+        assert!(candidats.is_empty());
+        assert_eq!(review, 1);
+        assert!(
+            rgaa_research::confirmer_gaps(&export, &candidats, &rgaa_research::Seuils::default(),)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

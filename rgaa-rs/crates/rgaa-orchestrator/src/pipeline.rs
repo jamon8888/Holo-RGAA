@@ -16,6 +16,7 @@ use rgaa_rules::{AxeMapper, GapFixRules};
 use rgaa_spider::{CrawlSiteArgs, SpiderTool};
 use rgaa_storage::Storage;
 use rig_core::tool::PortableTool;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -1805,6 +1806,13 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                         matches!(&f.reponse,
             rgaa_collecteur_domaine::Lecture::Lue(response) if response.tronque)
                     });
+                    let detail = serde_json::json!({
+                        "page_url": page.url, "robot": verdict.robot, "control": verdict.controle,
+                        "access": page.acces, "rule": page.motif,
+                        "robots_url": file.map(|f| f.url.as_str()), "http_status": status,
+                        "truncated": truncated,
+                        "collection_sha256": collection.sha256,
+                    });
                     DomainObservation {
                         domain: AuditDomain::Seo,
                         subject_url: page.url.clone(),
@@ -1815,15 +1823,10 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                             state
                         }
                         .into(),
-                        detail: serde_json::json!({
-                            "robot": verdict.robot, "control": verdict.controle,
-                            "access": page.acces, "rule": page.motif,
-                            "robots_url": file.map(|f| f.url.as_str()), "http_status": status,
-                            "truncated": truncated,
-                        }),
+                        detail: detail.clone(),
                         observed_at: observed_at.clone(),
                         complete: state != "unknown" && !truncated,
-                        evidence_sha256: Some(collection.sha256.clone()),
+                        evidence_sha256: Some(empreinte_detail(&detail)),
                     }
                 })
             })
@@ -1954,23 +1957,35 @@ async fn seo_robots_observations(urls: &[String]) -> Vec<DomainObservation> {
                             )
                             .await;
                             for (link, http_status, location) in check.statuses {
-                                let redirect_target = if (300..400).contains(&http_status) {
-                                    location
-                                        .as_deref()
-                                        .and_then(|location| {
-                                            url::Url::parse(&link).ok()?.join(location).ok()
-                                        })
-                                        .map(|url| url.to_string())
-                                } else {
+                                let redirect_target =
+                                    cible_redirection_http(&link, http_status, location.as_deref());
+                                let final_url = if est_redirection_http(http_status) {
+                                    redirect_target.clone()
+                                } else if http_status == 0 {
                                     None
+                                } else {
+                                    Some(link.clone())
                                 };
+                                let detail = serde_json::json!({ "start_url": link, "final_url": final_url, "http_status": http_status, "redirect_chain": redirect_target.into_iter().collect::<Vec<_>>(), "sitemap_url": sitemap_url });
+                                let complete =
+                                    statut_http_complet(http_status, final_url.as_deref());
                                 observations.push(DomainObservation {
-                                    domain: AuditDomain::Seo, subject_url: link.clone(),
+                                    domain: AuditDomain::Seo,
+                                    subject_url: link.clone(),
                                     source: "sitemap link HEAD".into(),
-                                    state: if matches!(http_status, 404 | 410) { "issue" } else if http_status == 0 || (500..600).contains(&http_status) { "needs_review" } else { "observed" }.into(),
-                                    detail: serde_json::json!({ "start_url": link, "final_url": if (300..400).contains(&http_status) { redirect_target.clone() } else if http_status == 0 { None } else { Some(link.clone()) }, "http_status": http_status, "redirect_chain": redirect_target.into_iter().collect::<Vec<_>>(), "sitemap_url": sitemap_url }),
-                                    observed_at: observed_at.clone(), complete: http_status != 0 && !(300..400).contains(&http_status),
-                                    evidence_sha256: None,
+                                    state: if matches!(http_status, 404 | 410) {
+                                        "issue"
+                                    } else if http_status == 0 || (500..600).contains(&http_status)
+                                    {
+                                        "needs_review"
+                                    } else {
+                                        "observed"
+                                    }
+                                    .into(),
+                                    detail: detail.clone(),
+                                    observed_at: observed_at.clone(),
+                                    complete,
+                                    evidence_sha256: complete.then(|| empreinte_detail(&detail)),
                                 });
                             }
                             if !complete
@@ -2056,6 +2071,14 @@ async fn read_sitemap_body(
 
 fn spider_status_observation(page: &rgaa_spider::PageSummary) -> DomainObservation {
     let status = page.status_code;
+    let detail = serde_json::json!({
+        "start_url": page.url,
+        "final_url": null,
+        "http_status": status,
+        "redirect_chain": [],
+        "html_truncated": page.truncated,
+    });
+    let complete = !page.truncated && (200..500).contains(&status) && !est_redirection_http(status);
     DomainObservation {
         domain: AuditDomain::Seo,
         subject_url: page.url.clone(),
@@ -2068,17 +2091,39 @@ fn spider_status_observation(page: &rgaa_spider::PageSummary) -> DomainObservati
             "observed"
         }
         .into(),
-        detail: serde_json::json!({
-            "start_url": page.url,
-            "final_url": null,
-            "http_status": status,
-            "redirect_chain": [],
-            "html_truncated": page.truncated,
-        }),
+        detail: detail.clone(),
         observed_at: chrono::Utc::now().to_rfc3339(),
-        complete: !page.truncated && (200..500).contains(&status),
-        evidence_sha256: None,
+        complete,
+        evidence_sha256: complete.then(|| empreinte_detail(&detail)),
     }
+}
+
+fn est_redirection_http(status: u16) -> bool {
+    matches!(status, 300 | 301 | 302 | 303 | 307 | 308)
+}
+
+fn cible_redirection_http(start_url: &str, status: u16, location: Option<&str>) -> Option<String> {
+    if !est_redirection_http(status) {
+        return None;
+    }
+    location
+        .and_then(|location| url::Url::parse(start_url).ok()?.join(location).ok())
+        .filter(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
+        .map(|url| url.to_string())
+}
+
+fn statut_http_complet(status: u16, final_url: Option<&str>) -> bool {
+    status != 0
+        && match status {
+            300..=303 | 307..=308 => final_url.is_some_and(|url| !url.is_empty()),
+            304 => true,
+            305..=399 => false,
+            _ => true,
+        }
+}
+
+fn empreinte_detail(detail: &serde_json::Value) -> String {
+    format!("{:x}", Sha256::digest(detail.to_string().as_bytes()))
 }
 
 fn seo_content_observation(url: &str, rendered: Option<&serde_json::Value>) -> DomainObservation {
@@ -2916,6 +2961,20 @@ fn select_holo_candidates(
 #[cfg(test)]
 mod routing_tests {
     use super::*;
+
+    #[test]
+    fn http_redirect_evidence_needs_a_valid_target_and_excludes_304() {
+        let target = cible_redirection_http("https://example.test/old", 301, Some("/new"));
+        assert_eq!(target.as_deref(), Some("https://example.test/new"));
+        assert!(statut_http_complet(301, target.as_deref()));
+
+        let missing_location = cible_redirection_http("https://example.test/old", 301, None);
+        assert!(missing_location.is_none());
+        assert!(!statut_http_complet(301, missing_location.as_deref()));
+
+        assert!(cible_redirection_http("https://example.test/old", 304, Some("/new")).is_none());
+        assert!(statut_http_complet(304, None));
+    }
 
     #[test]
     fn sitemap_locs_are_xml_unescaped() {

@@ -42,6 +42,7 @@ pub enum EtatPageCandidate {
 pub struct CandidatSeo {
     pub requete_sha256: String,
     pub url: String,
+    pub source_preuve: String,
     pub etat_page: EtatPageCandidate,
     pub robot_cible: String,
     pub robot_autorise: Option<bool>,
@@ -53,6 +54,7 @@ pub struct CandidatSeo {
 pub struct GapConfirme {
     pub requete_sha256: String,
     pub url: String,
+    pub source_seo: String,
     pub statut_http: Option<u16>,
     pub url_finale: Option<String>,
     pub robot_cible: String,
@@ -79,26 +81,35 @@ pub fn confirmer_gaps(
     if !export.complet {
         return None;
     }
+    if !est_sha256(&export.empreinte_sha256) {
+        return None;
+    }
 
     let mut gaps = std::collections::BTreeMap::new();
     for ligne in &export.lignes {
-        if ligne.impressions < seuils.impressions_min
-            || ligne.page.as_deref().is_some_and(|page| !page.is_empty())
-        {
+        if ligne.impressions < seuils.impressions_min {
             continue;
         }
+        let Some(page) = ligne.page.as_deref() else {
+            continue;
+        };
         for candidat in candidats.iter().filter(|candidat| {
             candidat.requete_sha256 == ligne.requete_sha256
+                && page == candidat.url
                 && candidat.complet
                 && candidat.robot_autorise == Some(true)
                 && !candidat.url.is_empty()
                 && !candidat.robot_cible.is_empty()
+                && est_sha256(&candidat.preuve_sha256)
         }) {
             let (statut_http, url_finale) = match &candidat.etat_page {
                 EtatPageCandidate::Absente => (None, None),
                 EtatPageCandidate::Http { statut: 404, .. } => (Some(404), None),
-                EtatPageCandidate::Http { statut, url_finale } if (300..400).contains(statut) => {
-                    (Some(*statut), url_finale.clone())
+                EtatPageCandidate::Http {
+                    statut,
+                    url_finale: Some(url_finale),
+                } if est_redirection_http(*statut) && est_url_http_valide(url_finale) => {
+                    (Some(*statut), Some(url_finale.clone()))
                 }
                 EtatPageCandidate::Http { .. } => continue,
             };
@@ -106,6 +117,7 @@ pub fn confirmer_gaps(
                 .or_insert_with(|| GapConfirme {
                     requete_sha256: ligne.requete_sha256.clone(),
                     url: candidat.url.clone(),
+                    source_seo: candidat.source_preuve.clone(),
                     statut_http,
                     url_finale,
                     robot_cible: candidat.robot_cible.clone(),
@@ -115,6 +127,19 @@ pub fn confirmer_gaps(
         }
     }
     Some(gaps.into_values().collect())
+}
+
+fn est_sha256(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn est_redirection_http(statut: u16) -> bool {
+    matches!(statut, 300 | 301 | 302 | 303 | 307 | 308)
+}
+
+fn est_url_http_valide(value: &str) -> bool {
+    url::Url::parse(value)
+        .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
 }
 
 impl ExportGsc {
@@ -317,10 +342,29 @@ mod tests {
                 ctr: 0.0,
                 position: 22.0,
             }],
-            preuve_sha256: "preuve-source".into(),
+            preuve_sha256: "a".repeat(64),
             nombre_lignes: 1,
             nombre_appels: 1,
             tronque,
+        }
+    }
+
+    fn rapport_page() -> RapportRechercheComplet {
+        RapportRechercheComplet {
+            lignes: vec![LigneRecherche {
+                cles: vec![
+                    "terme confidentiel".into(),
+                    "https://example.test/candidate".into(),
+                ],
+                clicks: 0.0,
+                impressions: 120.0,
+                ctr: 0.0,
+                position: 22.0,
+            }],
+            preuve_sha256: "a".repeat(64),
+            nombre_lignes: 1,
+            nombre_appels: 1,
+            tronque: false,
         }
     }
 
@@ -334,7 +378,7 @@ mod tests {
         assert!(!serialized.contains("terme confidentiel"));
         assert!(!format!("{:?}", export.lignes[0]).contains("terme confidentiel"));
         assert_eq!(export.lignes[0].requete_sha256.len(), 64);
-        assert_eq!(export.lignes[0].preuve_sha256, "preuve-source");
+        assert_eq!(export.lignes[0].preuve_sha256, "a".repeat(64));
     }
 
     #[test]
@@ -372,11 +416,12 @@ mod tests {
 
     #[test]
     fn gap_requiert_page_en_echec_et_robot_autorise() {
-        let export = depuis_rapport(rapport(false), &["query".into()]).unwrap();
+        let export = depuis_rapport(rapport_page(), &["query".into(), "page".into()]).unwrap();
         let requete_sha256 = export.lignes[0].requete_sha256.clone();
         let candidat = CandidatSeo {
             requete_sha256: requete_sha256.clone(),
             url: "https://example.test/candidate".into(),
+            source_preuve: "spider HTTP response".into(),
             etat_page: EtatPageCandidate::Http {
                 statut: 404,
                 url_finale: None,
@@ -384,21 +429,21 @@ mod tests {
             robot_cible: "GPTBot".into(),
             robot_autorise: Some(true),
             complet: true,
-            preuve_sha256: "seo-proof".into(),
+            preuve_sha256: "b".repeat(64),
         };
         let gaps =
             confirmer_gaps(&export, std::slice::from_ref(&candidat), &Seuils::default()).unwrap();
         assert_eq!(gaps.len(), 1);
         assert_eq!(gaps[0].statut_http, Some(404));
         assert_eq!(gaps[0].robot_cible, "GPTBot");
-        assert_eq!(gaps[0].preuve_gsc_sha256, "preuve-source");
+        assert_eq!(gaps[0].preuve_gsc_sha256, "a".repeat(64));
 
         let mut interdit = candidat.clone();
         interdit.robot_autorise = Some(false);
         assert!(confirmer_gaps(&export, &[interdit], &Seuils::default())
             .unwrap()
             .is_empty());
-        let mut sain = candidat;
+        let mut sain = candidat.clone();
         sain.etat_page = EtatPageCandidate::Http {
             statut: 200,
             url_finale: None,
@@ -406,5 +451,53 @@ mod tests {
         assert!(confirmer_gaps(&export, &[sain], &Seuils::default())
             .unwrap()
             .is_empty());
+
+        let mut query_only = export.clone();
+        query_only.lignes[0].page = None;
+        assert!(
+            confirmer_gaps(&query_only, &[candidat.clone()], &Seuils::default())
+                .unwrap()
+                .is_empty()
+        );
+
+        let mut redirection = candidat.clone();
+        redirection.etat_page = EtatPageCandidate::Http {
+            statut: 301,
+            url_finale: Some("https://example.test/new".into()),
+        };
+        let gaps = confirmer_gaps(&export, &[redirection.clone()], &Seuils::default()).unwrap();
+        assert_eq!(gaps[0].statut_http, Some(301));
+        assert_eq!(
+            gaps[0].url_finale.as_deref(),
+            Some("https://example.test/new")
+        );
+
+        redirection.etat_page = EtatPageCandidate::Http {
+            statut: 301,
+            url_finale: None,
+        };
+        assert!(
+            confirmer_gaps(&export, &[redirection.clone()], &Seuils::default())
+                .unwrap()
+                .is_empty()
+        );
+        redirection.etat_page = EtatPageCandidate::Http {
+            statut: 304,
+            url_finale: Some("https://example.test/new".into()),
+        };
+        assert!(
+            confirmer_gaps(&export, &[redirection.clone()], &Seuils::default())
+                .unwrap()
+                .is_empty()
+        );
+        redirection.etat_page = EtatPageCandidate::Http {
+            statut: 301,
+            url_finale: Some("/new".into()),
+        };
+        assert!(
+            confirmer_gaps(&export, &[redirection.clone()], &Seuils::default())
+                .unwrap()
+                .is_empty()
+        );
     }
 }

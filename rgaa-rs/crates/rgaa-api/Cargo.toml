@@ -22,6 +22,7 @@ indexmap = { workspace = true }
 reqwest-egress = { package = "reqwest", version = "0.13", default-features = false, features = ["rustls"] }
 rgaa-storage = { path = "../rgaa-storage" }
 rgaa-orchestrator = { path = "../rgaa-orchestrator" }
+rgaa-audit-lisibilite-ia = { path = "../rgaa-audit-lisibilite-ia" }
 rgaa-license = { path = "../rgaa-license", features = ["axum"] }
 rgaa-remediation = { path = "../rgaa-remediation" }
 rgaa-collecteur-depot = { path = "../rgaa-collecteur-depot" }
